@@ -276,6 +276,19 @@ async fn each_check_fails_before_any_gcloud_call() {
 }
 
 #[tokio::test]
+async fn an_empty_region_fails_before_any_gcloud_call() {
+    let mut args = schedule_args(&["--image", "img:1"], &GUARDS);
+    args[5] = "";
+    let backends = Scheduling::new(vec![]);
+    let (code, out, err) = cli_run(&args, &backends).await;
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (2, "", "gadk-eval: schedule: --region must not be empty\n")
+    );
+    assert!(backends.calls().is_empty());
+}
+
+#[tokio::test]
 async fn backends_without_a_command_runner_refuse_to_deploy() {
     let args = schedule_args(&["--image", "img:1"], &GUARDS);
     let (code, out, err) = cli_run(&args, &Fake::new(vec![])).await;

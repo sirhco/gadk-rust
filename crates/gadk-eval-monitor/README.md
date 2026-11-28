@@ -957,7 +957,9 @@ gadk-eval schedule guards-hourly --schedule "0 * * * *" --region us-central1 \
   -- guards gs://my-bucket/guards/ --apply --prices gs://my-bucket/prices.yaml --out gs://my-bucket/monitors
 ```
 
-It prints the image, the job and the trigger, and exits 0:
+It prints the image, the job and the trigger, and exits 0. Output from `gcloud` is captured, so
+a first `--repository` run prints nothing while Cloud Build compiles `gadk-eval` (several
+minutes), and the three lines appear at the end:
 
 ```text
 image: us-central1-docker.pkg.dev/my-proj/tools/gadk-eval:<version>
@@ -987,7 +989,9 @@ Running the same command again updates the job and the trigger, and finishes a d
 stopped half way (each step can be repeated). `--dry-run` (which needs `--project`) prints the
 `gcloud` commands instead of running them. Any failure prints `gadk-eval: schedule: <message>`
 (a failing `gcloud` call adds the last 20 lines of its stderr) and exits 2; the flags and the
-command are checked before the first `gcloud` call.
+command are checked before the first `gcloud` call, and an empty `--schedule`, `--region`,
+`--service-account`, `--time-zone`, `--project`, `--task-timeout`, `--image` or `--repository`
+fails with `--<flag> must not be empty`.
 
 To post each run's outcome to a webhook (see [Notifications](#notifications)), keep the URL in
 Secret Manager and hand it to the job as an environment variable with
@@ -1215,10 +1219,10 @@ rule's filter fields; a `cost` entry also has `unpriced_calls`:
 ### Scheduling alerts
 
 Schedule `gadk-eval alerts` as [guards are scheduled](#scheduling), with `gadk-eval schedule`,
-cron or a Cloud Run job, on an interval no longer than the shortest window. Alerts keep no state between runs: a
-rule that stays over its limit fires, and posts, on every run until usage drops or the limit is
-raised. Exit 1 means a rule fired and exit 2 means the run itself failed, so a scheduler can
-treat them differently.
+cron or a Cloud Run job, on an interval no longer than the shortest window. Alerts keep no state
+between runs: a rule that stays over its limit fires, and posts, on every run until usage drops
+or the limit is raised. Exit 1 means a rule fired and exit 2 means the run itself failed, so a
+scheduler can treat them differently.
 
 Each spec issues one BigQuery query (after reading the table schema, which is free). It filters
 on `timestamp` from the window's start, so a table partitioned by `timestamp` scans only the
@@ -1496,7 +1500,10 @@ GADK_EVAL_MONITOR_LIVE_PROJECT=<project> \
 `gadk-eval schedule` has one that deploys a job and trigger running `alerts` on a `gs://` alert
 spec, runs the job once, deploys again (the update path) and then deletes the trigger, the job
 and the image. It needs `gcloud`, a crate version published on crates.io (the image is built
-from it) and the setup listed in `tests/schedule_live.rs`:
+from it) and the setup listed in `tests/schedule_live.rs`. Use a dedicated test repository: the
+test deletes `gadk-eval:<crate version>` from it during cleanup, which would break any real job
+scheduled from the same repository, and an image already present there means the build path is
+skipped:
 
 ```sh
 GADK_EVAL_MONITOR_LIVE_SCHEDULE_PROJECT=<project> \

@@ -169,12 +169,32 @@ impl ScheduleRequest {
         self
     }
 
-    /// Checks the job name, every environment variable and secret, that no variable is given
-    /// twice, that the command is `monitor`, `guard`, `guards` or `alerts`, and that the command,
-    /// the environment variables and the secrets can each be passed as one `gcloud` list flag
-    /// ([`list_flag`]). It does not parse the command's own flags.
+    /// Checks the job name, that no required value (`--schedule`, `--region`,
+    /// `--service-account`, `--time-zone`, the image or repository, and the project and task
+    /// timeout when given) is empty, every environment variable and secret, that no variable is
+    /// given twice, that the command is `monitor`, `guard`, `guards` or `alerts`, and that the
+    /// command, the environment variables and the secrets can each be passed as one `gcloud` list
+    /// flag ([`list_flag`]). It does not parse the command's own flags.
     pub fn validate(&self) -> Result<(), ScheduleError> {
         check_name(&self.name)?;
+        let (image_flag, image_value) = match &self.image {
+            ImageSource::Image(image) => ("--image", image),
+            ImageSource::Repository(repository) => ("--repository", repository),
+        };
+        let required = [
+            ("--schedule", Some(&self.schedule)),
+            ("--region", Some(&self.region)),
+            ("--service-account", Some(&self.service_account)),
+            ("--time-zone", Some(&self.time_zone)),
+            ("--project", self.project.as_ref()),
+            ("--task-timeout", self.task_timeout.as_ref()),
+            (image_flag, Some(image_value)),
+        ];
+        for (flag, value) in required {
+            if value.is_some_and(|v| v.is_empty()) {
+                return Err(ScheduleError::new(format!("{flag} must not be empty")));
+            }
+        }
         for (var, value) in &self.env {
             if !valid_var(var) || value.is_empty() {
                 return Err(item_error("--env", &format!("{var}={value}")));
@@ -898,6 +918,38 @@ mod tests {
     }
 
     #[test]
+    fn validate_rejects_empty_required_values() {
+        let mut cases: Vec<(ScheduleRequest, &str)> = Vec::new();
+        let mut req = request();
+        req.schedule = String::new();
+        cases.push((req, "--schedule must not be empty"));
+        let mut req = request();
+        req.region = String::new();
+        cases.push((req, "--region must not be empty"));
+        let mut req = request();
+        req.service_account = String::new();
+        cases.push((req, "--service-account must not be empty"));
+        cases.push((
+            request().with_time_zone(""),
+            "--time-zone must not be empty",
+        ));
+        cases.push((request().with_project(""), "--project must not be empty"));
+        cases.push((
+            request().with_task_timeout(""),
+            "--task-timeout must not be empty",
+        ));
+        let mut req = request();
+        req.image = ImageSource::Image(String::new());
+        cases.push((req, "--image must not be empty"));
+        let mut req = request();
+        req.image = ImageSource::Repository(String::new());
+        cases.push((req, "--repository must not be empty"));
+        for (req, expected) in cases {
+            assert_eq!(message(&req), expected);
+        }
+    }
+
+    #[test]
     fn validate_checks_that_each_list_has_a_free_delimiter() {
         let mut req = request();
         req.command = command(&["guards", "@|~#;:+%"]);
@@ -1379,6 +1431,9 @@ ENTRYPOINT [\"gadk-eval\"]
         assert!(runner.calls().is_empty());
     }
 
+    // The one deliberate exception to "unit tests never spawn a process": spec acceptance R10
+    // asks for it, and it only tries to start a program that does not exist, so nothing runs
+    // and nothing touches the network.
     #[tokio::test]
     async fn the_gcloud_runner_reports_a_missing_program_as_not_found() {
         let err = GcloudRunner::new()

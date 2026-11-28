@@ -40,8 +40,11 @@
 //!
 //! 1. Enable the APIs: `gcloud services enable run.googleapis.com cloudscheduler.googleapis.com
 //!    cloudbuild.googleapis.com artifactregistry.googleapis.com --project <project>`.
-//! 2. Create the Docker repository: `gcloud artifacts repositories create <repository>
-//!    --repository-format docker --location <region> --project <project>`.
+//! 2. Create a dedicated test Docker repository: `gcloud artifacts repositories create
+//!    <repository> --repository-format docker --location <region> --project <project>`. Do not
+//!    reuse a repository real jobs are scheduled from: the test deletes
+//!    `gadk-eval:<crate version>` from it during cleanup, which would break any real job using
+//!    that image, and an image already present there means the build path is skipped.
 //! 3. Create the job's service account (`gcloud iam service-accounts create <name> --project
 //!    <project>`) and give it what `alerts` needs for the spec: BigQuery Data Viewer on the
 //!    spec's dataset, BigQuery Job User on the project, and Storage Object Viewer on the spec's
