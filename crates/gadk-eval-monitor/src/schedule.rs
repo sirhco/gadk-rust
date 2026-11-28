@@ -223,6 +223,24 @@ pub(crate) fn check_name(name: &str) -> Result<(), ScheduleError> {
     }
 }
 
+/// Splits the `--env` or `--secret` (`flag`) value `raw` at its first `=` into `(VAR, value)`
+/// and checks both halves as [`ScheduleRequest::validate`] does, with `raw` in the error.
+pub(crate) fn parse_assignment(flag: &str, raw: &str) -> Result<(String, String), ScheduleError> {
+    let Some((var, value)) = raw.split_once('=') else {
+        return Err(item_error(flag, raw));
+    };
+    let value_ok = if flag == "--secret" {
+        valid_secret(value)
+    } else {
+        !value.is_empty()
+    };
+    if valid_var(var) && value_ok {
+        Ok((var.to_owned(), value.to_owned()))
+    } else {
+        Err(item_error(flag, raw))
+    }
+}
+
 /// `invalid <flag> "<raw>": expected …` for `--env` or `--secret`.
 fn item_error(flag: &str, raw: &str) -> ScheduleError {
     let expected = if flag == "--secret" {
@@ -845,6 +863,38 @@ mod tests {
             message(&req),
             "cannot schedule \"report\": use monitor, guard, guards or alerts"
         );
+    }
+
+    #[test]
+    fn parse_assignment_splits_at_the_first_equals_sign() {
+        assert_eq!(
+            parse_assignment("--env", "MODE=a=b"),
+            Ok(("MODE".to_owned(), "a=b".to_owned()))
+        );
+        assert_eq!(
+            parse_assignment("--secret", "HOOK=hook"),
+            Ok(("HOOK".to_owned(), "hook".to_owned()))
+        );
+        assert_eq!(
+            parse_assignment("--secret", "HOOK=hook:2"),
+            Ok(("HOOK".to_owned(), "hook:2".to_owned()))
+        );
+        for (flag, raw, expected) in [
+            ("--env", "MODE", "VAR=value"),
+            ("--env", "MODE=", "VAR=value"),
+            ("--env", "mode=x", "VAR=value"),
+            ("--env", "=x", "VAR=value"),
+            ("--secret", "HOOK", "VAR=name[:version]"),
+            ("--secret", "HOOK=", "VAR=name[:version]"),
+            ("--secret", "HOOK=:2", "VAR=name[:version]"),
+            ("--secret", "HOOK=hook:", "VAR=name[:version]"),
+            ("--secret", "hook=hook", "VAR=name[:version]"),
+        ] {
+            assert_eq!(
+                parse_assignment(flag, raw).unwrap_err().to_string(),
+                format!("invalid {flag} \"{raw}\": expected {expected}")
+            );
+        }
     }
 
     #[test]
