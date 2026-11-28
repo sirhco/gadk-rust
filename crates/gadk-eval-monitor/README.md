@@ -196,6 +196,7 @@ Limits:
 | `gadk-eval experiment <spec.yaml> [--out <url>]` | Runs an experiment from an experiment spec (one Gemini agent on Vertex AI per variant), stores it under `experiments/` of `<url>` when `--out` is given, then prints its summary and, with `--out`, `stored report <name>`; see [Experiment spec](#experiment-spec). |
 | `gadk-eval guard <spec.yaml> [--apply] [--prices <file>] [--out <url>] [--max-bytes <n>]` | Compares both sides of a prompt rollout, prints the report and, with `--out`, stores it under `guards/` of `<url>` and prints `stored report <name>`; with `--apply` it ramps, promotes or aborts the rollout. Exits 0 (advance), 1 (abort), 3 (wait), 4 (no rollout) or 2 (error); see [Guards](#guards). |
 | `gadk-eval guards <source>... [--apply] [--prices <file\|gs://bucket/object>] [--out <url>] [--max-bytes <n>] [--notify <url\|env:NAME>] [--notify-format slack\|json]` | Runs every guard spec in its sources (files, directories, `gs://` objects and prefixes) one at a time, each under a `== <name> ==` line, then prints a summary line; with `--notify`, posts that summary to a webhook when a guard advanced, aborted or errored; see [Running many guards](#running-many-guards) and [Notifications](#notifications). |
+| `gadk-eval schedule <NAME> --schedule <cron> --region <region> --service-account <email> (--image <ref>\|--repository <repo>) [options] -- <command>...` | Deploys a `monitor`, `guard`, `guards` or `alerts` command line as a Cloud Run job plus the Cloud Scheduler job that starts it, and prints the image, job and trigger; `--dry-run` prints the `gcloud` commands instead. Exits 0, or 2 on any error; see [Scheduling](#scheduling). |
 | `gadk-eval alerts <source>... [--prices <file\|gs://bucket/object>] [--max-bytes <n>] [--notify <url\|env:NAME>] [--notify-format slack\|json]` | Checks the usage limits in every alert spec in its sources, one spec at a time, each under a `== <name> ==` line with one line per rule, then prints a summary line; with `--notify`, posts it to a webhook when a rule fired or a spec failed. Exits 0 (no rule fired), 1 (a rule fired) or 2 (error); see [Alerts](#alerts). |
 
 `<url>` is a directory, `file://<dir>` or `gs://<bucket>[/<prefix>]`; other schemes (such as
@@ -945,14 +946,97 @@ upload, with no image rebuild. The guards run one at a time, so keep a whole run
 bounded by `--max-bytes`) well inside the schedule interval. An exit 2 after `--apply` does not
 undo decisions already written: check the printed actions before retrying.
 
-With cron, every hour:
+`gadk-eval schedule` deploys such a command line as a Cloud Run job and the Cloud Scheduler
+job that starts it, through `gcloud`. Every hour, with the image built in the Artifact Registry
+repository `tools` the first time:
+
+```sh
+gadk-eval schedule guards-hourly --schedule "0 * * * *" --region us-central1 \
+  --service-account guard@my-proj.iam.gserviceaccount.com --project my-proj \
+  --repository tools \
+  -- guards gs://my-bucket/guards/ --apply --prices gs://my-bucket/prices.yaml --out gs://my-bucket/monitors
+```
+
+It prints the image, the job and the trigger, and exits 0:
+
+```text
+image: us-central1-docker.pkg.dev/my-proj/tools/gadk-eval:<version>
+job: projects/my-proj/locations/us-central1/jobs/guards-hourly
+trigger: projects/my-proj/locations/us-central1/jobs/guards-hourly
+```
+
+Everything after `--` is the command the job runs: `monitor`, `guard`, `guards` or `alerts`,
+checked as a `gadk-eval` command line before anything is deployed. The job runs one task with
+`--max-retries 0`, so a failed run is not repeated at once and the next scheduled run tries
+again; `--task-timeout <dur>` (such as `30m`) bounds a run. The trigger runs in `--time-zone`
+(default `Etc/UTC`) and calls the job as `--service-account`. `--project` defaults to
+`gcloud config get-value project`.
+
+- `--repository <repo>`: the image is
+  `<region>-docker.pkg.dev/<project>/<repo>/gadk-eval:<version>`, with `<version>` the version of
+  the `gadk-eval` you run. When it is missing, Cloud Build builds it from that crates.io version
+  (several minutes, once per version and repository). A `gadk-eval` built ahead of its crates.io
+  release cannot build its image; use `--image` then.
+- `--image <ref>`: the image is used as is, without a build. It must have `gadk-eval` on `PATH`.
+
+The built image holds only `gadk-eval`. `monitor` and `guard` read their spec from a local file,
+so schedule them with an `--image` that contains the spec; `guards` and `alerts` also read
+`gs://` sources and run from the built image.
+
+Running the same command again updates the job and the trigger, and finishes a deploy that
+stopped half way (each step can be repeated). `--dry-run` (which needs `--project`) prints the
+`gcloud` commands instead of running them. Any failure prints `gadk-eval: schedule: <message>`
+(a failing `gcloud` call adds the last 20 lines of its stderr) and exits 2; the flags and the
+command are checked before the first `gcloud` call.
+
+To post each run's outcome to a webhook (see [Notifications](#notifications)), keep the URL in
+Secret Manager and hand it to the job as an environment variable with
+`--secret VAR=name[:version]` (version default `latest`), so it is never part of the job's
+arguments:
+
+```sh
+gcloud secrets create guards-webhook --data-file webhook-url.txt
+gcloud secrets add-iam-policy-binding guards-webhook \
+  --member serviceAccount:guard@my-proj.iam.gserviceaccount.com \
+  --role roles/secretmanager.secretAccessor
+gadk-eval schedule guards-hourly --schedule "0 * * * *" --region us-central1 \
+  --service-account guard@my-proj.iam.gserviceaccount.com --project my-proj \
+  --repository tools --secret GUARDS_WEBHOOK=guards-webhook \
+  -- guards gs://my-bucket/guards/ --apply --prices gs://my-bucket/prices.yaml --out gs://my-bucket/monitors --notify env:GUARDS_WEBHOOK
+```
+
+`--env VAR=value` sets a plain environment variable. Each `schedule` run sets exactly the
+`--secret` and `--env` variables it is given and removes the job's others.
+
+`gadk-eval schedule` creates no IAM bindings, secrets, service accounts or repositories. It
+needs:
+
+- for the identity that runs it (`gcloud`'s account): Cloud Run Admin
+  (`roles/run.admin`), Cloud Scheduler Admin (`roles/cloudscheduler.admin`) and Service Account
+  User (`roles/iam.serviceAccountUser`) on the job's service account; with `--repository` also
+  Artifact Registry Writer (`roles/artifactregistry.writer`) on the repository, Cloud Build
+  Editor (`roles/cloudbuild.builds.editor`) and Storage Object Creator
+  (`roles/storage.objectCreator`) on the `<project>_cloudbuild` bucket;
+- for the Cloud Build service account (with `--repository`): Artifact Registry Writer on the
+  repository;
+- for the job's service account: the roles its command needs (see [Access (IAM)](#access-iam)),
+  and Cloud Run Invoker (`roles/run.invoker`) on the job, so the trigger can start it. Grant it
+  once after the first `schedule`:
+
+  ```sh
+  gcloud run jobs add-iam-policy-binding guards-hourly --region us-central1 \
+    --member serviceAccount:guard@my-proj.iam.gserviceaccount.com --role roles/run.invoker
+  ```
+
+Without `gadk-eval schedule`, run the command with cron, every hour:
 
 ```text
 0 * * * * /usr/local/bin/gadk-eval guards gs://my-bucket/guards/ --apply --prices gs://my-bucket/prices.yaml --out gs://my-bucket/monitors >> /var/log/gadk-guards.log 2>&1
 ```
 
-As a Cloud Run job started hourly by Cloud Scheduler (the image only needs `gadk-eval`; the
-job's service account needs the roles in [Access (IAM)](#access-iam)):
+or deploy the Cloud Run job and its Cloud Scheduler trigger with `gcloud` yourself (the image
+only needs `gadk-eval`; the job's service account needs the roles in
+[Access (IAM)](#access-iam)):
 
 ```sh
 gcloud run jobs create guards --region us-central1 \
@@ -970,15 +1054,9 @@ gcloud scheduler jobs create http guards-hourly --location us-central1 \
 `--max-retries 0` keeps a failed run from being repeated at once; the next scheduled run tries
 again.
 
-To post each run's outcome to a webhook (see [Notifications](#notifications)), keep the URL in
-Secret Manager and hand it to the job as an environment variable, so it is never part of the
-job's arguments:
+With such a job, hand the webhook secret (created as above) to it with `--set-secrets`:
 
 ```sh
-gcloud secrets create guards-webhook --data-file webhook-url.txt
-gcloud secrets add-iam-policy-binding guards-webhook \
-  --member serviceAccount:guard@my-proj.iam.gserviceaccount.com \
-  --role roles/secretmanager.secretAccessor
 gcloud run jobs update guards --region us-central1 \
   --set-secrets GUARDS_WEBHOOK=guards-webhook:latest \
   --args guards,gs://my-bucket/guards/,--apply,--prices,gs://my-bucket/prices.yaml,--out,gs://my-bucket/monitors,--notify,env:GUARDS_WEBHOOK
@@ -1136,8 +1214,8 @@ rule's filter fields; a `cost` entry also has `unpriced_calls`:
 
 ### Scheduling alerts
 
-Schedule `gadk-eval alerts` as [guards are scheduled](#scheduling), with cron or a Cloud Run
-job, on an interval no longer than the shortest window. Alerts keep no state between runs: a
+Schedule `gadk-eval alerts` as [guards are scheduled](#scheduling), with `gadk-eval schedule`,
+cron or a Cloud Run job, on an interval no longer than the shortest window. Alerts keep no state between runs: a
 rule that stays over its limit fires, and posts, on every run until usage drops or the limit is
 raised. Exit 1 means a rule fired and exit 2 means the run itself failed, so a scheduler can
 treat them differently.
@@ -1413,4 +1491,18 @@ descriptor on its first run (Monitoring Metric Writer):
 ```sh
 GADK_EVAL_MONITOR_LIVE_PROJECT=<project> \
   cargo test -p gadk-eval-monitor --all-features live_metrics_write -- --ignored --nocapture
+```
+
+`gadk-eval schedule` has one that deploys a job and trigger running `alerts` on a `gs://` alert
+spec, runs the job once, deploys again (the update path) and then deletes the trigger, the job
+and the image. It needs `gcloud`, a crate version published on crates.io (the image is built
+from it) and the setup listed in `tests/schedule_live.rs`:
+
+```sh
+GADK_EVAL_MONITOR_LIVE_SCHEDULE_PROJECT=<project> \
+GADK_EVAL_MONITOR_LIVE_SCHEDULE_REGION=us-central1 \
+GADK_EVAL_MONITOR_LIVE_SCHEDULE_REPOSITORY=<repository> \
+GADK_EVAL_MONITOR_LIVE_SCHEDULE_SERVICE_ACCOUNT=<email> \
+GADK_EVAL_MONITOR_LIVE_SCHEDULE_SPEC=gs://<bucket>/<alert spec>.yaml \
+  cargo test -p gadk-eval-monitor --test schedule_live -- --ignored --nocapture
 ```
