@@ -49,6 +49,10 @@
 //! ([`CloudMetricsWriter`]) writes them as custom metrics under `custom.googleapis.com/gadk/`,
 //! so dashboards and alert policies can follow pass rates, judge scores, rollouts and alert rules.
 //!
+//! A [`ScheduleRequest`] describes a `monitor`, `guard`, `guards` or `alerts` command line to run
+//! as a Cloud Run job on a Cloud Scheduler trigger; `gadk-eval schedule` ([`cli`]) deploys it
+//! ([`schedule`]).
+//!
 //! ```no_run
 //! # async fn demo() -> Result<(), gadk_eval_monitor::MonitorError> {
 //! use gadk_eval_monitor::{
@@ -96,6 +100,7 @@ pub mod monitor;
 pub mod pairwise;
 pub mod prices;
 pub mod report;
+pub mod schedule;
 pub mod source;
 pub mod spec;
 pub mod store;
@@ -137,6 +142,7 @@ pub use pairwise::{
 };
 pub use prices::{ModelPrice, PriceTable, TokenUsage};
 pub use report::{MonitorReport, MonitoredRun, Window};
+pub use schedule::{ImageSource, ScheduleError, ScheduleRequest};
 pub use source::bigquery::{BigQueryGuardSource, BigQueryTranscriptSource};
 pub use source::cloud_trace::CloudTraceTranscriptSource;
 pub use source::{ProductionRun, TranscriptQuery, TranscriptSource};
