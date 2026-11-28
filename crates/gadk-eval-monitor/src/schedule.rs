@@ -16,13 +16,20 @@
 //! job started by a Cloud Scheduler trigger.
 //!
 //! A [`ScheduleRequest`] names the job, its cron schedule, region, service account, image
-//! ([`ImageSource`]) and the command it runs. [`ScheduleRequest::validate`] checks it, and
-//! [`dockerfile`] and [`list_flag`] build the pieces of the `gcloud` calls.
-
-// The builders are used by the `gcloud` steps added next; until then only the tests call them.
-#![cfg_attr(not(test), allow(dead_code))]
+//! ([`ImageSource`]) and the command it runs. [`deploy`] checks it
+//! ([`ScheduleRequest::validate`]) and makes the `gcloud` calls through a [`CommandRunner`]
+//! ([`GcloudRunner`] runs the real `gcloud`): the project from `gcloud config get-value
+//! project` unless given, the image (built with Cloud Build from [`dockerfile`] when a
+//! repository's image is missing), `gcloud run jobs deploy`, then `gcloud scheduler jobs
+//! create http` or `update http`. [`dry_run`] prints those commands instead of running them.
 
 use std::collections::HashSet;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use futures::future::BoxFuture;
 
 /// The commands `schedule` can deploy.
 const SCHEDULABLE: [&str; 4] = ["monitor", "guard", "guards", "alerts"];
@@ -32,6 +39,12 @@ const DELIMITERS: &str = "@|~#;:+%";
 
 /// The default Cloud Scheduler time zone.
 pub const DEFAULT_TIME_ZONE: &str = "Etc/UTC";
+
+/// The crate version: the tag of a repository's image and the version its Dockerfile installs.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// How many stderr lines a `gcloud` failure keeps (the last ones).
+const STDERR_LINES: usize = 20;
 
 /// Where the job's image comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -424,9 +437,285 @@ fn shell_quote(word: &str) -> String {
     }
 }
 
+/// The result of one finished command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CommandOutput {
+    /// The exit code (`-1` when the process was ended by a signal).
+    pub status: i32,
+    /// Everything the command wrote to stdout.
+    pub stdout: String,
+    /// Everything the command wrote to stderr.
+    pub stderr: String,
+}
+
+impl CommandOutput {
+    /// An output with exit code `status`.
+    pub fn new(status: i32, stdout: impl Into<String>, stderr: impl Into<String>) -> Self {
+        Self {
+            status,
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        }
+    }
+}
+
+/// Runs a program to completion: how [`deploy`] calls `gcloud` (replaced in tests).
+pub trait CommandRunner: Send + Sync {
+    /// Runs `program` with `args` and returns its exit code and output. An `Err` means the
+    /// program could not be run at all (kind `NotFound` when it is not on `PATH`).
+    fn run<'a>(
+        &'a self,
+        program: &'a str,
+        args: &'a [String],
+    ) -> BoxFuture<'a, std::io::Result<CommandOutput>>;
+}
+
+/// The real [`CommandRunner`]: spawns the program with no stdin and captures stdout and stderr.
+#[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
+pub struct GcloudRunner;
+
+impl GcloudRunner {
+    /// The runner.
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl CommandRunner for GcloudRunner {
+    fn run<'a>(
+        &'a self,
+        program: &'a str,
+        args: &'a [String],
+    ) -> BoxFuture<'a, std::io::Result<CommandOutput>> {
+        Box::pin(async move {
+            let out = tokio::process::Command::new(program)
+                .args(args)
+                .stdin(Stdio::null())
+                .output()
+                .await?;
+            Ok(CommandOutput::new(
+                out.status.code().unwrap_or(-1),
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr),
+            ))
+        })
+    }
+}
+
+/// Deploys `req`: checks it, finds the project and the image (building it when a repository's
+/// image is missing), deploys the Cloud Run job, creates or updates its Cloud Scheduler trigger
+/// and writes `image: …`, `job: …` and `trigger: …` to `stdout`. It stops at the first failure;
+/// every step can be repeated, so running the same request again finishes the rest.
+pub async fn deploy(
+    req: &ScheduleRequest,
+    runner: &dyn CommandRunner,
+    stdout: &mut dyn Write,
+) -> Result<(), ScheduleError> {
+    req.validate()?;
+    let project = match &req.project {
+        Some(project) => project.clone(),
+        None => {
+            let out = gcloud(runner, "config get-value", &project_args()).await?;
+            let project = out.stdout.trim();
+            if project.is_empty() {
+                return Err(ScheduleError::new(
+                    "no project: pass --project or run gcloud config set project <id>",
+                ));
+            }
+            project.to_owned()
+        }
+    };
+    let image = match &req.image {
+        ImageSource::Image(image) => image.clone(),
+        ImageSource::Repository(repository) => {
+            let image = image_ref(&req.region, &project, repository, VERSION);
+            let describe = describe_image_args(&image, &project);
+            if !exists(runner, "artifacts docker images describe", &describe).await? {
+                build(runner, &image, &project, &req.region).await?;
+            }
+            image
+        }
+    };
+    let args = deploy_args(req, &project, &image)?;
+    gcloud(runner, "run jobs deploy", &args).await?;
+    let describe = describe_trigger_args(req, &project);
+    let create = !exists(runner, "scheduler jobs describe", &describe).await?;
+    let step = if create {
+        "scheduler jobs create"
+    } else {
+        "scheduler jobs update"
+    };
+    gcloud(runner, step, &trigger_args(create, req, &project)).await?;
+    let path = job_path(&project, &req.region, &req.name);
+    write!(stdout, "image: {image}\njob: {path}\ntrigger: {path}\n").map_err(stdout_error)
+}
+
+/// Prints the commands [`deploy`] would run for `req` (which must name its project), as POSIX
+/// shell lines: for a repository, the Dockerfile and the build for a missing image; then the job
+/// deploy and the trigger create (an `update http` when the trigger exists).
+pub fn dry_run(req: &ScheduleRequest, stdout: &mut dyn Write) -> Result<(), ScheduleError> {
+    req.validate()?;
+    let Some(project) = &req.project else {
+        return Err(ScheduleError::new("--dry-run needs --project"));
+    };
+    let mut text = String::new();
+    let image = match &req.image {
+        ImageSource::Image(image) => image.clone(),
+        ImageSource::Repository(repository) => {
+            let image = image_ref(&req.region, project, repository, VERSION);
+            text.push_str(&format!("# if {image} is missing:\n"));
+            text.push_str("cat > Dockerfile <<'EOF'\n");
+            text.push_str(&dockerfile(VERSION));
+            text.push_str("EOF\n");
+            text.push_str(&command_line(&build_args(
+                ".",
+                &image,
+                project,
+                &req.region,
+            )));
+            image
+        }
+    };
+    text.push_str(&command_line(&deploy_args(req, project, &image)?));
+    text.push_str("# create, or update if it exists:\n");
+    text.push_str(&command_line(&trigger_args(true, req, project)));
+    stdout.write_all(text.as_bytes()).map_err(stdout_error)
+}
+
+/// `gcloud <args…>` as one shell line.
+fn command_line(args: &[String]) -> String {
+    let mut line = "gcloud".to_owned();
+    for arg in args {
+        line.push(' ');
+        line.push_str(&shell_quote(arg));
+    }
+    line.push('\n');
+    line
+}
+
+fn stdout_error(e: std::io::Error) -> ScheduleError {
+    ScheduleError::new(format!("writing stdout: {e}"))
+}
+
+/// Runs `gcloud <args>` and returns its output when it exits 0; `step` names the call in the
+/// error.
+async fn gcloud(
+    runner: &dyn CommandRunner,
+    step: &str,
+    args: &[String],
+) -> Result<CommandOutput, ScheduleError> {
+    let out = spawn(runner, args).await?;
+    if out.status == 0 {
+        Ok(out)
+    } else {
+        Err(failed(step, &out))
+    }
+}
+
+/// Runs a `gcloud … describe`: `true` when it exits 0, `false` when its stderr says
+/// `NOT_FOUND`, and an error for any other failure.
+async fn exists(
+    runner: &dyn CommandRunner,
+    step: &str,
+    args: &[String],
+) -> Result<bool, ScheduleError> {
+    let out = spawn(runner, args).await?;
+    if out.status == 0 {
+        Ok(true)
+    } else if out.stderr.contains("NOT_FOUND") {
+        Ok(false)
+    } else {
+        Err(failed(step, &out))
+    }
+}
+
+/// Runs `gcloud <args>`; a runner error becomes `gcloud not found on PATH` or
+/// `running gcloud: <error>`.
+async fn spawn(
+    runner: &dyn CommandRunner,
+    args: &[String],
+) -> Result<CommandOutput, ScheduleError> {
+    runner.run("gcloud", args).await.map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            ScheduleError::new("gcloud not found on PATH")
+        } else {
+            ScheduleError::new(format!("running gcloud: {e}"))
+        }
+    })
+}
+
+/// `gcloud <step> failed: <the last 20 lines of stderr>` (or the exit code when stderr is
+/// empty).
+fn failed(step: &str, out: &CommandOutput) -> ScheduleError {
+    let stderr = out.stderr.trim();
+    let detail = if stderr.is_empty() {
+        format!("exit status {}", out.status)
+    } else {
+        let lines: Vec<&str> = stderr.lines().collect();
+        lines[lines.len().saturating_sub(STDERR_LINES)..].join("\n")
+    };
+    ScheduleError::new(format!("gcloud {step} failed: {detail}"))
+}
+
+/// Builds `image` with Cloud Build from [`dockerfile`] in a fresh temporary directory, which is
+/// removed afterwards whether or not the build succeeded.
+async fn build(
+    runner: &dyn CommandRunner,
+    image: &str,
+    project: &str,
+    region: &str,
+) -> Result<(), ScheduleError> {
+    let dir = build_dir()?;
+    let result = build_in(runner, &dir, image, project, region).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+async fn build_in(
+    runner: &dyn CommandRunner,
+    dir: &Path,
+    image: &str,
+    project: &str,
+    region: &str,
+) -> Result<(), ScheduleError> {
+    let file = dir.join("Dockerfile");
+    std::fs::write(&file, dockerfile(VERSION))
+        .map_err(|e| ScheduleError::new(format!("writing {}: {e}", file.display())))?;
+    let args = build_args(&dir.display().to_string(), image, project, region);
+    gcloud(runner, "builds submit", &args).await.map(|_| ())
+}
+
+/// Creates `<temp dir>/gadk-eval-build-<pid>-<nanos>`, trying a later time when the name is
+/// taken.
+fn build_dir() -> Result<PathBuf, ScheduleError> {
+    let mut tries = 0;
+    loop {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir =
+            std::env::temp_dir().join(format!("gadk-eval-build-{}-{nanos}", std::process::id()));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 100 => tries += 1,
+            Err(e) => {
+                return Err(ScheduleError::new(format!(
+                    "creating {}: {e}",
+                    dir.display()
+                )));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::io::ErrorKind;
+
     use super::*;
+    use crate::testutil::{FakeRunner, gcloud_failed, gcloud_ok};
 
     fn command(words: &[&str]) -> Vec<String> {
         words.iter().map(|w| (*w).to_owned()).collect()
@@ -794,5 +1083,331 @@ ENTRYPOINT [\"gadk-eval\"]
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
         assert_eq!(shell_quote(""), "''");
         assert_eq!(shell_quote("a~b"), "'a~b'");
+    }
+
+    /// `gcloud` followed by `args`, as a recorded call.
+    fn call(args: Vec<String>) -> Vec<String> {
+        let mut v = vec!["gcloud".to_owned()];
+        v.extend(args);
+        v
+    }
+
+    const IMAGE: &str = concat!(
+        "us-central1-docker.pkg.dev/my-proj/tools/gadk-eval:",
+        env!("CARGO_PKG_VERSION")
+    );
+
+    async fn deployed(req: &ScheduleRequest, runner: &FakeRunner) -> Result<String, String> {
+        let mut out = Vec::new();
+        let result = deploy(req, runner, &mut out).await;
+        let text = String::from_utf8(out).unwrap();
+        result.map(|()| text).map_err(|e| e.to_string())
+    }
+
+    #[tokio::test]
+    async fn a_full_run_builds_the_image_deploys_and_creates_the_trigger() {
+        let req = request();
+        let runner = FakeRunner::new(vec![
+            gcloud_ok("my-proj\n"),
+            gcloud_failed("ERROR: NOT_FOUND: Requested entity was not found."),
+            gcloud_ok(""),
+            gcloud_ok(""),
+            gcloud_failed("ERROR: (gcloud.scheduler.jobs.describe) NOT_FOUND: Job not found."),
+            gcloud_ok(""),
+        ]);
+        assert_eq!(
+            deployed(&req, &runner).await,
+            Ok(format!(
+                "image: {IMAGE}\n\
+                 job: projects/my-proj/locations/us-central1/jobs/guards-hourly\n\
+                 trigger: projects/my-proj/locations/us-central1/jobs/guards-hourly\n"
+            ))
+        );
+        let calls = runner.calls();
+        let dir = calls[2][3].clone();
+        assert_eq!(
+            calls,
+            vec![
+                call(project_args()),
+                call(describe_image_args(IMAGE, "my-proj")),
+                call(build_args(&dir, IMAGE, "my-proj", "us-central1")),
+                call(deploy_args(&req, "my-proj", IMAGE).unwrap()),
+                call(describe_trigger_args(&req, "my-proj")),
+                call(trigger_args(true, &req, "my-proj")),
+            ]
+        );
+        let prefix = std::env::temp_dir()
+            .join(format!("gadk-eval-build-{}-", std::process::id()))
+            .display()
+            .to_string();
+        assert!(dir.starts_with(&prefix), "{dir}");
+        assert_eq!(runner.dockerfile(), Some(dockerfile(VERSION)));
+        assert!(!Path::new(&dir).exists());
+    }
+
+    #[tokio::test]
+    async fn an_empty_gcloud_project_is_an_error() {
+        let runner = FakeRunner::new(vec![gcloud_ok("\n")]);
+        assert_eq!(
+            deployed(&request(), &runner).await,
+            Err("no project: pass --project or run gcloud config set project <id>".into())
+        );
+        assert_eq!(runner.calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failing_config_get_value_is_reported() {
+        let runner = FakeRunner::new(vec![gcloud_failed("ERROR: no credentials\n")]);
+        assert_eq!(
+            deployed(&request(), &runner).await,
+            Err("gcloud config get-value failed: ERROR: no credentials".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn an_image_ref_skips_describe_and_build_and_an_existing_trigger_is_updated() {
+        let mut req = request().with_project("my-proj");
+        req.image = ImageSource::Image("us-docker.pkg.dev/my-proj/tools/gadk-eval:mine".into());
+        let runner = FakeRunner::new(vec![gcloud_ok(""), gcloud_ok("name: x"), gcloud_ok("")]);
+        let image = "us-docker.pkg.dev/my-proj/tools/gadk-eval:mine";
+        assert_eq!(
+            deployed(&req, &runner).await,
+            Ok(format!(
+                "image: {image}\n\
+                 job: projects/my-proj/locations/us-central1/jobs/guards-hourly\n\
+                 trigger: projects/my-proj/locations/us-central1/jobs/guards-hourly\n"
+            ))
+        );
+        assert_eq!(
+            runner.calls(),
+            vec![
+                call(deploy_args(&req, "my-proj", image).unwrap()),
+                call(describe_trigger_args(&req, "my-proj")),
+                call(trigger_args(false, &req, "my-proj")),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_existing_repository_image_is_reused() {
+        let req = request().with_project("my-proj");
+        let runner = FakeRunner::new(vec![
+            gcloud_ok("image_summary: …"),
+            gcloud_ok(""),
+            gcloud_failed("NOT_FOUND: Job not found."),
+            gcloud_ok(""),
+        ]);
+        assert!(deployed(&req, &runner).await.is_ok());
+        let calls = runner.calls();
+        assert_eq!(calls[0], call(describe_image_args(IMAGE, "my-proj")));
+        assert_eq!(calls[1], call(deploy_args(&req, "my-proj", IMAGE).unwrap()));
+        assert_eq!(calls.len(), 4);
+        assert_eq!(runner.dockerfile(), None);
+    }
+
+    #[tokio::test]
+    async fn an_image_describe_failure_other_than_not_found_stops() {
+        let runner = FakeRunner::new(vec![gcloud_failed("ERROR: PERMISSION_DENIED: denied\n")]);
+        assert_eq!(
+            deployed(&request().with_project("my-proj"), &runner).await,
+            Err(
+                "gcloud artifacts docker images describe failed: ERROR: PERMISSION_DENIED: denied"
+                    .into()
+            )
+        );
+        assert_eq!(runner.calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_build_removes_its_directory_and_stops() {
+        let runner = FakeRunner::new(vec![
+            gcloud_failed("NOT_FOUND"),
+            gcloud_failed("ERROR: build step 0 failed\n"),
+        ]);
+        assert_eq!(
+            deployed(&request().with_project("my-proj"), &runner).await,
+            Err("gcloud builds submit failed: ERROR: build step 0 failed".into())
+        );
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(runner.dockerfile(), Some(dockerfile(VERSION)));
+        assert!(!Path::new(&calls[1][3]).exists());
+    }
+
+    #[tokio::test]
+    async fn a_failed_deploy_stops_before_the_trigger_and_keeps_the_last_20_stderr_lines() {
+        let stderr: String = (1..=25).map(|n| format!("line {n}\n")).collect();
+        let mut req = request().with_project("my-proj");
+        req.image = ImageSource::Image("img:1".into());
+        let runner = FakeRunner::new(vec![gcloud_failed(&stderr)]);
+        let tail: Vec<String> = (6..=25).map(|n| format!("line {n}")).collect();
+        assert_eq!(
+            deployed(&req, &runner).await,
+            Err(format!(
+                "gcloud run jobs deploy failed: {}",
+                tail.join("\n")
+            ))
+        );
+        assert_eq!(runner.calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failure_with_empty_stderr_names_the_exit_status() {
+        let mut req = request().with_project("my-proj");
+        req.image = ImageSource::Image("img:1".into());
+        let runner = FakeRunner::new(vec![Ok(CommandOutput::new(3, "", "  \n"))]);
+        assert_eq!(
+            deployed(&req, &runner).await,
+            Err("gcloud run jobs deploy failed: exit status 3".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_trigger_describe_failure_other_than_not_found_stops() {
+        let mut req = request().with_project("my-proj");
+        req.image = ImageSource::Image("img:1".into());
+        let runner = FakeRunner::new(vec![gcloud_ok(""), gcloud_failed("PERMISSION_DENIED")]);
+        assert_eq!(
+            deployed(&req, &runner).await,
+            Err("gcloud scheduler jobs describe failed: PERMISSION_DENIED".into())
+        );
+        assert_eq!(runner.calls().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn trigger_create_and_update_failures_name_their_step() {
+        let mut req = request().with_project("my-proj");
+        req.image = ImageSource::Image("img:1".into());
+        let runner = FakeRunner::new(vec![
+            gcloud_ok(""),
+            gcloud_failed("NOT_FOUND"),
+            gcloud_failed("bad schedule"),
+        ]);
+        assert_eq!(
+            deployed(&req, &runner).await,
+            Err("gcloud scheduler jobs create failed: bad schedule".into())
+        );
+        let runner = FakeRunner::new(vec![
+            gcloud_ok(""),
+            gcloud_ok(""),
+            gcloud_failed("bad schedule"),
+        ]);
+        assert_eq!(
+            deployed(&req, &runner).await,
+            Err("gcloud scheduler jobs update failed: bad schedule".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn runner_errors_become_messages() {
+        let runner = FakeRunner::new(vec![Err(ErrorKind::NotFound.into())]);
+        assert_eq!(
+            deployed(&request(), &runner).await,
+            Err("gcloud not found on PATH".into())
+        );
+        let runner = FakeRunner::new(vec![Err(std::io::Error::new(
+            ErrorKind::PermissionDenied,
+            "denied",
+        ))]);
+        assert_eq!(
+            deployed(&request(), &runner).await,
+            Err("running gcloud: denied".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn deploy_validates_before_any_call() {
+        let mut req = request();
+        req.name = "Bad".into();
+        let runner = FakeRunner::new(vec![]);
+        assert!(
+            deployed(&req, &runner)
+                .await
+                .unwrap_err()
+                .starts_with("invalid job name")
+        );
+        assert!(runner.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_gcloud_runner_reports_a_missing_program_as_not_found() {
+        let err = GcloudRunner::new()
+            .run("gadk-eval-test-no-such-program", &[])
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+    }
+
+    fn dry(req: &ScheduleRequest) -> Result<String, String> {
+        let mut out = Vec::new();
+        let result = dry_run(req, &mut out);
+        let text = String::from_utf8(out).unwrap();
+        result.map(|()| text).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn dry_run_with_a_repository_prints_the_build_deploy_and_trigger() {
+        let mut req = request()
+            .with_project("my-proj")
+            .with_secret("GUARDS_WEBHOOK", "guards-webhook");
+        req.command = command(&["guards", "gs://b/guards/", "--notify", "env:GUARDS_WEBHOOK"]);
+        assert_eq!(
+            dry(&req),
+            Ok(format!(
+                "# if {IMAGE} is missing:\n\
+                 cat > Dockerfile <<'EOF'\n\
+                 {dockerfile}\
+                 EOF\n\
+                 gcloud builds submit . --tag {IMAGE} --project my-proj --region us-central1 \
+                 --timeout 3600s --machine-type e2-highcpu-8\n\
+                 gcloud run jobs deploy guards-hourly --project my-proj --region us-central1 \
+                 --image {IMAGE} --service-account guard@my-proj.iam.gserviceaccount.com \
+                 --tasks 1 --max-retries 0 --command gadk-eval \
+                 --args=^@^guards@gs://b/guards/@--notify@env:GUARDS_WEBHOOK --clear-env-vars \
+                 --set-secrets=^@^GUARDS_WEBHOOK=guards-webhook:latest\n\
+                 # create, or update if it exists:\n\
+                 gcloud scheduler jobs create http guards-hourly --project my-proj \
+                 --location us-central1 --schedule '0 * * * *' --time-zone Etc/UTC \
+                 --http-method POST \
+                 --uri https://run.googleapis.com/v2/projects/my-proj/locations/us-central1/jobs/guards-hourly:run \
+                 --oauth-service-account-email guard@my-proj.iam.gserviceaccount.com\n",
+                dockerfile = dockerfile(VERSION),
+            ))
+        );
+    }
+
+    #[test]
+    fn dry_run_with_an_image_prints_the_deploy_and_trigger() {
+        let mut req = request()
+            .with_project("my-proj")
+            .with_env("MODE", "a b")
+            .with_task_timeout("30m");
+        req.image = ImageSource::Image("us-docker.pkg.dev/my-proj/tools/gadk-eval:mine".into());
+        assert_eq!(
+            dry(&req),
+            Ok("gcloud run jobs deploy guards-hourly --project my-proj --region us-central1 \
+                --image us-docker.pkg.dev/my-proj/tools/gadk-eval:mine \
+                --service-account guard@my-proj.iam.gserviceaccount.com --tasks 1 \
+                --max-retries 0 --task-timeout 30m --command gadk-eval \
+                --args=^@^guards@gs://b/guards/ '--set-env-vars=^@^MODE=a b' --clear-secrets\n\
+                # create, or update if it exists:\n\
+                gcloud scheduler jobs create http guards-hourly --project my-proj \
+                --location us-central1 --schedule '0 * * * *' --time-zone Etc/UTC \
+                --http-method POST \
+                --uri https://run.googleapis.com/v2/projects/my-proj/locations/us-central1/jobs/guards-hourly:run \
+                --oauth-service-account-email guard@my-proj.iam.gserviceaccount.com\n"
+                .to_owned())
+        );
+    }
+
+    #[test]
+    fn dry_run_needs_a_project_and_a_valid_request() {
+        assert_eq!(dry(&request()), Err("--dry-run needs --project".into()));
+        let mut req = request().with_project("p");
+        req.command = command(&["export"]);
+        assert_eq!(
+            dry(&req),
+            Err("cannot schedule \"export\": use monitor, guard, guards or alerts".into())
+        );
     }
 }

@@ -142,7 +142,9 @@ pub use pairwise::{
 };
 pub use prices::{ModelPrice, PriceTable, TokenUsage};
 pub use report::{MonitorReport, MonitoredRun, Window};
-pub use schedule::{ImageSource, ScheduleError, ScheduleRequest};
+pub use schedule::{
+    CommandOutput, CommandRunner, GcloudRunner, ImageSource, ScheduleError, ScheduleRequest,
+};
 pub use source::bigquery::{BigQueryGuardSource, BigQueryTranscriptSource};
 pub use source::cloud_trace::CloudTraceTranscriptSource;
 pub use source::{ProductionRun, TranscriptQuery, TranscriptSource};
