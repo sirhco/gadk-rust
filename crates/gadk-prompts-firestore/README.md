@@ -8,6 +8,7 @@ write is one Firestore transaction. Each write of a prompt document rewrites all
 upgrade every writer (CLI, console, services) before starting rollouts: an older writer drops the
 `rollouts` field when it changes that prompt. Re-exported by the `gadk` façade as
 `gadk::prompts_firestore` (feature `prompts-firestore`, not in `default`; it enables `prompts`).
+It is built on `gadk-firestore`, the Firestore REST client gadk's Firestore backends share.
 
 ```rust,ignore
 use std::sync::Arc;

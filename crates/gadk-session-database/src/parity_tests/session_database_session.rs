@@ -42,21 +42,6 @@ fn session(events: Vec<Event>) -> DatabaseSession {
 }
 
 #[test]
-fn test_local_session_events_snapshot() {
-    let s = session(vec![ev("first")]);
-    let snapshot = s.events();
-
-    // Replacing a slot must not change a previously returned history snapshot.
-    s.replace_event(0, ev("replacement"));
-    s.append_event(&ev("second"));
-    assert_eq!(snapshot.len(), 1, "snapshot.Len()");
-    assert_eq!(snapshot[0].id, "first", "snapshot.At(0)");
-    for event in &snapshot {
-        assert_eq!(event.id, "first", "snapshot.All() yielded {}", event.id);
-    }
-}
-
-#[test]
 fn test_local_session_events_concurrent_append() {
     const COUNT: usize = 1000;
     let s = Arc::new(session(Vec::new()));

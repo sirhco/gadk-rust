@@ -13,16 +13,16 @@ workspace = true
 
 [dependencies]
 gadk-prompts = { workspace = true }
-gadk-model = { workspace = true, features = ["gcp-auth"] }
+gadk-firestore = { workspace = true }
+gadk-model = { workspace = true }
 gadk-platform = { workspace = true }
-google-cloud-auth = { workspace = true }
 async-trait = { workspace = true }
-bytes = { workspace = true }
 chrono = { workspace = true }
 http = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
 gadk-prompts = { workspace = true, features = ["testsuite"] }
+gadk-firestore = { workspace = true, features = ["test-util"] }
 gadk-model = { workspace = true, features = ["test-util"] }
 tokio = { workspace = true, features = ["test-util"] }

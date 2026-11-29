@@ -27,6 +27,8 @@ openai = ["dep:gadk-openai"]
 # Relational-database sessions (gadk-session-database; sqlite by default — enable the crate's
 # `postgres` feature in your own manifest for PostgreSQL); not in `default`.
 database = ["dep:gadk-session-database"]
+# Sessions in Google Cloud Firestore (gadk-session-firestore); not in `default`.
+session-firestore = ["dep:gadk-session-firestore"]
 # Artifacts in Google Cloud Storage (gadk-artifact-gcs); not in `default`.
 gcs = ["dep:gadk-artifact-gcs"]
 # Versioned prompt registry (gadk-prompts); not in `default`.
@@ -88,6 +90,7 @@ gadk-mcp = { workspace = true, optional = true }
 gadk-anthropic = { workspace = true, optional = true }
 gadk-openai = { workspace = true, optional = true }
 gadk-session-database = { workspace = true, optional = true }
+gadk-session-firestore = { workspace = true, optional = true }
 gadk-vertexai = { workspace = true, optional = true }
 gadk-server = { workspace = true, optional = true }
 gadk-a2a = { workspace = true, optional = true, features = ["server", "client"] }
@@ -216,6 +219,10 @@ required-features = ["openai"]
 [[example]]
 name = "database_session"
 required-features = ["database", "gemini"]
+
+[[example]]
+name = "firestore_session"
+required-features = ["session-firestore", "gemini"]
 
 [[example]]
 name = "gcs_artifacts"

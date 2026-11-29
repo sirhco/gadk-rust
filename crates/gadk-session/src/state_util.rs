@@ -17,7 +17,7 @@
 //! required-field check text and RFC 3339 time formatting.
 
 use chrono::{DateTime, Utc};
-use gadk_platform::go_quote;
+use gadk_platform::{Platform, go_quote};
 use serde_json::{Map, Value};
 
 use crate::error::SessionError;
@@ -98,6 +98,63 @@ pub fn go_rfc3339_nano(t: &DateTime<Utc>) -> String {
     crate::event::go_time::format(t).unwrap_or_else(|| t.to_rfc3339())
 }
 
+/// Truncates `t` to microsecond precision, the precision the persistent session services
+/// store.
+pub fn truncate_to_micros(t: DateTime<Utc>) -> DateTime<Utc> {
+    DateTime::from_timestamp_micros(t.timestamp_micros()).unwrap_or(t)
+}
+
+/// Formats microseconds since the Unix epoch as [`go_rfc3339_nano`] does (UTC, trailing zeros
+/// trimmed); empty for a value out of `DateTime`'s range.
+pub fn micros_rfc3339(us: i64) -> String {
+    DateTime::from_timestamp_micros(us)
+        .map(|t| go_rfc3339_nano(&t))
+        .unwrap_or_default()
+}
+
+/// The stale-session check of `append_event` in a persistent session service: `Err` with the
+/// error text when the stored update time is later than the caller's copy (compared in
+/// microseconds), so a writer holding an old copy cannot overwrite another writer's state.
+///
+/// # Errors
+///
+/// `stale session error: last update time from request ({caller}) is older than in database
+/// ({stored})`, both times as [`micros_rfc3339`] formats them.
+pub fn check_not_stale(caller: DateTime<Utc>, stored: DateTime<Utc>) -> Result<(), String> {
+    let (caller_us, stored_us) = (caller.timestamp_micros(), stored.timestamp_micros());
+    if stored_us > caller_us {
+        return Err(format!(
+            "stale session error: last update time from request ({}) is older than in database ({})",
+            micros_rfc3339(caller_us),
+            micros_rfc3339(stored_us)
+        ));
+    }
+    Ok(())
+}
+
+/// The checks and fixes a persistent session service applies to an event before
+/// `append_event` stores it. `Ok(false)` for a partial event, which is not stored. Otherwise
+/// the event's requested auth configs must decode (a stored request that does not would fail
+/// every later read of the session), a missing event ID is taken from `platform`, the
+/// timestamp is truncated to microseconds, and the result is `Ok(true)`.
+///
+/// # Errors
+///
+/// `cannot append event: {reason}` for a requested auth config that does not decode; the event
+/// is left unchanged.
+pub fn prepare_append(event: &mut Event, platform: &Platform) -> Result<bool, String> {
+    if event.response.partial {
+        return Ok(false);
+    }
+    check_requested_auth_configs(&event.actions.requested_auth_configs)
+        .map_err(|e| format!("cannot append event: {e}"))?;
+    if event.id.is_empty() {
+        event.id = platform.new_uuid();
+    }
+    event.timestamp = truncate_to_micros(event.timestamp);
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -168,5 +225,86 @@ mod tests {
         assert_eq!(go_rfc3339_nano(&t), "2026-07-17T10:00:00Z");
         let t = t + chrono::Duration::microseconds(1500);
         assert_eq!(go_rfc3339_nano(&t), "2026-07-17T10:00:00.0015Z");
+    }
+
+    #[test]
+    fn truncate_to_micros_drops_nanoseconds() {
+        let t: DateTime<Utc> = "2026-01-02T03:04:05.123456789Z".parse().unwrap();
+        assert_eq!(
+            truncate_to_micros(t),
+            "2026-01-02T03:04:05.123456Z"
+                .parse::<DateTime<Utc>>()
+                .unwrap()
+        );
+        let whole = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        assert_eq!(truncate_to_micros(whole), whole);
+    }
+
+    #[test]
+    fn micros_rfc3339_trims_trailing_zeros() {
+        let t = Utc.with_ymd_and_hms(2026, 7, 17, 10, 0, 0).unwrap();
+        assert_eq!(micros_rfc3339(t.timestamp_micros()), "2026-07-17T10:00:00Z");
+        assert_eq!(
+            micros_rfc3339(t.timestamp_micros() + 1500),
+            "2026-07-17T10:00:00.0015Z"
+        );
+        assert_eq!(micros_rfc3339(i64::MIN), "");
+    }
+
+    #[test]
+    fn check_not_stale_refuses_only_a_later_stored_time() {
+        let caller = Utc.with_ymd_and_hms(2000, 1, 1, 0, 0, 7).unwrap();
+        let stored = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+        assert_eq!(check_not_stale(stored, stored), Ok(()));
+        assert_eq!(check_not_stale(stored, caller), Ok(()));
+        // Nanoseconds below the microsecond are ignored.
+        assert_eq!(
+            check_not_stale(caller, caller + chrono::Duration::nanoseconds(999)),
+            Ok(())
+        );
+        assert_eq!(
+            check_not_stale(caller, stored).unwrap_err(),
+            "stale session error: last update time from request (2000-01-01T00:00:07Z) is older than in database (2026-01-01T00:00:00Z)"
+        );
+    }
+
+    #[test]
+    fn prepare_append_skips_partial_checks_auth_and_fills_id_and_time() {
+        let platform = Platform::deterministic(7);
+        let mut partial = crate::Event::default();
+        partial.response.partial = true;
+        assert_eq!(prepare_append(&mut partial, &platform), Ok(false));
+        assert!(partial.id.is_empty());
+
+        let mut ev = crate::Event {
+            timestamp: "2026-01-02T03:04:05.123456789Z".parse().unwrap(),
+            ..Default::default()
+        };
+        assert_eq!(prepare_append(&mut ev, &platform), Ok(true));
+        assert_eq!(ev.id, Platform::deterministic(7).new_uuid());
+        assert_eq!(
+            ev.timestamp,
+            "2026-01-02T03:04:05.123456Z"
+                .parse::<DateTime<Utc>>()
+                .unwrap()
+        );
+        let mut named = crate::Event {
+            id: "e".into(),
+            ..Default::default()
+        };
+        assert_eq!(prepare_append(&mut named, &platform), Ok(true));
+        assert_eq!(named.id, "e");
+
+        let mut bad = crate::Event::default();
+        bad.actions.requested_auth_configs = std::collections::BTreeMap::from([(
+            "call-1".to_owned(),
+            crate::toolauth::Config {
+                credential_key: "k".into(),
+                ..Default::default()
+            },
+        )]);
+        let err = prepare_append(&mut bad, &platform).unwrap_err();
+        assert!(err.starts_with("cannot append event: "), "{err}");
+        assert!(bad.id.is_empty());
     }
 }

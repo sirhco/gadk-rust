@@ -12,8 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A stateful in-memory Firestore REST v1 fake: documents, optimistic read-write
-//! transactions (reads via batchGet), runQuery, and injectable commit aborts.
+//! An in-memory Firestore REST v1 fake for tests (feature `test-util`): documents, optimistic
+//! read-write transactions (reads through `batchGet`, and `runQuery` with a transaction),
+//! commits with or without a transaction, `update` writes with the `currentDocument.exists =
+//! false` precondition and `delete` writes (a commit applies all of its writes or none),
+//! `runQuery` with `allDescendants`, an ascending `orderBy` on `__name__`, a `startAt` cursor on
+//! `__name__` (a `referenceValue`), `limit` and a `select` of `__name__`, and injectable aborts
+//! of transactional commits. Like Firestore without a composite index, a `runQuery` ordered by
+//! `__name__` descending is refused with `400 FAILED_PRECONDITION` (`The query requires an
+//! index.`).
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -22,7 +31,9 @@ use std::sync::{Arc, Mutex};
 use gadk_model::rest::test_util::{FakeResponse, FakeServer, RecordedRequest};
 use serde_json::{Value, json};
 
+/// The fake's documents and open transactions.
 #[derive(Default)]
+#[non_exhaustive]
 pub struct State {
     /// full document name → (fields, update counter)
     pub docs: BTreeMap<String, (Value, u64)>,
@@ -33,10 +44,16 @@ pub struct State {
     pub created: HashMap<String, String>,
 }
 
+/// A running fake: point `FirestoreConfig::endpoint` at `server.url()`.
+#[non_exhaustive]
 pub struct Fake {
+    /// The loopback server answering the REST calls.
     pub server: FakeServer,
+    /// The number of upcoming transactional commits to answer `409 ABORTED`.
     pub abort_next: Arc<AtomicUsize>,
+    /// Every request received, oldest first.
     pub requests: Arc<Mutex<Vec<RecordedRequest>>>,
+    /// The documents and open transactions.
     pub state: Arc<Mutex<State>>,
 }
 
@@ -67,6 +84,7 @@ fn err(status: u16, code: &str) -> FakeResponse {
     )
 }
 
+/// Starts an empty fake on a loopback port.
 pub fn start() -> Fake {
     let state: Arc<Mutex<State>> = Arc::default();
     let abort_next = Arc::new(AtomicUsize::new(0));
@@ -92,26 +110,42 @@ pub fn start() -> Fake {
         }
         if path.ends_with(":commit") {
             let body = req.json();
-            let tx = body["transaction"].as_str().unwrap_or_default().to_owned();
-            let Some(reads) = s.txs.remove(&tx) else {
-                return err(400, "INVALID_ARGUMENT");
+            // A commit without a transaction has nothing read to check and is never aborted.
+            let reads = match body["transaction"].as_str() {
+                Some(tx) => {
+                    let Some(reads) = s.txs.remove(tx) else {
+                        return err(400, "INVALID_ARGUMENT");
+                    };
+                    if ab.load(Ordering::SeqCst) > 0 {
+                        ab.fetch_sub(1, Ordering::SeqCst);
+                        return err(409, "ABORTED");
+                    }
+                    reads
+                }
+                None => HashMap::new(),
             };
-            if ab.load(Ordering::SeqCst) > 0 {
-                ab.fetch_sub(1, Ordering::SeqCst);
-                return err(409, "ABORTED");
-            }
             for (name, seen) in &reads {
                 let now = s.docs.get(name).map_or(0, |d| d.1);
                 if now != *seen {
                     return err(409, "ABORTED");
                 }
             }
-            for w in body["writes"].as_array().cloned().unwrap_or_default() {
-                let doc = &w["update"];
-                let name = doc["name"].as_str().unwrap_or_default().to_owned();
-                if w["currentDocument"]["exists"] == json!(false) && s.docs.contains_key(&name) {
+            let writes = body["writes"].as_array().cloned().unwrap_or_default();
+            // Every precondition first, so a failed commit changes nothing.
+            for w in &writes {
+                let name = w["update"]["name"].as_str().unwrap_or_default();
+                if w["currentDocument"]["exists"] == json!(false) && s.docs.contains_key(name) {
                     return err(400, "FAILED_PRECONDITION");
                 }
+            }
+            for w in writes {
+                if let Some(name) = w["delete"].as_str() {
+                    s.docs.remove(name);
+                    s.created.remove(name);
+                    continue;
+                }
+                let doc = &w["update"];
+                let name = doc["name"].as_str().unwrap_or_default().to_owned();
                 let n = counter.fetch_add(1, Ordering::SeqCst);
                 if !s.docs.contains_key(&name) {
                     s.created
@@ -152,25 +186,77 @@ pub fn start() -> Fake {
         }
         if let Some(parent) = path.strip_suffix(":runQuery") {
             let parent = decode_path(parent);
-            let from = &req.json()["structuredQuery"]["from"][0];
+            let body = req.json();
+            let query = &body["structuredQuery"];
+            let from = &query["from"][0];
             let coll = from["collectionId"].as_str().unwrap_or_default();
             let all = from["allDescendants"] == json!(true);
+            let names_only = query["select"]["fields"]
+                .as_array()
+                .is_some_and(|f| f.iter().all(|f| f["fieldPath"] == "__name__"));
+            // Firestore serves a descending `__name__` order only from a composite index.
+            let descending = query["orderBy"].as_array().is_some_and(|o| {
+                o.iter().any(|o| {
+                    o["field"]["fieldPath"] == "__name__" && o["direction"] == "DESCENDING"
+                })
+            });
+            if descending {
+                return FakeResponse::json_status(
+                    400,
+                    json!({"error": {
+                        "code": 400,
+                        "message": "The query requires an index. You can create it here: (fake)",
+                        "status": "FAILED_PRECONDITION",
+                    }})
+                    .to_string(),
+                );
+            }
+            // A `startAt` cursor on `__name__`: from that name (`before`) or just after it.
+            let start = query["startAt"]["values"][0]["referenceValue"]
+                .as_str()
+                .map(|name| (name.to_owned(), query["startAt"]["before"] == json!(true)));
+            let limit = query["limit"]
+                .as_u64()
+                .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
             let prefix = format!("{parent}/");
-            let mut out = Vec::new();
-            for (name, (fields, _)) in &s.docs {
-                let Some(rest) = name.strip_prefix(&prefix) else {
-                    continue;
-                };
-                let segs: Vec<&str> = rest.split('/').collect();
-                let hit = if all {
-                    segs.len() >= 2 && segs[segs.len() - 2] == coll
-                } else {
-                    segs.len() == 2 && segs[0] == coll
-                };
-                if hit {
-                    let created = s.created.get(name).cloned().unwrap_or_default();
-                    out.push(json!({"document": {"name": name, "fields": fields, "createTime": created, "updateTime": created}, "readTime": "2026-11-15T00:00:00Z"}));
+            let mut hits: Vec<String> = s
+                .docs
+                .keys()
+                .filter(|name| {
+                    let Some(rest) = name.strip_prefix(&prefix) else {
+                        return false;
+                    };
+                    let segs: Vec<&str> = rest.split('/').collect();
+                    if all {
+                        segs.len() >= 2 && segs[segs.len() - 2] == coll
+                    } else {
+                        segs.len() == 2 && segs[0] == coll
+                    }
+                })
+                .filter(|name| match &start {
+                    Some((at, true)) => name.as_str() >= at.as_str(),
+                    Some((at, false)) => name.as_str() > at.as_str(),
+                    None => true,
+                })
+                .cloned()
+                .collect();
+            hits.truncate(limit);
+            let st = &mut *s;
+            if let Some(tx) = body["transaction"].as_str()
+                && let Some(reads) = st.txs.get_mut(tx)
+            {
+                for name in &hits {
+                    reads.insert(name.clone(), st.docs.get(name).map_or(0, |d| d.1));
                 }
+            }
+            let mut out = Vec::new();
+            for name in &hits {
+                let created = st.created.get(name).cloned().unwrap_or_default();
+                let mut doc = json!({"name": name, "createTime": created, "updateTime": created});
+                if !names_only {
+                    doc["fields"] = st.docs[name].0.clone();
+                }
+                out.push(json!({"document": doc, "readTime": "2026-11-15T00:00:00Z"}));
             }
             if out.is_empty() {
                 out.push(json!({"readTime": "2026-11-15T00:00:00Z"}));

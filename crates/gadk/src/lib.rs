@@ -129,6 +129,11 @@ pub use gadk_session as session;
 /// feature (feature `database`, not on by default; re-export of `gadk-session-database`).
 #[cfg(feature = "database")]
 pub use gadk_session_database as session_database;
+/// Sessions in Google Cloud Firestore (Native mode) with stale-session rejection and an
+/// optional TTL (feature `session-firestore`, not on by default; re-export of
+/// `gadk-session-firestore`).
+#[cfg(feature = "session-firestore")]
+pub use gadk_session_firestore as session_firestore;
 /// OpenTelemetry export: tracer, logger and meter providers
 /// from options and the environment (OTLP/HTTP, export to `telemetry.googleapis.com`, the GCP
 /// resource detector) and the `tracing` layer that exports gadk's ADK spans and log records

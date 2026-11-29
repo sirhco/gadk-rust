@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use gadk_model::gcp_auth::adc_credentials;
+use gadk_firestore::{Client, FirestoreConfig, FirestoreError, encode_doc_id};
 use gadk_prompts::{
     Label, NewVersion, PromptEntry, PromptSnapshot, PromptStore, PromptVersion, Rollout,
     RolloutSnapshot, StoreError, VersionMeta, content_hash, validate_name,
@@ -26,8 +26,6 @@ use gadk_prompts::{
 use http::Method;
 use serde_json::{Value, json};
 
-use crate::client::{CallError, Client};
-use crate::config::{DEFAULT_ENDPOINT, FirestoreConfig, SCOPES};
 use crate::value::{prompt_fields, read_prompt, read_version, version_fields};
 
 const ATTEMPTS: usize = 3;
@@ -35,14 +33,17 @@ const ATTEMPTS: usize = 3;
 /// Documents per `batchGet` request.
 const BATCH_GET_LIMIT: usize = 100;
 
-/// The document ID of prompt `name`: `%` → `%25`, `/` → `%2F`.
-pub fn encode_doc_id(name: &str) -> String {
-    name.replace('%', "%25").replace('/', "%2F")
-}
-
-/// `id` as a URL path segment (escape `%` once more).
-fn url_seg(id: &str) -> String {
-    id.replace('%', "%25")
+/// `e` as the store error it has always been: `Http`, `Io`, `Decode` and `Invalid` keep their
+/// variant and text. `NotFound` and `Aborted` reach the store only through the transaction
+/// paths (`FirestoreStore::map`); here they, and any later variant, become `Io`.
+fn store_error(e: FirestoreError) -> StoreError {
+    match e {
+        FirestoreError::Http { status, body } => StoreError::Http { status, body },
+        FirestoreError::Io(s) => StoreError::Io(s),
+        FirestoreError::Decode(s) => StoreError::Decode(s),
+        FirestoreError::Invalid(s) => StoreError::Invalid(s),
+        other => StoreError::Io(other.to_string()),
+    }
 }
 
 /// Prompts in Firestore. See the crate docs for the layout.
@@ -91,62 +92,11 @@ impl FirestoreStore {
     /// outside `[A-Za-z0-9._-]+` (or `.` / `..`); `Io` when Application Default
     /// Credentials are needed and cannot be resolved.
     pub fn new(config: FirestoreConfig) -> Result<Self, StoreError> {
-        if config.project.is_empty() {
-            return Err(StoreError::Invalid("firestore: project is required".into()));
-        }
-        let root_path = config.root.as_deref().unwrap_or("").trim_matches('/');
-        if !root_path.is_empty()
-            && let Some(bad) = root_path.split('/').find(|seg| {
-                seg.is_empty()
-                    || *seg == "."
-                    || *seg == ".."
-                    || !seg
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-            })
-        {
-            return Err(StoreError::Invalid(format!(
-                "firestore root {root_path:?}: segment {bad:?} must match [A-Za-z0-9._-]+ and not be `.` or `..`"
-            )));
-        }
-        if !root_path.is_empty() && !root_path.split('/').count().is_multiple_of(2) {
-            return Err(StoreError::Invalid(format!(
-                "firestore root {root_path:?} must be a document path (an even number of segments)"
-            )));
-        }
-        let emulator = config
-            .env
-            .var("FIRESTORE_EMULATOR_HOST")
-            .filter(|h| !h.is_empty());
-        let endpoint = match (&config.endpoint, &emulator) {
-            (Some(e), _) if !e.is_empty() => e.clone(),
-            (_, Some(h)) if h.contains("://") => h.clone(),
-            (_, Some(h)) => format!("http://{h}"),
-            _ => DEFAULT_ENDPOINT.to_owned(),
-        };
-        let no_auth = emulator.is_some() || endpoint.starts_with("http://");
-        let credentials = match (no_auth, config.credentials) {
-            (true, _) => None,
-            (false, Some(c)) => Some(c),
-            (false, None) => {
-                let file = config.env.var("GOOGLE_APPLICATION_CREDENTIALS");
-                Some(
-                    adc_credentials(file.as_deref(), &SCOPES)
-                        .map_err(|e| StoreError::Io(format!("firestore credentials: {e}")))?,
-                )
-            }
-        };
-        let db = format!(
-            "projects/{}/databases/{}/documents",
-            config.project, config.database
-        );
-        let root = if root_path.is_empty() {
-            db.clone()
-        } else {
-            format!("{db}/{root_path}")
-        };
+        let client = Client::new(&config).map_err(store_error)?;
+        let db = client.db().to_owned();
+        let root = client.root().to_owned();
         Ok(Self {
-            client: Client::new(&endpoint, credentials, config.http_client),
+            client,
             db,
             root,
             cache: Mutex::default(),
@@ -157,17 +107,17 @@ impl FirestoreStore {
         format!("{}/prompts/{id}", self.root)
     }
 
-    fn map(&self, name: &str, e: CallError) -> StoreError {
+    fn map(&self, name: &str, e: FirestoreError) -> StoreError {
         match e {
-            CallError::NotFound => StoreError::NotFound {
+            FirestoreError::NotFound { .. } => StoreError::NotFound {
                 name: name.into(),
                 selector: String::new(),
             },
-            CallError::Aborted => StoreError::Conflict {
+            FirestoreError::Aborted { .. } => StoreError::Conflict {
                 expected: None,
                 actual: None,
             },
-            CallError::Store(s) => s,
+            other => store_error(other),
         }
     }
 
@@ -177,7 +127,7 @@ impl FirestoreStore {
         &self,
         doc: &str,
         tx: &str,
-    ) -> Result<Option<serde_json::Map<String, Value>>, CallError> {
+    ) -> Result<Option<serde_json::Map<String, Value>>, FirestoreError> {
         let v = self
             .client
             .call(
@@ -186,7 +136,7 @@ impl FirestoreStore {
                 Some(json!({"documents": [doc], "transaction": tx})),
             )
             .await?;
-        let decode = |m: &str| CallError::Store(StoreError::Decode(format!("batchGet: {m}")));
+        let decode = |m: &str| FirestoreError::Decode(format!("batchGet: {m}"));
         let items = v
             .as_array()
             .ok_or_else(|| decode("response is not an array"))?;
@@ -254,7 +204,8 @@ impl FirestoreStore {
                     &format!("{}:batchGet", self.db),
                     Some(json!({"documents": chunk})),
                 )
-                .await?;
+                .await
+                .map_err(store_error)?;
             let items = reply
                 .as_array()
                 .ok_or_else(|| StoreError::Decode("batchGet: response is not an array".into()))?;
@@ -367,9 +318,10 @@ fn prompt_document(d: &Value) -> Option<(String, String, serde_json::Map<String,
     ))
 }
 
+/// `doc` as a URL path: `%` escaped once more. `doc` is
+/// `projects/…/documents/…/prompts/{id}[/versions/{n}]`; only ids contain `%`.
 fn url_doc(doc: &str) -> String {
-    // doc is "projects/…/documents/…/prompts/{id}[/versions/{n}]"; only ids contain '%'.
-    url_seg(doc)
+    doc.replace('%', "%25")
 }
 
 #[async_trait]
@@ -397,7 +349,8 @@ impl PromptStore for FirestoreStore {
         let prompts = self
             .client
             .call_unclassified(Method::POST, &path, Some(query))
-            .await?;
+            .await
+            .map_err(store_error)?;
         let mut listed = Vec::new();
         let mut rollouts = RolloutSnapshot::default();
         for (doc, created, fields) in prompts
@@ -430,7 +383,8 @@ impl PromptStore for FirestoreStore {
                 &format!("{}:batchGet", self.db),
                 Some(json!({"documents": [self.prompt_doc(&encode_doc_id(name))]})),
             )
-            .await?;
+            .await
+            .map_err(store_error)?;
         let items = reply
             .as_array()
             .ok_or_else(|| StoreError::Decode("batchGet: response is not an array".into()))?;
@@ -461,13 +415,17 @@ impl PromptStore for FirestoreStore {
         let pdoc = self.prompt_doc(&id);
         let hash = content_hash(&new.template, new.config.as_ref());
         for attempt in 1..=ATTEMPTS {
-            let tx = self.begin().await.map_err(|e| self.map(&new.name, e))?;
+            let tx = self
+                .client
+                .begin()
+                .await
+                .map_err(|e| self.map(&new.name, e))?;
             let cur = match self.get(&pdoc, &tx).await {
                 Ok(Some(f)) => {
                     let (latest, labels, rollouts) = match read_prompt(&f) {
                         Ok(state) => state,
                         Err(e) => {
-                            self.rollback(&tx).await;
+                            self.client.rollback(&tx).await;
                             return Err(e);
                         }
                     };
@@ -483,7 +441,7 @@ impl PromptStore for FirestoreStore {
                     rollouts: BTreeMap::new(),
                 },
                 Err(e) => {
-                    self.rollback(&tx).await;
+                    self.client.rollback(&tx).await;
                     return Err(self.map(&new.name, e));
                 }
             };
@@ -494,18 +452,18 @@ impl PromptStore for FirestoreStore {
                         let last = match read_version(&f) {
                             Ok(last) => last,
                             Err(e) => {
-                                self.rollback(&tx).await;
+                                self.client.rollback(&tx).await;
                                 return Err(e);
                             }
                         };
                         if last.meta.hash == hash {
-                            self.rollback(&tx).await;
+                            self.client.rollback(&tx).await;
                             return Ok((last, false));
                         }
                     }
                     Ok(None) => {}
                     Err(e) => {
-                        self.rollback(&tx).await;
+                        self.client.rollback(&tx).await;
                         return Err(self.map(&new.name, e));
                     }
                 }
@@ -529,9 +487,9 @@ impl PromptStore for FirestoreStore {
                 json!({"update": {"name": format!("{pdoc}/versions/{}", v.version), "fields": version_fields(&v)},
                        "currentDocument": {"exists": false}}),
             ];
-            match self.commit(&tx, writes).await {
+            match self.client.commit(Some(&tx), writes).await {
                 Ok(()) => return Ok((v, true)),
-                Err(CallError::Aborted) if attempt < ATTEMPTS => continue,
+                Err(FirestoreError::Aborted { .. }) if attempt < ATTEMPTS => continue,
                 Err(e) => return Err(self.map(&new.name, e)),
             }
         }
@@ -702,47 +660,6 @@ fn apply_rollout(
 }
 
 impl FirestoreStore {
-    async fn begin(&self) -> Result<String, CallError> {
-        let v = self
-            .client
-            .call(
-                Method::POST,
-                &format!("{}:beginTransaction", self.db),
-                Some(json!({"options": {"readWrite": {}}})),
-            )
-            .await?;
-        v.get("transaction")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| {
-                CallError::Store(StoreError::Decode(
-                    "beginTransaction: no transaction".into(),
-                ))
-            })
-    }
-
-    async fn commit(&self, tx: &str, writes: Vec<Value>) -> Result<(), CallError> {
-        self.client
-            .call(
-                Method::POST,
-                &format!("{}:commit", self.db),
-                Some(json!({"transaction": tx, "writes": writes})),
-            )
-            .await
-            .map(|_| ())
-    }
-
-    async fn rollback(&self, tx: &str) {
-        let _ = self
-            .client
-            .call(
-                Method::POST,
-                &format!("{}:rollback", self.db),
-                Some(json!({"transaction": tx})),
-            )
-            .await;
-    }
-
     /// `Some((version, expected))` sets the label, `None` removes it; either way the label's
     /// rollout is removed.
     async fn label_op(
@@ -767,25 +684,25 @@ impl FirestoreStore {
         validate_name(name)?;
         let pdoc = self.prompt_doc(&encode_doc_id(name));
         for attempt in 1..=ATTEMPTS {
-            let tx = self.begin().await.map_err(|e| self.map(name, e))?;
+            let tx = self.client.begin().await.map_err(|e| self.map(name, e))?;
             let fields = match self.get(&pdoc, &tx).await {
                 Ok(Some(f)) => f,
                 Ok(None) => {
-                    self.rollback(&tx).await;
+                    self.client.rollback(&tx).await;
                     return Err(StoreError::NotFound {
                         name: name.into(),
                         selector: String::new(),
                     });
                 }
                 Err(e) => {
-                    self.rollback(&tx).await;
+                    self.client.rollback(&tx).await;
                     return Err(self.map(name, e));
                 }
             };
             let (latest, labels, rollouts) = match read_prompt(&fields) {
                 Ok(state) => state,
                 Err(e) => {
-                    self.rollback(&tx).await;
+                    self.client.rollback(&tx).await;
                     return Err(e);
                 }
             };
@@ -797,19 +714,19 @@ impl FirestoreStore {
             match f(&mut cur) {
                 Ok(true) => {}
                 Ok(false) => {
-                    self.rollback(&tx).await;
+                    self.client.rollback(&tx).await;
                     return Ok(());
                 }
                 Err(e) => {
-                    self.rollback(&tx).await;
+                    self.client.rollback(&tx).await;
                     return Err(e);
                 }
             }
             let fields = prompt_fields(name, cur.latest, &cur.labels, &cur.rollouts);
             let writes = vec![json!({"update": {"name": pdoc, "fields": fields}})];
-            match self.commit(&tx, writes).await {
+            match self.client.commit(Some(&tx), writes).await {
                 Ok(()) => return Ok(()),
-                Err(CallError::Aborted) if attempt < ATTEMPTS => continue,
+                Err(FirestoreError::Aborted { .. }) if attempt < ATTEMPTS => continue,
                 Err(e) => return Err(self.map(name, e)),
             }
         }
@@ -825,6 +742,12 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
+
+    #[test]
+    fn url_doc_escapes_percent_once_more() {
+        assert_eq!(url_doc("a%2Fb"), "a%252Fb");
+        assert_eq!(url_doc("prompts/x/versions/1"), "prompts/x/versions/1");
+    }
 
     fn version(n: u32, template: &str) -> Arc<PromptVersion> {
         Arc::new(PromptVersion {

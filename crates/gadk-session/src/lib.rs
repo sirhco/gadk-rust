@@ -23,6 +23,7 @@ mod legacy;
 mod requested_auth;
 mod service;
 pub mod state_util;
+pub mod stored;
 mod tool_confirmation;
 pub mod toolauth;
 

@@ -1292,6 +1292,7 @@ dependencies = [
  "gadk-server",
  "gadk-session",
  "gadk-session-database",
+ "gadk-session-firestore",
  "gadk-telemetry",
  "gadk-tools",
  "gadk-vertexai",
@@ -1790,6 +1791,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "gadk-firestore"
+version = "0.5.31"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "chrono",
+ "gadk-firestore",
+ "gadk-model",
+ "gadk-platform",
+ "google-cloud-auth",
+ "http",
+ "serde_json",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "gadk-gemini"
 version = "0.5.31"
 dependencies = [
@@ -2076,12 +2094,11 @@ name = "gadk-prompts-firestore"
 version = "0.5.31"
 dependencies = [
  "async-trait",
- "bytes",
  "chrono",
+ "gadk-firestore",
  "gadk-model",
  "gadk-platform",
  "gadk-prompts",
- "google-cloud-auth",
  "http",
  "serde_json",
  "tokio",
@@ -2166,6 +2183,21 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "gadk-session-firestore"
+version = "0.5.31"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures",
+ "gadk-firestore",
+ "gadk-model",
+ "gadk-platform",
+ "gadk-session",
+ "serde_json",
  "tokio",
 ]
 

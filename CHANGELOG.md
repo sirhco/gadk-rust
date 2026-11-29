@@ -7,6 +7,32 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-firestore`: the Google Cloud Firestore REST v1 client that gadk's Firestore backends
+  share: `FirestoreConfig` (moved from `gadk-prompts-firestore`, which re-exports it), `Client`
+  (Application Default Credentials, no credentials for the emulator, classified errors in a
+  transaction, unclassified outside one), the transaction calls `begin`, `commit`, `rollback`,
+  `batch_get` and `run_query`, `Document`, `encode_doc_id`, `url_segment`, the `value` field
+  helpers and `FirestoreError`.
+  Feature `test-util` adds `gadk_firestore::fake`, an in-memory Firestore REST fake for tests.
+- `gadk-session-firestore`: `FirestoreSessionService`, a `SessionService` in Google Cloud
+  Firestore (Native mode) for serverless deployments. `new(FirestoreConfig)`, `with_platform`
+  and `with_ttl(Duration)` (sets `expire_at` on session and event documents for a Firestore TTL
+  policy); `append_event` refuses a stale session with the database session service's error
+  text, and transactions Firestore aborts run again, 5 attempts in all. The façade re-exports
+  it as `gadk::session_firestore` (feature `session-firestore`, not in `default`); example
+  `firestore_session`.
+- `gadk-session`: the helpers the persistent session services share, `stored::SessionData` (a
+  session's IDs, merged state, events and last update time behind one lock) and
+  `state_util::{truncate_to_micros, micros_rfc3339, check_not_stale, prepare_append}`;
+  `gadk-session-database` and `gadk-session-firestore` use them.
+
+### Changed
+
+- `gadk-prompts-firestore` is built on `gadk-firestore`. Its public API, error texts and
+  requests are unchanged; `FirestoreConfig` and `encode_doc_id` are now re-exports.
+
 ## [0.5.31] - 2026-11-29
 
 ### Added

@@ -619,5 +619,34 @@ class EdgeTest(unittest.TestCase):
         self.assertTrue(any("gadk -> gadk-openapi must be optional = true" in e for e in errs), errs)
 
 
+    def test_firestore_edges_are_exactly_model_platform_and_the_prompt_store_uses_it(self):
+        self.assertEqual(cwd.ALLOWED["gadk-firestore"], {"gadk-model", "gadk-platform"})
+        self.assertEqual(cwd.ALLOWED["gadk-prompts-firestore"],
+                         {"gadk-prompts", "gadk-firestore", "gadk-model", "gadk-platform"})
+        self.edit("gadk-prompts-firestore", "gadk-firestore = { workspace = true }\n", "")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk-prompts-firestore -> gadk-firestore is missing" in e for e in errs), errs)
+
+    def test_firestore_dependency_on_session_is_rejected(self):
+        self.edit("gadk-firestore", "[dependencies]\n", "[dependencies]\ngadk-session = { workspace = true }\n")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk-firestore -> gadk-session is not allowed" in e for e in errs), errs)
+
+    def test_session_firestore_edges_are_exactly_session_firestore_model_platform(self):
+        self.assertEqual(cwd.ALLOWED["gadk-session-firestore"],
+                         {"gadk-session", "gadk-firestore", "gadk-model", "gadk-platform"})
+        self.edit("gadk-session-firestore", "gadk-firestore = { workspace = true }\n", "")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk-session-firestore -> gadk-firestore is missing" in e for e in errs), errs)
+
+    def test_only_the_facade_depends_on_session_firestore_and_optionally(self):
+        self.assertEqual([c for c, deps in cwd.ALLOWED.items() if "gadk-session-firestore" in deps], ["gadk"])
+        self.assertIn(("gadk", "gadk-session-firestore"), cwd.OPTIONAL)
+        self.edit("gadk", "gadk-session-firestore = { workspace = true, optional = true }",
+                  "gadk-session-firestore = { workspace = true }")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk -> gadk-session-firestore must be optional = true" in e for e in errs), errs)
+
+
 if __name__ == "__main__":
     unittest.main()
