@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.31] - 2026-11-29
+
 ### Added
 
 - `gadk-eval-monitor`: `gadk-eval schedule <NAME> --schedule <cron> --region <region>
@@ -1152,7 +1154,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.30...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.31...HEAD
+[0.5.31]: https://github.com/sirhco/gadk-rust/compare/v0.5.30...v0.5.31
 [0.5.30]: https://github.com/sirhco/gadk-rust/compare/v0.5.29...v0.5.30
 [0.5.29]: https://github.com/sirhco/gadk-rust/compare/v0.5.28...v0.5.29
 [0.5.28]: https://github.com/sirhco/gadk-rust/compare/v0.5.27...v0.5.28
