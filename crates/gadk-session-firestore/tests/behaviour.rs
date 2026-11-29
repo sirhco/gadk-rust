@@ -396,11 +396,34 @@ async fn a_missing_database_is_a_backend_error_not_not_found() {
     let svc = FirestoreSessionService::new(config(server.url())).unwrap();
     let e = err(svc.get(get_req("app", "u", "s")).await);
     assert!(matches!(e, SessionError::Backend(_)), "{e}");
-    let text = e.to_string();
-    assert!(
-        text.contains("404") && text.contains("does not exist"),
-        "{text}"
-    );
+    assert_eq!(e.to_string(), format!("firestore: HTTP 404: {body}"));
+}
+
+#[tokio::test]
+async fn reads_outside_a_transaction_report_http_errors_unclassified() {
+    // A failed precondition outside a transaction (a missing index) is not an abort.
+    let body = r#"{"error":{"code":400,"status":"FAILED_PRECONDITION","message":"The query requires an index."}}"#;
+    let server = FakeServer::always(FakeResponse::json_status(400, body));
+    let svc = FirestoreSessionService::new(config(server.url())).unwrap();
+    let want = format!("firestore: HTTP 400: {body}");
+    let e = err(svc.get(get_req("app", "u", "s")).await);
+    assert!(matches!(e, SessionError::Backend(_)), "{e}");
+    assert_eq!(e.to_string(), want);
+    let e = err(svc
+        .list(ListRequest {
+            app_name: "app".into(),
+            user_id: "u".into(),
+        })
+        .await);
+    assert_eq!(e.to_string(), want);
+    let e = err(svc
+        .delete(DeleteRequest {
+            app_name: "app".into(),
+            user_id: "u".into(),
+            session_id: "s".into(),
+        })
+        .await);
+    assert_eq!(e.to_string(), want);
 }
 
 #[test]

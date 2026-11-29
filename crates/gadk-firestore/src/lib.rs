@@ -17,7 +17,7 @@
 //! (requests with Application Default Credentials and the gadk user agent, no transport
 //! retries, no credentials for the emulator), the transaction calls ([`Client::begin`],
 //! [`Client::commit`], [`Client::rollback`], [`Client::batch_get`], [`Client::run_query`]),
-//! document ID encoding ([`encode_doc_id`], [`url_segment`], [`url_seg`]), typed field values
+//! document ID encoding ([`encode_doc_id`], [`url_segment`]), typed field values
 //! ([`value`]) and [`FirestoreError`].
 //!
 //! ```no_run
@@ -48,5 +48,5 @@ pub mod fake;
 pub use client::Client;
 pub use config::FirestoreConfig;
 pub use error::FirestoreError;
-pub use id::{encode_doc_id, url_seg, url_segment};
+pub use id::{encode_doc_id, url_segment};
 pub use tx::Document;

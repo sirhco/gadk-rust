@@ -11,9 +11,10 @@ the public API.
 
 - `gadk-firestore`: the Google Cloud Firestore REST v1 client that gadk's Firestore backends
   share: `FirestoreConfig` (moved from `gadk-prompts-firestore`, which re-exports it), `Client`
-  (Application Default Credentials, no credentials for the emulator, classified errors), the
-  transaction calls `begin`, `commit`, `rollback`, `batch_get` and `run_query`, `Document`,
-  `encode_doc_id`, `url_seg`, `url_segment`, the `value` field helpers and `FirestoreError`.
+  (Application Default Credentials, no credentials for the emulator, classified errors in a
+  transaction, unclassified outside one), the transaction calls `begin`, `commit`, `rollback`,
+  `batch_get` and `run_query`, `Document`, `encode_doc_id`, `url_segment`, the `value` field
+  helpers and `FirestoreError`.
   Feature `test-util` adds `gadk_firestore::fake`, an in-memory Firestore REST fake for tests.
 - `gadk-session-firestore`: `FirestoreSessionService`, a `SessionService` in Google Cloud
   Firestore (Native mode) for serverless deployments. `new(FirestoreConfig)`, `with_platform`

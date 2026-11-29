@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use gadk_firestore::{Client, FirestoreConfig, FirestoreError, encode_doc_id, url_seg};
+use gadk_firestore::{Client, FirestoreConfig, FirestoreError, encode_doc_id};
 use gadk_prompts::{
     Label, NewVersion, PromptEntry, PromptSnapshot, PromptStore, PromptVersion, Rollout,
     RolloutSnapshot, StoreError, VersionMeta, content_hash, validate_name,
@@ -318,9 +318,10 @@ fn prompt_document(d: &Value) -> Option<(String, String, serde_json::Map<String,
     ))
 }
 
+/// `doc` as a URL path: `%` escaped once more. `doc` is
+/// `projects/…/documents/…/prompts/{id}[/versions/{n}]`; only ids contain `%`.
 fn url_doc(doc: &str) -> String {
-    // doc is "projects/…/documents/…/prompts/{id}[/versions/{n}]"; only ids contain '%'.
-    url_seg(doc)
+    doc.replace('%', "%25")
 }
 
 #[async_trait]
@@ -741,6 +742,12 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use super::*;
+
+    #[test]
+    fn url_doc_escapes_percent_once_more() {
+        assert_eq!(url_doc("a%2Fb"), "a%252Fb");
+        assert_eq!(url_doc("prompts/x/versions/1"), "prompts/x/versions/1");
+    }
 
     fn version(n: u32, template: &str) -> Arc<PromptVersion> {
         Arc::new(PromptVersion {

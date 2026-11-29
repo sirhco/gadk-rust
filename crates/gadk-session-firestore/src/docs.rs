@@ -42,6 +42,15 @@ fn decode_state(name: &str, text: &str) -> Result<StateMap, FirestoreError> {
     }
 }
 
+/// `read` (a field reader on document `name`) with the document's name before a decode error:
+/// `{name}: field …`.
+fn named<T>(name: &str, read: Result<T, FirestoreError>) -> Result<T, FirestoreError> {
+    read.map_err(|e| match e {
+        FirestoreError::Decode(msg) => FirestoreError::Decode(format!("{name}: {msg}")),
+        other => other,
+    })
+}
+
 /// The fields of an app or user document: `state` as JSON text.
 pub(crate) fn state_fields(state: &StateMap) -> Value {
     json!({ "state": string(&state_text(state)) })
@@ -50,7 +59,10 @@ pub(crate) fn state_fields(state: &StateMap) -> Value {
 /// The `state` of an app or user document; empty for one that does not exist.
 pub(crate) fn read_state(doc: Option<&Document>) -> Result<StateMap, FirestoreError> {
     match doc {
-        Some(doc) => decode_state(&doc.name, &get_string(&doc.fields, "state")?),
+        Some(doc) => decode_state(
+            &doc.name,
+            &named(&doc.name, get_string(&doc.fields, "state"))?,
+        ),
         None => Ok(StateMap::new()),
     }
 }
@@ -89,17 +101,17 @@ impl SessionDoc {
 
     /// Reads a session document.
     pub(crate) fn read(doc: &Document) -> Result<Self, FirestoreError> {
-        let f = &doc.fields;
+        let (f, name) = (&doc.fields, doc.name.as_str());
         Ok(Self {
-            app_name: get_string(f, "app_name")?,
-            user_id: get_string(f, "user_id")?,
-            session_id: get_string(f, "session_id")?,
-            state: decode_state(&doc.name, &get_string(f, "state")?)?,
-            update_time: get_timestamp(f, "update_time")?,
-            next_seq: get_integer(f, "next_seq")?,
+            app_name: named(name, get_string(f, "app_name"))?,
+            user_id: named(name, get_string(f, "user_id"))?,
+            session_id: named(name, get_string(f, "session_id"))?,
+            state: decode_state(name, &named(name, get_string(f, "state"))?)?,
+            update_time: named(name, get_timestamp(f, "update_time"))?,
+            next_seq: named(name, get_integer(f, "next_seq"))?,
             expire_at: f
                 .contains_key("expire_at")
-                .then(|| get_timestamp(f, "expire_at"))
+                .then(|| named(name, get_timestamp(f, "expire_at")))
                 .transpose()?,
         })
     }
@@ -122,7 +134,7 @@ pub(crate) fn event_fields(
 
 /// Reads the event of an event document.
 pub(crate) fn read_event(doc: &Document) -> Result<Event, FirestoreError> {
-    let text = get_string(&doc.fields, "event")?;
+    let text = named(&doc.name, get_string(&doc.fields, "event"))?;
     serde_json::from_str(&text)
         .map_err(|e| FirestoreError::Decode(format!("{}: field event: {e}", doc.name)))
 }
@@ -237,6 +249,37 @@ mod tests {
             ))
         );
         assert_eq!(read_state(None), Ok(StateMap::new()));
+    }
+
+    #[test]
+    fn field_decode_errors_name_the_document() {
+        let mut fields = object(sample().fields());
+        fields.insert("update_time".into(), json!({"stringValue": "x"}));
+        assert_eq!(
+            SessionDoc::read(&Document::new("docs/s", fields)),
+            Err(FirestoreError::Decode(
+                "docs/s: field update_time: want timestampValue".into()
+            ))
+        );
+        let mut fields = object(sample().fields());
+        fields.insert("next_seq".into(), json!({"integerValue": "x"}));
+        let e = SessionDoc::read(&Document::new("docs/s", fields)).unwrap_err();
+        assert!(
+            matches!(&e, FirestoreError::Decode(m) if m.starts_with("docs/s: field next_seq: ")),
+            "{e:?}"
+        );
+        assert_eq!(
+            read_state(Some(&Document::new("docs/app", Map::new()))),
+            Err(FirestoreError::Decode(
+                "docs/app: field state: want stringValue".into()
+            ))
+        );
+        assert_eq!(
+            read_event(&Document::new("docs/e", Map::new())),
+            Err(FirestoreError::Decode(
+                "docs/e: field event: want stringValue".into()
+            ))
+        );
     }
 
     #[test]

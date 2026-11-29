@@ -61,9 +61,10 @@ With `FIRESTORE_EMULATOR_HOST` set and no `endpoint`, every client talks to the 
 - `begin`, `commit` (in a transaction or on its own), `rollback`, `batch_get` (found or missing,
   in request order, 100 names per request) and `run_query` (a structured query under a parent
   document, its document path segments percent-encoded in the URL).
+  `commit`, `batch_get` and `run_query` classify errors like `call` in a transaction and
+  return every non-2xx reply as `Http` outside one (nothing is aborted there).
 - `encode_doc_id` turns any string into a document ID (`%` → `%25`, `/` → `%2F`);
-  `url_segment` percent-encodes a path segment for a URL; `url_seg` escapes only `%`, for the
-  prompt store's requests.
+  `url_segment` percent-encodes a path segment for a URL.
 - `value` builds and reads typed fields: `stringValue`, `integerValue` and `timestampValue`
   (RFC 3339 with microseconds).
 

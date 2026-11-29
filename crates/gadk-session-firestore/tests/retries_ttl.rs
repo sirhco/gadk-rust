@@ -329,9 +329,10 @@ async fn create_of_an_existing_session_deletes_nothing() {
     drain(&fake);
     let e = err(svc.create(create_req("app", "u", "s")).await);
     assert_eq!(e.to_string(), "session already exists: s");
+    // The session exists: its events are neither read nor locked.
     assert_eq!(
         ops(&drain(&fake)),
-        ["beginTransaction", "batchGet", "runQuery", "rollback"]
+        ["beginTransaction", "batchGet", "rollback"]
     );
     let got = svc.get(get_req("app", "u", "s")).await.unwrap();
     assert_eq!(got.events().len(), 1);

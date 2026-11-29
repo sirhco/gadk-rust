@@ -22,11 +22,6 @@ pub fn encode_doc_id(name: &str) -> String {
     name.replace('%', "%25").replace('/', "%2F")
 }
 
-/// `id` as a URL path segment for the prompt store's requests: `%` escaped once more.
-pub fn url_seg(id: &str) -> String {
-    id.replace('%', "%25")
-}
-
 /// `segment` as a URL path segment: every byte outside `A-Za-z0-9-._~` becomes `%XX`
 /// (upper-case hex).
 pub fn url_segment(segment: &str) -> String {
@@ -49,7 +44,6 @@ mod tests {
     fn encodes_doc_ids_and_url_segments() {
         assert_eq!(encode_doc_id("a/b"), "a%2Fb");
         assert_eq!(encode_doc_id("50%/x"), "50%25%2Fx");
-        assert_eq!(url_seg("a%2Fb"), "a%252Fb");
         assert_eq!(
             url_segment("a%2Fb c#?é~-._Z9"),
             "a%252Fb%20c%23%3F%C3%A9~-._Z9"

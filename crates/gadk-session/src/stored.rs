@@ -178,10 +178,10 @@ mod tests {
         // Replacing a slot must not change a previously returned history snapshot.
         s.replace_event(0, ev("replacement"));
         s.append_event(&ev("second"));
-        assert_eq!(snapshot.len(), 1, "snapshot.Len()");
-        assert_eq!(snapshot[0].id, "first", "snapshot.At(0)");
+        assert_eq!(snapshot.len(), 1, "snapshot.len()");
+        assert_eq!(snapshot[0].id, "first", "snapshot[0]");
         for event in &snapshot {
-            assert_eq!(event.id, "first", "snapshot.All() yielded {}", event.id);
+            assert_eq!(event.id, "first", "snapshot contents yielded {}", event.id);
         }
     }
 

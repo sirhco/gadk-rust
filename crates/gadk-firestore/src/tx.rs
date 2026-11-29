@@ -99,14 +99,15 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Classified like [`call`](Self::call): a lost race or a failed precondition is
-    /// `Aborted`.
+    /// In a transaction, classified like [`call`](Self::call): a lost race or a failed
+    /// precondition is `Aborted`. On their own, every non-2xx reply is `Http`, like
+    /// [`call_unclassified`](Self::call_unclassified).
     pub async fn commit(&self, tx: Option<&str>, writes: Vec<Value>) -> Result<(), FirestoreError> {
         let mut body = json!({ "writes": writes });
         if let Some(tx) = tx {
             body["transaction"] = json!(tx);
         }
-        self.call(Method::POST, &format!("{}:commit", self.db()), Some(body))
+        self.call_in(tx, &format!("{}:commit", self.db()), body)
             .await
             .map(|_| ())
     }
@@ -128,8 +129,9 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Classified like [`call`](Self::call); `Decode` for a reply that is not an array or
-    /// that has no item for a name.
+    /// In a transaction, classified like [`call`](Self::call); outside one, every non-2xx reply
+    /// is `Http`, like [`call_unclassified`](Self::call_unclassified). `Decode` for a reply
+    /// that is not an array or that has no item for a name.
     pub async fn batch_get(
         &self,
         tx: Option<&str>,
@@ -142,7 +144,7 @@ impl Client {
                 body["transaction"] = json!(tx);
             }
             let reply = self
-                .call(Method::POST, &format!("{}:batchGet", self.db()), Some(body))
+                .call_in(tx, &format!("{}:batchGet", self.db()), body)
                 .await?;
             let items = reply.as_array().ok_or_else(|| {
                 FirestoreError::Decode("batchGet: response is not an array".into())
@@ -171,7 +173,9 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Classified like [`call`](Self::call); `Decode` for a reply that is not an array.
+    /// In a transaction, classified like [`call`](Self::call); outside one, every non-2xx reply
+    /// is `Http`, like [`call_unclassified`](Self::call_unclassified). `Decode` for a reply
+    /// that is not an array.
     pub async fn run_query(
         &self,
         parent: &str,
@@ -183,7 +187,7 @@ impl Client {
             body["transaction"] = json!(tx);
         }
         let path = format!("{}:runQuery", self.url_path(parent));
-        let reply = self.call(Method::POST, &path, Some(body)).await?;
+        let reply = self.call_in(tx, &path, body).await?;
         let items = reply
             .as_array()
             .ok_or_else(|| FirestoreError::Decode("runQuery: response is not an array".into()))?;
@@ -191,6 +195,22 @@ impl Client {
             .iter()
             .filter_map(|item| item.get("document").and_then(Document::from_json))
             .collect())
+    }
+
+    /// `POST {path}` with `body`: classified ([`call`](Self::call)) in transaction `tx`, so an
+    /// abort can be retried; unclassified ([`call_unclassified`](Self::call_unclassified))
+    /// outside one, where nothing is aborted and the server's status and body are the error.
+    async fn call_in(
+        &self,
+        tx: Option<&str>,
+        path: &str,
+        body: Value,
+    ) -> Result<Value, FirestoreError> {
+        if tx.is_some() {
+            self.call(Method::POST, path, Some(body)).await
+        } else {
+            self.call_unclassified(Method::POST, path, Some(body)).await
+        }
     }
 
     /// `name` for a URL path: the database prefix as it is, every document path segment after

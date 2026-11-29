@@ -127,8 +127,19 @@ async fn a_failed_precondition_applies_no_write_of_the_commit() {
     c.commit(None, vec![put("a", "1")]).await.unwrap();
     let mut create_a = put("a", "2");
     create_a["currentDocument"] = json!({"exists": false});
+    // Outside a transaction nothing is aborted: the reply is `Http`.
     let err = c
-        .commit(None, vec![put("b", "1"), create_a])
+        .commit(None, vec![put("b", "1"), create_a.clone()])
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, FirestoreError::Http { status: 400, .. }),
+        "{err:?}"
+    );
+    // In a transaction it is `Aborted`, so the transaction can be retried.
+    let tx = c.begin().await.unwrap();
+    let err = c
+        .commit(Some(&tx), vec![put("b", "1"), create_a])
         .await
         .unwrap_err();
     assert!(
@@ -138,6 +149,36 @@ async fn a_failed_precondition_applies_no_write_of_the_commit() {
     let got = c.batch_get(None, &[doc("a"), doc("b")]).await.unwrap();
     assert_eq!(v(&got[0]), "1");
     assert!(got[1].is_none());
+}
+
+#[tokio::test]
+async fn reads_outside_a_transaction_are_unclassified() {
+    let reply = r#"{"error": {"code": 400, "status": "FAILED_PRECONDITION", "message": "The query requires an index."}}"#;
+    let server = gadk_model::rest::test_util::FakeServer::always(
+        gadk_model::rest::test_util::FakeResponse::json_status(400, reply),
+    );
+    let c = Client::new(&FirestoreConfig {
+        project: "proj".into(),
+        endpoint: Some(server.url()),
+        env: Arc::new(MapEnv(HashMap::new())),
+        ..FirestoreConfig::default()
+    })
+    .unwrap();
+    let http = FirestoreError::Http {
+        status: 400,
+        body: reply.into(),
+    };
+    assert_eq!(c.batch_get(None, &[doc("a")]).await, Err(http.clone()));
+    assert_eq!(c.run_query(DB, json!({}), None).await, Err(http.clone()));
+    assert_eq!(c.commit(None, Vec::new()).await, Err(http));
+    assert!(matches!(
+        c.batch_get(Some("tx"), &[doc("a")]).await,
+        Err(FirestoreError::Aborted { status: 400, .. })
+    ));
+    assert!(matches!(
+        c.run_query(DB, json!({}), Some("tx")).await,
+        Err(FirestoreError::Aborted { status: 400, .. })
+    ));
 }
 
 #[tokio::test]

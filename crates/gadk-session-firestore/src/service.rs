@@ -348,7 +348,8 @@ impl SessionService for FirestoreSessionService {
 
 impl FirestoreSessionService {
     /// One read-write transaction: reads `reads` in it (one `batchGet`, entries in that order)
-    /// and, given `events_of`, the names of that session's event documents (one `runQuery`),
+    /// and, given `events_of` and a missing first document (the session), the names of that
+    /// session's event documents (one `runQuery`),
     /// lets `decide` turn what it read into the writes to commit (an error rolls the
     /// transaction back and is returned; so does an empty list of writes, with the result) and
     /// commits them. When Firestore aborts it (a lost race), it runs again, `ATTEMPTS` times in
@@ -391,8 +392,10 @@ impl FirestoreSessionService {
                 return Err(e.into());
             }
         };
+        // The events are read only when the session document is missing: an existing session
+        // fails its `create` without them.
         let events = match events_of {
-            Some(session_doc) => {
+            Some(session_doc) if found.first().is_some_and(Option::is_none) => {
                 let query = docs::names_query(EVENTS);
                 match self.client.run_query(session_doc, query, Some(&tx)).await {
                     Ok(events) => events,
@@ -402,7 +405,7 @@ impl FirestoreSessionService {
                     }
                 }
             }
-            None => Vec::new(),
+            _ => Vec::new(),
         };
         let (writes, out) = match decide(&found, &events) {
             Ok(decided) => decided,
