@@ -240,11 +240,24 @@ async fn run_query_orders_limits_and_selects_by_name() {
         names(c.run_query(DB, asc, None).await.unwrap()),
         [doc("1"), doc("2"), doc("3")]
     );
-    let last2 =
-        json!({"from": [{"collectionId": "c"}], "orderBy": order("DESCENDING"), "limit": 2});
+    let cursor = |before: bool| json!({"values": [{"referenceValue": doc("2")}], "before": before});
+    let from2 = json!({"from": [{"collectionId": "c"}], "orderBy": order("ASCENDING"),
+                       "startAt": cursor(true), "limit": 2});
     assert_eq!(
-        names(c.run_query(DB, last2, None).await.unwrap()),
-        [doc("3"), doc("2")]
+        names(c.run_query(DB, from2, None).await.unwrap()),
+        [doc("2"), doc("3")]
+    );
+    let after2 = json!({"from": [{"collectionId": "c"}], "orderBy": order("ASCENDING"),
+                        "startAt": cursor(false)});
+    assert_eq!(
+        names(c.run_query(DB, after2, None).await.unwrap()),
+        [doc("3")]
+    );
+    let first1 =
+        json!({"from": [{"collectionId": "c"}], "orderBy": order("ASCENDING"), "limit": 1});
+    assert_eq!(
+        names(c.run_query(DB, first1, None).await.unwrap()),
+        [doc("1")]
     );
     let only =
         json!({"select": {"fields": [{"fieldPath": "__name__"}]}, "from": [{"collectionId": "c"}]});
@@ -318,5 +331,23 @@ async fn a_malformed_batch_get_reply_is_decode() {
             "batchGet: no found or missing item for {}",
             doc("a")
         )))
+    );
+}
+
+#[tokio::test]
+async fn run_query_ordered_by_name_descending_needs_an_index() {
+    let fake = fake::start();
+    let c = client(&fake);
+    let desc = json!({"from": [{"collectionId": "c"}],
+                      "orderBy": [{"field": {"fieldPath": "__name__"}, "direction": "DESCENDING"}]});
+    let e = c.run_query(DB, desc, None).await.unwrap_err();
+    // Outside a transaction a query's error is unclassified: `Http`, status and body kept.
+    let FirestoreError::Http { status, body } = &e else {
+        panic!("{e:?}")
+    };
+    assert_eq!(*status, 400);
+    assert!(
+        body.contains("FAILED_PRECONDITION") && body.contains("The query requires an index"),
+        "{body}"
     );
 }

@@ -16,8 +16,11 @@
 //! read-write transactions (reads through `batchGet`, and `runQuery` with a transaction),
 //! commits with or without a transaction, `update` writes with the `currentDocument.exists =
 //! false` precondition and `delete` writes (a commit applies all of its writes or none),
-//! `runQuery` with `allDescendants`, `orderBy` on `__name__`, `limit` and a `select` of
-//! `__name__`, and injectable aborts of transactional commits.
+//! `runQuery` with `allDescendants`, an ascending `orderBy` on `__name__`, a `startAt` cursor on
+//! `__name__` (a `referenceValue`), `limit` and a `select` of `__name__`, and injectable aborts
+//! of transactional commits. Like Firestore without a composite index, a `runQuery` ordered by
+//! `__name__` descending is refused with `400 FAILED_PRECONDITION` (`The query requires an
+//! index.`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -191,7 +194,27 @@ pub fn start() -> Fake {
             let names_only = query["select"]["fields"]
                 .as_array()
                 .is_some_and(|f| f.iter().all(|f| f["fieldPath"] == "__name__"));
-            let descending = query["orderBy"][0]["direction"] == "DESCENDING";
+            // Firestore serves a descending `__name__` order only from a composite index.
+            let descending = query["orderBy"].as_array().is_some_and(|o| {
+                o.iter().any(|o| {
+                    o["field"]["fieldPath"] == "__name__" && o["direction"] == "DESCENDING"
+                })
+            });
+            if descending {
+                return FakeResponse::json_status(
+                    400,
+                    json!({"error": {
+                        "code": 400,
+                        "message": "The query requires an index. You can create it here: (fake)",
+                        "status": "FAILED_PRECONDITION",
+                    }})
+                    .to_string(),
+                );
+            }
+            // A `startAt` cursor on `__name__`: from that name (`before`) or just after it.
+            let start = query["startAt"]["values"][0]["referenceValue"]
+                .as_str()
+                .map(|name| (name.to_owned(), query["startAt"]["before"] == json!(true)));
             let limit = query["limit"]
                 .as_u64()
                 .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
@@ -210,11 +233,13 @@ pub fn start() -> Fake {
                         segs.len() == 2 && segs[0] == coll
                     }
                 })
+                .filter(|name| match &start {
+                    Some((at, true)) => name.as_str() >= at.as_str(),
+                    Some((at, false)) => name.as_str() > at.as_str(),
+                    None => true,
+                })
                 .cloned()
                 .collect();
-            if descending {
-                hits.reverse();
-            }
             hits.truncate(limit);
             let st = &mut *s;
             if let Some(tx) = body["transaction"].as_str()

@@ -211,7 +211,7 @@ impl SessionService for FirestoreSessionService {
         let stored = SessionDoc::read(doc).map_err(firestore)?;
         let app_state = docs::read_state(found[1].as_ref()).map_err(firestore)?;
         let user_state = docs::read_state(found[2].as_ref()).map_err(firestore)?;
-        let query = docs::events_query(req.num_recent_events);
+        let query = docs::events_query(&session_doc, req.num_recent_events, stored.next_seq);
         let mut events = self
             .client
             .run_query(&session_doc, query, None)
@@ -221,10 +221,6 @@ impl SessionService for FirestoreSessionService {
             .map(docs::read_event)
             .collect::<Result<Vec<_>, _>>()
             .map_err(firestore)?;
-        if req.num_recent_events > 0 {
-            // Read newest first for the limit; returned oldest first.
-            events.reverse();
-        }
         if let Some(after) = req.after.filter(|t| *t != zero_time()) {
             events.retain(|e| e.timestamp >= after);
         }

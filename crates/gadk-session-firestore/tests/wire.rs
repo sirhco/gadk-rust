@@ -150,24 +150,31 @@ async fn ids_are_encoded_in_names_and_percent_encoded_in_urls() {
 }
 
 #[tokio::test]
-async fn get_queries_events_by_name_without_a_field_filter() {
+async fn get_queries_events_by_name_ascending_without_a_field_filter() {
     let fake = fake::start();
     let svc = service(&fake);
     let created = svc.create(create_req("app", "u", "s")).await.unwrap();
-    svc.append_event(
-        created.as_ref(),
-        &mut event("e0", ts("2026-01-01T00:00:00Z")),
-    )
-    .await
-    .unwrap();
+    for id in ["e0", "e1", "e2", "e3"] {
+        svc.append_event(created.as_ref(), &mut event(id, ts("2026-01-01T00:00:00Z")))
+            .await
+            .unwrap();
+    }
     let session = format!("{ROOT}/adk_apps/app/users/u/sessions/s");
     let from = json!([{"collectionId": "events", "allDescendants": false}]);
-    let by_name = |dir: &str| json!([{"field": {"fieldPath": "__name__"}, "direction": dir}]);
-    for (recent, want) in [
-        (0, json!({"from": from, "orderBy": by_name("ASCENDING")})),
+    let by_name = json!([{"field": {"fieldPath": "__name__"}, "direction": "ASCENDING"}]);
+    // next_seq is 4: the last 3 start at event 1, the last 9 at event 0.
+    let start_at = |seq: i64| json!({"values": [{"referenceValue": format!("{session}/events/{seq:020}")}], "before": true});
+    for (recent, want, n) in [
+        (0, json!({"from": from, "orderBy": by_name}), 4),
         (
             3,
-            json!({"from": from, "orderBy": by_name("DESCENDING"), "limit": 3}),
+            json!({"from": from, "orderBy": by_name, "startAt": start_at(1), "limit": 3}),
+            3,
+        ),
+        (
+            9,
+            json!({"from": from, "orderBy": by_name, "startAt": start_at(0), "limit": 9}),
+            4,
         ),
     ] {
         drain(&fake);
@@ -178,7 +185,7 @@ async fn get_queries_events_by_name_without_a_field_filter() {
             })
             .await
             .unwrap();
-        assert_eq!(got.events().len(), 1);
+        assert_eq!(got.events().len(), n, "{recent}");
         let reqs = drain(&fake);
         assert_eq!(ops(&reqs), ["batchGet", "runQuery"]);
         assert_eq!(

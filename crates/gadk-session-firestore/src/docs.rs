@@ -21,7 +21,7 @@ use gadk_session::{Event, SessionError};
 use serde_json::{Map, Value, json};
 
 use crate::errors;
-use crate::paths::{EVENTS, SESSIONS};
+use crate::paths::{EVENTS, Paths, SESSIONS};
 
 /// Session, app or user state: key → JSON value.
 pub(crate) type StateMap = Map<String, Value>;
@@ -157,17 +157,32 @@ pub(crate) fn delete(name: &str) -> Value {
     json!({ "delete": name })
 }
 
-/// The query of a session's events, ordered by `__name__` only (no field filter, so no
-/// composite index): all of them for `recent == 0`, else the last `recent`, newest first.
-pub(crate) fn events_query(recent: usize) -> Value {
+/// The query of the events of session document `session_doc`, oldest first, ordered by
+/// `__name__` ascending only, so the built-in single-field index serves it (no field filter and
+/// no descending order, either of which would need a composite index): all of them for
+/// `recent == 0`, else the last `recent`. Event documents are numbered `0..next_seq`, so the
+/// last `recent` start at sequence number `next_seq - recent` (at least 0): a `startAt` cursor
+/// on that event's name, with `limit` `recent` (an `Int32Value`, clamped to `i32::MAX`). When
+/// older events are gone (removed by a TTL), fewer come back, still the newest ones.
+pub(crate) fn events_query(session_doc: &str, recent: usize, next_seq: i64) -> Value {
     let from = json!([{ "collectionId": EVENTS, "allDescendants": false }]);
-    let by_name =
-        |direction: &str| json!([{ "field": { "fieldPath": "__name__" }, "direction": direction }]);
+    let order_by = json!([{ "field": { "fieldPath": "__name__" }, "direction": "ASCENDING" }]);
     if recent == 0 {
-        return json!({ "from": from, "orderBy": by_name("ASCENDING") });
+        return json!({ "from": from, "orderBy": order_by });
     }
+    let first = next_seq
+        .saturating_sub(i64::try_from(recent).unwrap_or(i64::MAX))
+        .max(0);
     let limit = i32::try_from(recent).unwrap_or(i32::MAX);
-    json!({ "from": from, "orderBy": by_name("DESCENDING"), "limit": limit })
+    json!({
+        "from": from,
+        "orderBy": order_by,
+        "startAt": {
+            "values": [{ "referenceValue": Paths::event(session_doc, first) }],
+            "before": true,
+        },
+        "limit": limit,
+    })
 }
 
 /// The names (no fields) of the `collection` documents under the query's parent.
@@ -308,13 +323,26 @@ mod tests {
 
     #[test]
     fn queries_order_by_name_only() {
+        let from = json!([{"collectionId": "events", "allDescendants": false}]);
+        let order_by = json!([{"field": {"fieldPath": "__name__"}, "direction": "ASCENDING"}]);
         assert_eq!(
-            events_query(0),
-            json!({"from": [{"collectionId": "events", "allDescendants": false}],
-                   "orderBy": [{"field": {"fieldPath": "__name__"}, "direction": "ASCENDING"}]})
+            events_query("S", 0, 9),
+            json!({"from": from, "orderBy": order_by})
         );
-        assert_eq!(events_query(3)["limit"], json!(3));
-        assert_eq!(events_query(usize::MAX)["limit"], json!(i32::MAX));
+        let cursor = |seq: &str| json!({"values": [{"referenceValue": format!("S/events/{seq}")}], "before": true});
+        assert_eq!(
+            events_query("S", 3, 9),
+            json!({"from": from, "orderBy": order_by,
+                   "startAt": cursor("00000000000000000006"), "limit": 3})
+        );
+        // Fewer events than asked for: from the first.
+        assert_eq!(
+            events_query("S", 5, 2)["startAt"],
+            cursor("00000000000000000000")
+        );
+        let all = events_query("S", usize::MAX, i64::MAX);
+        assert_eq!(all["limit"], json!(i32::MAX));
+        assert_eq!(all["startAt"], cursor("00000000000000000000"));
         assert_eq!(
             names_query("events")["select"],
             json!({"fields": [{"fieldPath": "__name__"}]})

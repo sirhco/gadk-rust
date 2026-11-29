@@ -73,9 +73,11 @@ all with 50, 100, 200 and 400 ms between them, and then fails with `firestore tr
 aborted after 5 attempts: <status> <body>`. A missing session, the stale error and any other
 error are returned at once.
 
-`get` reads the session, app and user documents and then the events, ordered by name (no
-composite index is needed); `num_recent_events` takes the last N events, then `after` keeps
-those at or after that time. `list` with an empty `user_id` lists every user's sessions of the
+`get` reads the session, app and user documents and then the events, ordered by name
+ascending, which Firestore's built-in single-field index serves (no composite index is
+needed). `num_recent_events` takes the last N events: events are numbered from 0 to the
+session's `next_seq`, so the query starts at a cursor on event `next_seq - N` and stops after
+N. Then `after` keeps the events at or after that time. `list` with an empty `user_id` lists every user's sessions of the
 app. `delete` removes the events and then the session, in commits of at most 500 writes; a
 missing session is not an error.
 
