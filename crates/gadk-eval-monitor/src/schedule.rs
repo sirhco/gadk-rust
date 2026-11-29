@@ -570,7 +570,8 @@ pub async fn deploy(
         ImageSource::Repository(repository) => {
             let image = image_ref(&req.region, &project, repository, VERSION);
             let describe = describe_image_args(&image, &project);
-            if !exists(runner, "artifacts docker images describe", &describe).await? {
+            let step = "artifacts docker images describe";
+            if !exists(runner, step, &describe, IMAGE_MISSING).await? {
                 build(runner, &image, &project, &req.region).await?;
             }
             image
@@ -579,7 +580,7 @@ pub async fn deploy(
     let args = deploy_args(req, &project, &image)?;
     gcloud(runner, "run jobs deploy", &args).await?;
     let describe = describe_trigger_args(req, &project);
-    let create = !exists(runner, "scheduler jobs describe", &describe).await?;
+    let create = !exists(runner, "scheduler jobs describe", &describe, &["NOT_FOUND"]).await?;
     let step = if create {
         "scheduler jobs create"
     } else {
@@ -652,17 +653,23 @@ async fn gcloud(
     }
 }
 
-/// Runs a `gcloud … describe`: `true` when it exits 0, `false` when its stderr says
-/// `NOT_FOUND`, and an error for any other failure.
+/// The stderr markers of a missing image: `NOT_FOUND` (a missing repository, `NOT_FOUND:
+/// Requested entity was not found.`) or `Image not found` (a present repository without the
+/// image, `ERROR: (gcloud.artifacts.docker.images.describe) Image not found.`).
+const IMAGE_MISSING: &[&str] = &["NOT_FOUND", "Image not found"];
+
+/// Runs a `gcloud … describe`: `true` when it exits 0, `false` when its stderr contains one of
+/// `missing`, and an error for any other failure.
 async fn exists(
     runner: &dyn CommandRunner,
     step: &str,
     args: &[String],
+    missing: &[&str],
 ) -> Result<bool, ScheduleError> {
     let out = spawn(runner, args).await?;
     if out.status == 0 {
         Ok(true)
-    } else if out.stderr.contains("NOT_FOUND") {
+    } else if missing.iter().any(|marker| out.stderr.contains(marker)) {
         Ok(false)
     } else {
         Err(failed(step, &out))
@@ -1305,6 +1312,57 @@ ENTRYPOINT [\"gadk-eval\"]
         assert_eq!(calls[1], call(deploy_args(&req, "my-proj", IMAGE).unwrap()));
         assert_eq!(calls.len(), 4);
         assert_eq!(runner.dockerfile(), None);
+    }
+
+    #[tokio::test]
+    async fn image_not_found_in_a_present_repository_builds_the_image() {
+        let req = request().with_project("my-proj");
+        let runner = FakeRunner::new(vec![
+            gcloud_failed("ERROR: (gcloud.artifacts.docker.images.describe) Image not found.\n"),
+            gcloud_ok(""),
+            gcloud_ok(""),
+            gcloud_failed("ERROR: (gcloud.scheduler.jobs.describe) NOT_FOUND: Job not found."),
+            gcloud_ok(""),
+        ]);
+        assert_eq!(
+            deployed(&req, &runner).await,
+            Ok(format!(
+                "image: {IMAGE}\n\
+                 job: projects/my-proj/locations/us-central1/jobs/guards-hourly\n\
+                 trigger: projects/my-proj/locations/us-central1/jobs/guards-hourly\n"
+            ))
+        );
+        let calls = runner.calls();
+        let dir = calls[1][3].clone();
+        assert_eq!(
+            calls,
+            vec![
+                call(describe_image_args(IMAGE, "my-proj")),
+                call(build_args(&dir, IMAGE, "my-proj", "us-central1")),
+                call(deploy_args(&req, "my-proj", IMAGE).unwrap()),
+                call(describe_trigger_args(&req, "my-proj")),
+                call(trigger_args(true, &req, "my-proj")),
+            ]
+        );
+        assert_eq!(runner.dockerfile(), Some(dockerfile(VERSION)));
+        assert!(!Path::new(&dir).exists());
+    }
+
+    #[tokio::test]
+    async fn image_not_found_from_the_trigger_describe_is_an_error() {
+        let mut req = request().with_project("my-proj");
+        req.image = ImageSource::Image("img:1".into());
+        let runner = FakeRunner::new(vec![
+            gcloud_ok(""),
+            gcloud_failed("ERROR: (gcloud.scheduler.jobs.describe) Image not found.\n"),
+        ]);
+        assert_eq!(
+            deployed(&req, &runner).await,
+            Err("gcloud scheduler jobs describe failed: \
+                 ERROR: (gcloud.scheduler.jobs.describe) Image not found."
+                .into())
+        );
+        assert_eq!(runner.calls().len(), 2);
     }
 
     #[tokio::test]
