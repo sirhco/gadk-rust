@@ -40,6 +40,7 @@ members = [
   "crates/gadk-eval",
   "crates/gadk-eval-monitor",
   "crates/gadk-bigquery",
+  "crates/gadk-memory-bigquery",
   "crates/gadk-openapi",
   "crates/gadk",
 ]
@@ -91,6 +92,7 @@ gadk-eval = { path = "crates/gadk-eval", version = "0.5.32" }
 gadk-eval-monitor = { path = "crates/gadk-eval-monitor", version = "0.5.32" }
 gadk-cloudtrace = { path = "crates/gadk-cloudtrace", version = "0.5.32" }
 gadk-bigquery = { path = "crates/gadk-bigquery", version = "0.5.32" }
+gadk-memory-bigquery = { path = "crates/gadk-memory-bigquery", version = "0.5.32" }
 gadk-openapi = { path = "crates/gadk-openapi", version = "0.5.32" }
 gadk-analytics = { path = "crates/gadk-analytics", version = "0.5.32" }
 gadk-console-client = { path = "crates/gadk-console-client", version = "0.5.32" }

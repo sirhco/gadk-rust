@@ -30,7 +30,7 @@ mod auth;
 mod client;
 mod config;
 mod error;
-mod ident;
+pub mod ident;
 mod rows;
 mod session;
 mod toolset;

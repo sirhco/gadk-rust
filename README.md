@@ -107,6 +107,7 @@ The `gadk` crate re-exports the member crates as modules (`gadk::agent`, `gadk::
 | [`gadk-artifact`](crates/gadk-artifact/README.md) | Artifact service API and in-memory service |
 | [`gadk-artifact-gcs`](crates/gadk-artifact-gcs/README.md) | GCS artifact service |
 | [`gadk-memory`](crates/gadk-memory/README.md) | Long-term memory service |
+| [`gadk-memory-bigquery`](crates/gadk-memory-bigquery/README.md) | BigQuery memory service: embeddings from gadk or BigQuery ML, semantic search with `VECTOR_SEARCH` |
 | [`gadk-vertexai`](crates/gadk-vertexai/README.md) | Vertex AI Agent Engine sessions and memory |
 | [`gadk-agent`](crates/gadk-agent/README.md) | Agent API: agents, contexts, tools, callbacks, plugins, fibers, cancel causes |
 | [`gadk-engine`](crates/gadk-engine/README.md) | LLM agent and flow, workflows, workflow agents, runner, built-in tools |

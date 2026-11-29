@@ -110,8 +110,13 @@
   Trace transcript source) depend on it.
 - bigquery: `gadk-bigquery` (the BigQuery toolset) depends on exactly `gadk-agent`, `gadk-engine`,
   `gadk-model` and `gadk-session`; it may depend on `gadk-engine` (its tools are function tools),
-  and the façade (feature `bigquery`, optional), `gadk-analytics` (its BigQuery client) and
-  `gadk-console` (its BigQuery trace source) depend on it.
+  and the façade (feature `bigquery`, optional), `gadk-analytics` (its BigQuery client),
+  `gadk-console` (its BigQuery trace source) and `gadk-memory-bigquery` (its client and
+  identifier checks) depend on it.
+- memory-bigquery: `gadk-memory-bigquery` (the BigQuery vector-search memory service) depends on
+  exactly `gadk-memory`, `gadk-session`, `gadk-genai`, `gadk-bigquery` (its client and
+  identifier checks), `gadk-model` (REST transport and `gcp-auth`, for `VertexEmbedder`) and
+  `gadk-platform` (the user agent).
 - analytics: `gadk-analytics` (the typed queries over the agent-analytics table) depends on
   exactly `gadk-bigquery` (its client), `gadk-eval-monitor` (the price tables of its costs) and,
   optionally (its `test-util` feature, for the fake HTTP client of `testutil`), `gadk-model`; it
@@ -171,6 +176,8 @@ ALLOWED = {
     "gadk-prompts-cli": {"gadk-prompts", "gadk-prompts-firestore"},
     "gadk-cloudtrace": {"gadk-model"},
     "gadk-bigquery": {"gadk-agent", "gadk-engine", "gadk-model", "gadk-session"},
+    "gadk-memory-bigquery": {"gadk-memory", "gadk-session", "gadk-genai", "gadk-bigquery",
+                             "gadk-model", "gadk-platform"},
     "gadk-openapi": {"gadk-agent", "gadk-auth", "gadk-genai"},
     "gadk-analytics": {"gadk-bigquery", "gadk-eval-monitor", "gadk-model"},
     "gadk-console-client": set(),
