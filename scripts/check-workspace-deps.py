@@ -89,7 +89,8 @@
   `test-util` fake) depends on exactly `gadk-model` (REST transport, `gcp-auth`) and
   `gadk-platform`; `gadk-prompts-firestore` and `gadk-session-firestore` depend on it.
 - session-firestore: `gadk-session-firestore` (the Firestore session service) depends on exactly
-  `gadk-session`, `gadk-firestore`, `gadk-model` and `gadk-platform`.
+  `gadk-session`, `gadk-firestore`, `gadk-model` and `gadk-platform`; only the façade depends on
+  it, optionally (feature `session-firestore`).
 - eval: `gadk-eval` depends on exactly `gadk-agent`, `gadk-engine`, `gadk-genai`, `gadk-model`,
   `gadk-platform`, `gadk-prompts` and `gadk-session` (the eleventh crate that may depend on
   `gadk-engine`); the façade depends on it optionally (feature `eval`), and `gadk-console` (its
@@ -183,9 +184,10 @@ ALLOWED = {
     "gadk": {"gadk-genai", "gadk-platform", "gadk-model", "gadk-session", "gadk-gemini",
              "gadk-agent", "gadk-engine", "gadk-tools", "gadk-auth", "gadk-mcp", "gadk-artifact",
              "gadk-memory", "gadk-anthropic", "gadk-openai", "gadk-session-database",
-             "gadk-artifact-gcs", "gadk-vertexai", "gadk-server", "gadk-a2a", "gadk-launcher",
-             "gadk-agentregistry", "gadk-telemetry", "gadk-agentanalytics", "gadk-prompts",
-             "gadk-prompts-firestore", "gadk-eval", "gadk-bigquery", "gadk-openapi"},
+             "gadk-session-firestore", "gadk-artifact-gcs", "gadk-vertexai", "gadk-server",
+             "gadk-a2a", "gadk-launcher", "gadk-agentregistry", "gadk-telemetry",
+             "gadk-agentanalytics", "gadk-prompts", "gadk-prompts-firestore", "gadk-eval",
+             "gadk-bigquery", "gadk-openapi"},
 }
 # (crate, dependency) normal edges that must be `optional = true`.
 OPTIONAL = {("gadk-engine", "gadk-gemini"), ("gadk-engine", "gadk-httprr"), ("gadk-a2a", "gadk-server"),
@@ -195,7 +197,7 @@ OPTIONAL = {("gadk-engine", "gadk-gemini"), ("gadk-engine", "gadk-httprr"), ("ga
             ("gadk-prompts-cli", "gadk-prompts-firestore"), ("gadk", "gadk-prompts"),
             ("gadk", "gadk-prompts-firestore"), ("gadk", "gadk-eval"),
             ("gadk", "gadk-bigquery"), ("gadk-analytics", "gadk-model"),
-            ("gadk", "gadk-openapi")}
+            ("gadk", "gadk-openapi"), ("gadk", "gadk-session-firestore")}
 FACADE = "gadk"  # no crate may dev-depend on the façade
 ENGINE_DEPENDENTS = ("gadk", "gadk-tools", "gadk-server", "gadk-a2a", "gadk-launcher",
                      "gadk-agentregistry", "gadk-telemetry", "gadk-configurable",

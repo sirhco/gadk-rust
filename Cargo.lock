@@ -1292,6 +1292,7 @@ dependencies = [
  "gadk-server",
  "gadk-session",
  "gadk-session-database",
+ "gadk-session-firestore",
  "gadk-telemetry",
  "gadk-tools",
  "gadk-vertexai",
@@ -2191,6 +2192,7 @@ version = "0.5.31"
 dependencies = [
  "async-trait",
  "chrono",
+ "futures",
  "gadk-firestore",
  "gadk-model",
  "gadk-platform",

@@ -6,8 +6,9 @@ and the storage interface behind it.
 - `SessionService` is the async storage trait (`create`, `get`, `list`, `delete`,
   `append_event`); `Session` is one conversation (its ID, app, user, `State` and ordered
   events). `InMemorySessionService` is the in-process implementation. Persistent
-  implementations live in `gadk-session-database` (relational databases) and `gadk-vertexai`
-  (Vertex AI Agent Engine).
+  implementations live in `gadk-session-database` (relational databases),
+  `gadk-session-firestore` (Google Cloud Firestore) and `gadk-vertexai` (Vertex AI Agent
+  Engine).
 - `Event` is one interaction: a model response plus author, invocation ID, timestamp and
   `EventActions` (state delta, artifact delta, agent transfer, escalation, compaction).
 - Session state keys are scoped by prefix: `app:` (shared by every user of an app), `user:`

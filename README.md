@@ -74,6 +74,7 @@ The `gadk` crate re-exports the member crates as modules (`gadk::agent`, `gadk::
 | `anthropic` | | Claude models, Anthropic API and Vertex AI (`gadk::anthropic`) |
 | `openai` | | OpenAI Responses and Chat Completions models (`gadk::openai`) |
 | `database` | | Relational-database sessions: sqlite, or PostgreSQL (`gadk::session_database`) |
+| `session-firestore` | | Sessions in Google Cloud Firestore (`gadk::session_firestore`) |
 | `gcs` | | Artifacts in Google Cloud Storage (`gadk::artifact_gcs`) |
 | `vertexai` | | Sessions and memory in Vertex AI Agent Engine (`gadk::vertexai`) |
 | `server` | | ADK REST API server with authn/authz (`gadk::server`) |
@@ -102,6 +103,7 @@ The `gadk` crate re-exports the member crates as modules (`gadk::agent`, `gadk::
 | [`gadk-openai`](crates/gadk-openai/README.md) | OpenAI models |
 | [`gadk-session`](crates/gadk-session/README.md) | Sessions, events, in-memory session service, compaction config |
 | [`gadk-session-database`](crates/gadk-session-database/README.md) | sqlite / PostgreSQL session service |
+| [`gadk-session-firestore`](crates/gadk-session-firestore/README.md) | Firestore session service: stale-session rejection, retried transactions, optional TTL |
 | [`gadk-artifact`](crates/gadk-artifact/README.md) | Artifact service API and in-memory service |
 | [`gadk-artifact-gcs`](crates/gadk-artifact-gcs/README.md) | GCS artifact service |
 | [`gadk-memory`](crates/gadk-memory/README.md) | Long-term memory service |

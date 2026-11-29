@@ -639,6 +639,14 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-session-firestore -> gadk-firestore is missing" in e for e in errs), errs)
 
+    def test_only_the_facade_depends_on_session_firestore_and_optionally(self):
+        self.assertEqual([c for c, deps in cwd.ALLOWED.items() if "gadk-session-firestore" in deps], ["gadk"])
+        self.assertIn(("gadk", "gadk-session-firestore"), cwd.OPTIONAL)
+        self.edit("gadk", "gadk-session-firestore = { workspace = true, optional = true }",
+                  "gadk-session-firestore = { workspace = true }")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk -> gadk-session-firestore must be optional = true" in e for e in errs), errs)
+
 
 if __name__ == "__main__":
     unittest.main()

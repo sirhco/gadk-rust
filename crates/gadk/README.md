@@ -69,6 +69,7 @@ Always present: `agent`, `artifact`, `auth`, `compaction`, `engine`, `genai`, `m
 | `anthropic` | | Claude models, Anthropic API and Vertex AI (`gadk::anthropic`) |
 | `openai` | | OpenAI Responses and Chat Completions models (`gadk::openai`) |
 | `database` | | Relational-database sessions: sqlite, or PostgreSQL (`gadk::session_database`) |
+| `session-firestore` | | Sessions in Google Cloud Firestore (`gadk::session_firestore`) |
 | `gcs` | | Artifacts in Google Cloud Storage (`gadk::artifact_gcs`) |
 | `vertexai` | | Sessions and memory in Vertex AI Agent Engine (`gadk::vertexai`) |
 | `prompts` | | Versioned, labelled prompt registry (`gadk::prompts`) |
