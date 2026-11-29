@@ -16,12 +16,15 @@
 //! meaning with embeddings and `VECTOR_SEARCH`.
 //!
 //! [`BigQueryMemoryConfig`] names the table and the [`EmbeddingSource`]: an [`Embedder`] that
-//! gadk calls, or a BigQuery ML remote model that BigQuery calls in SQL.
+//! gadk calls, such as [`VertexEmbedder`], or a BigQuery ML remote model that BigQuery calls in
+//! SQL.
 
 // The settings are read by the service, which `service.rs` adds.
 #[allow(dead_code)]
 mod config;
 mod embed;
+mod vertex;
 
 pub use config::{BigQueryMemoryConfig, EmbeddingSource};
 pub use embed::{EmbedError, EmbedTask, Embedder};
+pub use vertex::VertexEmbedder;
