@@ -15,20 +15,22 @@
 //! gadk-memory-bigquery: long-term memory for gadk agents in a BigQuery table, searched by
 //! meaning with embeddings and `VECTOR_SEARCH`.
 //!
-//! [`BigQueryMemoryConfig`] names the table and the [`EmbeddingSource`]: an [`Embedder`] that
-//! gadk calls, such as [`VertexEmbedder`], or a BigQuery ML remote model that BigQuery calls in
-//! SQL.
+//! [`BigQueryMemoryService`] stores the memories; [`BigQueryMemoryConfig`] names the table and
+//! the [`EmbeddingSource`]: an [`Embedder`] that gadk calls, such as [`VertexEmbedder`], or a
+//! BigQuery ML remote model that BigQuery calls in SQL.
 
-// The settings, rows and SQL texts are used by the service, which `service.rs` adds.
+// Search, which reads the remaining settings, rows and SQL texts, is added to `service.rs` next.
 #[allow(dead_code)]
 mod config;
 mod embed;
 #[allow(dead_code)]
 mod rows;
+mod service;
 #[allow(dead_code)]
 mod sql;
 mod vertex;
 
 pub use config::{BigQueryMemoryConfig, EmbeddingSource};
 pub use embed::{EmbedError, EmbedTask, Embedder};
+pub use service::BigQueryMemoryService;
 pub use vertex::VertexEmbedder;
