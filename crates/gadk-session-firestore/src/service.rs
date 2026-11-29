@@ -75,8 +75,18 @@ impl From<FirestoreError> for Attempt {
     }
 }
 
-/// What a transaction's `decide` step returns: the writes to commit and the caller's result.
+/// What a transaction's `decide` step returns: the writes to commit (none: the transaction is
+/// rolled back) and the caller's result.
 type Decided<T> = Result<(Vec<Value>, T), SessionError>;
+
+/// The result of one `create` transaction.
+enum Created {
+    /// The session was written; the app and user state it merged.
+    Done(StateMap, StateMap),
+    /// More leftover events than one commit can delete: nothing was written, and these
+    /// deletes of the oldest ones are to be committed before the transaction runs again.
+    TooManyLeftovers(Vec<Value>),
+}
 
 #[async_trait]
 impl SessionService for FirestoreSessionService {
@@ -110,43 +120,57 @@ impl SessionService for FirestoreSessionService {
             next_seq: 0,
             expire_at: self.ttl.map(|ttl| expiry(now, ttl)),
         };
-        // A session its TTL removed can leave events behind: delete them before the session is
-        // created again, outside the transaction. An existing session is refused right away
-        // (the transaction checks again).
-        let existing = self
-            .client
-            .batch_get(None, std::slice::from_ref(&session_doc))
-            .await
-            .map_err(firestore)?;
-        if existing[0].is_some() {
-            return Err(errors::message(format!(
-                "session already exists: {session_id}"
-            )));
-        }
-        self.delete_documents(&session_doc, false).await?;
+        // A session its TTL removed can leave events behind. The transaction reads them and
+        // deletes them in the commit that creates the session, so a concurrent create or append
+        // of this session aborts the commit instead of losing an event. The commit holds the app
+        // and user writes, the session write and at most `budget` deletes; any older leftovers
+        // are deleted first, outside the transaction, and the transaction is run again.
+        let budget = MAX_WRITES
+            - 1
+            - usize::from(!app_delta.is_empty())
+            - usize::from(!user_delta.is_empty());
         let reads = [session_doc.clone(), app_doc.clone(), user_doc.clone()];
-        let (app_state, user_state) = self
-            .transact(&reads, |found| {
-                if found[0].is_some() {
-                    return Err(errors::message(format!(
-                        "session already exists: {session_id}"
-                    )));
-                }
-                let mut app_state = docs::read_state(found[1].as_ref()).map_err(firestore)?;
-                let mut user_state = docs::read_state(found[2].as_ref()).map_err(firestore)?;
-                let mut writes = Vec::new();
-                if !app_delta.is_empty() {
-                    app_state.extend(app_delta.clone());
-                    writes.push(docs::update(&app_doc, docs::state_fields(&app_state)));
-                }
-                if !user_delta.is_empty() {
-                    user_state.extend(user_delta.clone());
-                    writes.push(docs::update(&user_doc, docs::state_fields(&user_state)));
-                }
-                writes.push(docs::create(&session_doc, stored.fields()));
-                Ok((writes, (app_state, user_state)))
-            })
-            .await?;
+        let (app_state, user_state) = loop {
+            let outcome = self
+                .transact(&reads, Some(&session_doc), |found, events| {
+                    if found[0].is_some() {
+                        return Err(errors::message(format!(
+                            "session already exists: {session_id}"
+                        )));
+                    }
+                    // Event IDs are zero-padded sequence numbers: name order is age order.
+                    let mut leftovers: Vec<&str> = events.iter().map(|d| d.name.as_str()).collect();
+                    leftovers.sort_unstable();
+                    if leftovers.len() > budget {
+                        let excess = leftovers.len() - budget;
+                        let older = leftovers[..excess]
+                            .iter()
+                            .map(|n| docs::delete(n))
+                            .collect();
+                        // No writes: the transaction is rolled back.
+                        return Ok((Vec::new(), Created::TooManyLeftovers(older)));
+                    }
+                    let mut app_state = docs::read_state(found[1].as_ref()).map_err(firestore)?;
+                    let mut user_state = docs::read_state(found[2].as_ref()).map_err(firestore)?;
+                    let mut writes = Vec::new();
+                    if !app_delta.is_empty() {
+                        app_state.extend(app_delta.clone());
+                        writes.push(docs::update(&app_doc, docs::state_fields(&app_state)));
+                    }
+                    if !user_delta.is_empty() {
+                        user_state.extend(user_delta.clone());
+                        writes.push(docs::update(&user_doc, docs::state_fields(&user_state)));
+                    }
+                    writes.extend(leftovers.iter().map(|n| docs::delete(n)));
+                    writes.push(docs::create(&session_doc, stored.fields()));
+                    Ok((writes, Created::Done(app_state, user_state)))
+                })
+                .await?;
+            match outcome {
+                Created::Done(app_state, user_state) => break (app_state, user_state),
+                Created::TooManyLeftovers(older) => self.commit_outside(older).await?,
+            }
+        };
         let merged = merge_states(Some(&app_state), Some(&user_state), &session_state);
         Ok(Arc::new(FirestoreSession::new(
             req.app_name,
@@ -291,7 +315,7 @@ impl SessionService for FirestoreSessionService {
         let session_doc = self
             .paths
             .session(&req.app_name, &req.user_id, &req.session_id);
-        self.delete_documents(&session_doc, true).await
+        self.delete_documents(&session_doc).await
     }
 
     async fn append_event(
@@ -323,22 +347,24 @@ impl SessionService for FirestoreSessionService {
 }
 
 impl FirestoreSessionService {
-    /// One read-write transaction: reads `reads` in it (one `batchGet`, entries in that order),
+    /// One read-write transaction: reads `reads` in it (one `batchGet`, entries in that order)
+    /// and, given `events_of`, the names of that session's event documents (one `runQuery`),
     /// lets `decide` turn what it read into the writes to commit (an error rolls the
-    /// transaction back and is returned) and commits them. When Firestore aborts it (a lost
-    /// race), it runs again, `ATTEMPTS` times in all with `backoff` between attempts, and then
-    /// fails with the last reply.
+    /// transaction back and is returned; so does an empty list of writes, with the result) and
+    /// commits them. When Firestore aborts it (a lost race), it runs again, `ATTEMPTS` times in
+    /// all with `backoff` between attempts, and then fails with the last reply.
     async fn transact<T: Send>(
         &self,
         reads: &[String],
-        mut decide: impl FnMut(&[Option<Document>]) -> Decided<T> + Send,
+        events_of: Option<&str>,
+        mut decide: impl FnMut(&[Option<Document>], &[Document]) -> Decided<T> + Send,
     ) -> Result<T, SessionError> {
         let mut last = (0, String::new());
         for attempt in 1..=ATTEMPTS {
             if attempt > 1 {
                 tokio::time::sleep(backoff(attempt - 1)).await;
             }
-            match self.attempt(reads, &mut decide).await {
+            match self.attempt(reads, events_of, &mut decide).await {
                 Ok(out) => return Ok(out),
                 Err(Attempt::Aborted { status, body }) => last = (status, body),
                 Err(Attempt::Failed(e)) => return Err(e),
@@ -354,7 +380,8 @@ impl FirestoreSessionService {
     async fn attempt<T: Send>(
         &self,
         reads: &[String],
-        decide: &mut (impl FnMut(&[Option<Document>]) -> Decided<T> + Send),
+        events_of: Option<&str>,
+        decide: &mut (impl FnMut(&[Option<Document>], &[Document]) -> Decided<T> + Send),
     ) -> Result<T, Attempt> {
         let tx = self.client.begin().await?;
         let found = match self.client.batch_get(Some(&tx), reads).await {
@@ -364,13 +391,30 @@ impl FirestoreSessionService {
                 return Err(e.into());
             }
         };
-        let (writes, out) = match decide(&found) {
+        let events = match events_of {
+            Some(session_doc) => {
+                let query = docs::names_query(EVENTS);
+                match self.client.run_query(session_doc, query, Some(&tx)).await {
+                    Ok(events) => events,
+                    Err(e) => {
+                        self.client.rollback(&tx).await;
+                        return Err(e.into());
+                    }
+                }
+            }
+            None => Vec::new(),
+        };
+        let (writes, out) = match decide(&found, &events) {
             Ok(decided) => decided,
             Err(e) => {
                 self.client.rollback(&tx).await;
                 return Err(Attempt::Failed(e));
             }
         };
+        if writes.is_empty() {
+            self.client.rollback(&tx).await;
+            return Ok(out);
+        }
         match self.client.commit(Some(&tx), writes).await {
             Ok(()) => Ok(out),
             // Firestore has already ended an aborted transaction; any other failure leaves it
@@ -383,23 +427,22 @@ impl FirestoreSessionService {
         }
     }
 
-    /// Deletes the event documents of `session_doc` and, with `with_session`, the session
-    /// document itself (in the last commit), in commits of at most `MAX_WRITES` writes outside
-    /// any transaction.
-    async fn delete_documents(
-        &self,
-        session_doc: &str,
-        with_session: bool,
-    ) -> Result<(), SessionError> {
+    /// Deletes the event documents of `session_doc` and then the session document itself (in
+    /// the last commit), outside any transaction.
+    async fn delete_documents(&self, session_doc: &str) -> Result<(), SessionError> {
         let events = self
             .client
             .run_query(session_doc, docs::names_query(EVENTS), None)
             .await
             .map_err(firestore)?;
         let mut writes: Vec<Value> = events.iter().map(|d| docs::delete(&d.name)).collect();
-        if with_session {
-            writes.push(docs::delete(session_doc));
-        }
+        writes.push(docs::delete(session_doc));
+        self.commit_outside(writes).await
+    }
+
+    /// Commits `writes` in order, in commits of at most `MAX_WRITES` writes outside any
+    /// transaction.
+    async fn commit_outside(&self, writes: Vec<Value>) -> Result<(), SessionError> {
         for chunk in writes.chunks(MAX_WRITES) {
             self.client
                 .commit(None, chunk.to_vec())
@@ -437,7 +480,7 @@ impl FirestoreSessionService {
             .map(|ttl| expiry(truncate_to_micros(self.platform.now()), ttl));
         let event_fields = docs::event_fields(event, expire_at)?;
         let caller = sess.updated_at();
-        self.transact(&reads, |found| {
+        self.transact(&reads, None, |found, _| {
             let Some(doc) = found[0].as_ref() else {
                 return Err(SessionError::NotFound);
             };

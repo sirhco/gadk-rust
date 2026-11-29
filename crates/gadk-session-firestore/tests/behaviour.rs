@@ -444,17 +444,16 @@ async fn a_failed_commit_rolls_the_transaction_back() {
         .iter()
         .map(|r| r.path.rsplit(':').next().unwrap_or_default())
         .collect();
-    // `create` first checks for the session and leftover events outside the transaction.
+    // `create` reads the session's leftover events in its transaction.
     assert_eq!(
         ops,
         [
-            "batchGet",
-            "runQuery",
             "beginTransaction",
             "batchGet",
+            "runQuery",
             "commit",
             "rollback"
         ]
     );
-    assert_eq!(reqs[5].json(), json!({"transaction": "tx1"}));
+    assert_eq!(reqs[4].json(), json!({"transaction": "tx1"}));
 }

@@ -176,7 +176,31 @@ async fn without_a_ttl_no_document_has_expire_at() {
 }
 
 #[tokio::test]
-async fn create_removes_events_left_by_a_session_its_ttl_deleted() {
+async fn a_writer_without_a_ttl_removes_expire_at() {
+    let fake = fake::start();
+    let with_ttl = service(&fake).with_ttl(Duration::from_secs(3600));
+    with_ttl.create(create_req("app", "u", "s")).await.unwrap();
+    assert!(fields(&fake, &session_doc()).get("expire_at").is_some());
+    let plain = service(&fake);
+    let got = plain.get(get_req("app", "u", "s")).await.unwrap();
+    plain
+        .append_event(got.as_ref(), &mut event("e0", ts("2026-01-01T00:00:00Z")))
+        .await
+        .unwrap();
+    assert!(fields(&fake, &session_doc()).get("expire_at").is_none());
+    let e0 = format!("{}/events/00000000000000000000", session_doc());
+    assert!(fields(&fake, &e0).get("expire_at").is_none());
+}
+
+/// Every commit in `reqs` carries a transaction: nothing was written outside one.
+fn all_commits_transactional(reqs: &[(String, serde_json::Value)]) -> bool {
+    reqs.iter()
+        .filter(|(op, _)| op == "commit")
+        .all(|(_, body)| body.get("transaction").is_some())
+}
+
+#[tokio::test]
+async fn create_deletes_events_left_by_a_session_its_ttl_deleted_in_its_transaction() {
     let fake = fake::start();
     let svc = service(&fake);
     let session = session_doc();
@@ -186,18 +210,107 @@ async fn create_removes_events_left_by_a_session_its_ttl_deleted() {
     let reqs = drain(&fake);
     assert_eq!(
         ops(&reqs),
+        ["beginTransaction", "batchGet", "runQuery", "commit"]
+    );
+    let tx = reqs[1].1["transaction"].clone();
+    assert!(tx.is_string(), "{:?}", reqs[1].1);
+    assert_eq!(reqs[2].1["transaction"], tx);
+    assert_eq!(reqs[3].1["transaction"], tx);
+    let e = |i: usize| json!({ "delete": format!("{session}/events/{i:020}") });
+    let writes = reqs[3].1["writes"].as_array().unwrap();
+    assert_eq!(writes[..3], [e(0), e(1), e(2)]);
+    assert_eq!(writes.len(), 4);
+    assert_eq!(writes[3]["update"]["name"], json!(session));
+    assert_eq!(writes[3]["currentDocument"], json!({"exists": false}));
+    let got = svc.get(get_req("app", "u", "s")).await.unwrap();
+    assert!(got.events().is_empty());
+}
+
+#[tokio::test]
+async fn an_aborted_create_with_leftovers_retries_and_deletes_nothing_outside_it() {
+    let fake = fake::start();
+    let svc = service(&fake);
+    let session = session_doc();
+    seed_events(&fake, &session, 3);
+    drain(&fake);
+    // A concurrent create or append of the session makes Firestore abort the commit.
+    fake.abort_next.store(1, Ordering::SeqCst);
+    svc.create(create_req("app", "u", "s")).await.unwrap();
+    let reqs = drain(&fake);
+    assert_eq!(
+        ops(&reqs),
         [
+            "beginTransaction",
             "batchGet",
             "runQuery",
             "commit",
             "beginTransaction",
             "batchGet",
+            "runQuery",
             "commit"
         ]
     );
-    assert_eq!(reqs[0].1, json!({ "documents": [session] }));
+    assert!(all_commits_transactional(&reqs));
+    // The aborted commit deleted nothing; the retry deleted all three.
+    assert_eq!(reqs[3].1["writes"], reqs[7].1["writes"]);
+    let st = fake.state.lock().unwrap();
+    assert!(
+        st.docs.keys().all(|n| !n.contains("/events/")),
+        "{:?}",
+        st.docs.keys()
+    );
+}
+
+#[tokio::test]
+async fn leftovers_beyond_one_commit_are_deleted_oldest_first_outside_then_in_the_transaction() {
+    let fake = fake::start();
+    let svc = service(&fake);
+    let session = session_doc();
+    // With app and user writes the commit has room for 500 - 3 = 497 deletes.
+    seed_events(&fake, &session, 497 + 501);
+    drain(&fake);
+    let mut req = create_req("app", "u", "s");
+    req.state = Some(map(json!({"app:a": 1, "user:b": 2, "c": 3})));
+    svc.create(req).await.unwrap();
+    let reqs = drain(&fake);
+    assert_eq!(
+        ops(&reqs),
+        [
+            "beginTransaction",
+            "batchGet",
+            "runQuery",
+            "rollback",
+            "commit",
+            "commit",
+            "beginTransaction",
+            "batchGet",
+            "runQuery",
+            "commit"
+        ]
+    );
     let e = |i: usize| json!({ "delete": format!("{session}/events/{i:020}") });
-    assert_eq!(reqs[2].1, json!({ "writes": [e(0), e(1), e(2)] }));
+    // The oldest 501, outside any transaction, in batches of at most 500.
+    assert!(reqs[4].1.get("transaction").is_none());
+    assert!(reqs[5].1.get("transaction").is_none());
+    let first: Vec<_> = (0..500).map(e).collect();
+    assert_eq!(reqs[4].1["writes"], json!(first));
+    assert_eq!(reqs[5].1["writes"], json!([e(500)]));
+    // The newest 497 with the app, user and session writes, in the transaction.
+    let tx = &reqs[9].1;
+    assert!(tx.get("transaction").is_some());
+    let writes = tx["writes"].as_array().unwrap();
+    assert_eq!(writes.len(), 500);
+    assert_eq!(
+        writes[0]["update"]["name"],
+        json!(format!("{ROOT}/adk_apps/app"))
+    );
+    assert_eq!(
+        writes[1]["update"]["name"],
+        json!(format!("{ROOT}/adk_apps/app/users/u"))
+    );
+    let rest: Vec<_> = (501..998).map(e).collect();
+    assert_eq!(writes[2..499], rest[..]);
+    assert_eq!(writes[499]["update"]["name"], json!(session));
     let got = svc.get(get_req("app", "u", "s")).await.unwrap();
     assert!(got.events().is_empty());
 }
@@ -216,24 +329,21 @@ async fn create_of_an_existing_session_deletes_nothing() {
     drain(&fake);
     let e = err(svc.create(create_req("app", "u", "s")).await);
     assert_eq!(e.to_string(), "session already exists: s");
-    assert_eq!(ops(&drain(&fake)), ["batchGet"]);
+    assert_eq!(
+        ops(&drain(&fake)),
+        ["beginTransaction", "batchGet", "runQuery", "rollback"]
+    );
     let got = svc.get(get_req("app", "u", "s")).await.unwrap();
     assert_eq!(got.events().len(), 1);
 }
 
 #[tokio::test]
-async fn create_without_leftovers_checks_then_runs_its_transaction() {
+async fn create_without_leftovers_runs_one_transaction() {
     let fake = fake::start();
     let svc = service(&fake);
     svc.create(create_req("app", "u", "s")).await.unwrap();
     assert_eq!(
         ops(&drain(&fake)),
-        [
-            "batchGet",
-            "runQuery",
-            "beginTransaction",
-            "batchGet",
-            "commit"
-        ]
+        ["beginTransaction", "batchGet", "runQuery", "commit"]
     );
 }
