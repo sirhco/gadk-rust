@@ -7,6 +7,23 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-eval-monitor`: `gadk-eval schedule <NAME> --schedule <cron> --region <region>
+  --service-account <email> (--image <ref> | --repository <repo>) -- <command>...` deploys a
+  `monitor`, `guard`, `guards` or `alerts` command line as a Cloud Run job plus the Cloud
+  Scheduler job that starts it, through `gcloud`. With `--repository` it builds the
+  `<region>-docker.pkg.dev/<project>/<repo>/gadk-eval:<version>` image with Cloud Build when it
+  is missing; `--image` is used as is. `--project` (default: `gcloud config get-value
+  project`), `--time-zone` (default `Etc/UTC`), `--task-timeout`, `--secret VAR=name[:version]`,
+  `--env VAR=value` and `--dry-run` (print the `gcloud` commands) complete it; running it again
+  updates the job and the trigger. Every other command behaves as before.
+  - `ScheduleRequest`, `ImageSource`, `ScheduleError`, `CommandRunner`, `CommandOutput` and
+    `GcloudRunner`, with `schedule::deploy`, `schedule::dry_run`, `schedule::dockerfile` and
+    `schedule::list_flag`, back it.
+  - `gadk_eval_monitor::cli::Backends::command_runner` (default `None`: not supported) supplies
+    the runner; `CloudBackends` returns a `GcloudRunner`.
+
 ## [0.5.30] - 2026-11-28
 
 ### Added

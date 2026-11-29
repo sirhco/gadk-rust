@@ -29,6 +29,10 @@
 //!     [<metrics flags>] [<judge flags>]
 //! gadk-eval alerts <source>... [--prices <file|gs://bucket/object>] [--max-bytes <n>]
 //!     [--notify <url|env:NAME>] [--notify-format slack|json] [<metrics flags>]
+//! gadk-eval schedule <NAME> --schedule <cron> --region <region> --service-account <email>
+//!     [--project <id>] (--image <ref> | --repository <repo>) [--time-zone <tz>]
+//!     [--task-timeout <dur>] [--secret VAR=name[:version]]... [--env VAR=value]... [--dry-run]
+//!     -- <monitor|guard|guards|alerts> <args>...
 //!
 //! <metrics flags>: [--write-metrics] [--metrics-project <id>]
 //! <judge flags>: [--judge-backend gemini|eval-service] [--eval-location <location>]
@@ -128,6 +132,17 @@
 //! exits 0 when no rule fired, 1 when a rule fired, and 2 when a spec failed, the post failed, a
 //! check before the run failed (nothing is queried and no summary is printed), stdout could not be
 //! written, or on a usage error.
+//!
+//! `schedule` deploys the command after `--` (`monitor`, `guard`, `guards` or `alerts`, which
+//! must parse as a `gadk-eval` command line) as the Cloud Run job `<NAME>` and creates or
+//! updates the Cloud Scheduler job `<NAME>` that starts it on `--schedule` (in `--time-zone`,
+//! default `Etc/UTC`), all through `gcloud` ([`Backends::command_runner`], [`deploy`]). With
+//! `--repository` the image `<region>-docker.pkg.dev/<project>/<repo>/gadk-eval:<crate
+//! version>` is built with Cloud Build when it is missing; `--image` is used as is. It prints
+//! `image: …`, `job: …` and `trigger: …` and exits 0. `--dry-run` (which needs `--project`)
+//! prints the `gcloud` commands instead and runs nothing. Any failure prints
+//! `gadk-eval: schedule: <message>` and exits 2; the checks of the flags and of the command come
+//! before any `gcloud` call.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -171,6 +186,10 @@ use crate::monitor::{Monitor, gemini_backend};
 use crate::notify::{self, Counts, Notifier, NotifyFormat, Outcome};
 use crate::pairwise::run_pairwise;
 use crate::prices::PriceTable;
+use crate::schedule::{
+    CommandRunner, GcloudRunner, ImageSource, ScheduleError, ScheduleRequest, check_name, deploy,
+    dry_run, parse_assignment,
+};
 use crate::source::bigquery::{BigQueryGuardSource, BigQueryTranscriptSource};
 use crate::source::cloud_trace::CloudTraceTranscriptSource;
 use crate::source::{TranscriptQuery, TranscriptSource};
@@ -348,6 +367,13 @@ pub trait Backends: Send + Sync {
     fn metrics_writer(&self) -> Result<Arc<dyn MetricsWriter>, MonitorError> {
         Err(MonitorError::Store(METRICS_UNSUPPORTED.into()))
     }
+
+    /// The runner `schedule` makes its `gcloud` calls with. The default is `None`, and
+    /// `schedule` without `--dry-run` then fails with `not supported by these backends`;
+    /// [`CloudBackends`] returns a [`GcloudRunner`].
+    fn command_runner(&self) -> Option<Arc<dyn CommandRunner>> {
+        None
+    }
 }
 
 /// What grades `llm_judge` and `reference` scorers (`--judge-backend`).
@@ -406,6 +432,9 @@ const WRITE_SCORES_NEEDS_BIGQUERY: &str = "--write-scores needs a bigquery sourc
 
 /// The error of the default [`Backends::metrics_writer`].
 const METRICS_UNSUPPORTED: &str = "Cloud Monitoring metrics are not supported by these backends";
+
+/// The error of `schedule` without `--dry-run` when [`Backends::command_runner`] is `None`.
+const SCHEDULE_UNSUPPORTED: &str = "not supported by these backends";
 
 /// The error of the default [`Backends::post_webhook`].
 pub(crate) const WEBHOOKS_UNSUPPORTED: &str = "webhooks are not supported by these backends";
@@ -583,6 +612,10 @@ impl Backends for CloudBackends {
 
     fn metrics_writer(&self) -> Result<Arc<dyn MetricsWriter>, MonitorError> {
         Ok(Arc::new(CloudMetricsWriter::new()?))
+    }
+
+    fn command_runner(&self) -> Option<Arc<dyn CommandRunner>> {
+        Some(Arc::new(GcloudRunner::new()))
     }
 
     /// Posts with a client of its own: a 10 s timeout, no redirects, no Google
@@ -927,6 +960,7 @@ fn cli() -> Command {
         .subcommand(guard_cli())
         .subcommand(guards_cli())
         .subcommand(alerts_cli())
+        .subcommand(schedule_cli())
 }
 
 /// The flags `guard` and `guards` share, with `prices` as the `--prices` argument (a path for
@@ -1038,6 +1072,85 @@ fn alerts_cli() -> Command {
                 .help("webhook body: slack (default) or json"),
         )
         .args(metrics_flags())
+}
+
+fn schedule_cli() -> Command {
+    let value = |id: &'static str, name: &'static str, help: &'static str| {
+        Arg::new(id).long(id).value_name(name).help(help)
+    };
+    Command::new("schedule")
+        .about(
+            "Deploy a monitor, guard, guards or alerts command as a Cloud Run job started by \
+             Cloud Scheduler",
+        )
+        .after_help(
+            "Example:\n  gadk-eval schedule guards-hourly --schedule '0 * * * *' \
+             --region us-central1 --service-account guard@my-proj.iam.gserviceaccount.com \
+             --repository tools -- guards gs://my-bucket/guards/ --apply",
+        )
+        .arg(
+            Arg::new("name")
+                .value_name("NAME")
+                .required(true)
+                .help("the Cloud Run job and Cloud Scheduler job name"),
+        )
+        .arg(value("schedule", "cron", "cron schedule, such as '0 * * * *'").required(true))
+        .arg(value("region", "region", "region of the job and its trigger").required(true))
+        .arg(
+            value(
+                "service-account",
+                "email",
+                "service account the job runs as and the trigger calls it with",
+            )
+            .required(true),
+        )
+        .arg(value(
+            "project",
+            "id",
+            "project (default: gcloud config get-value project)",
+        ))
+        .arg(value(
+            "image",
+            "ref",
+            "image to run, with gadk-eval on PATH (no build)",
+        ))
+        .arg(value(
+            "repository",
+            "repo",
+            "Artifact Registry repository in --region to build the gadk-eval image in when missing",
+        ))
+        .arg(
+            value("time-zone", "tz", "time zone of the schedule")
+                .default_value(crate::schedule::DEFAULT_TIME_ZONE),
+        )
+        .arg(value(
+            "task-timeout",
+            "dur",
+            "task timeout of the job, such as 30m",
+        ))
+        .arg(
+            value(
+                "secret",
+                "VAR=name[:version]",
+                "Secret Manager secret as an environment variable (version default latest)",
+            )
+            .action(ArgAction::Append),
+        )
+        .arg(value("env", "VAR=value", "environment variable").action(ArgAction::Append))
+        .arg(
+            Arg::new("dry-run")
+                .long("dry-run")
+                .action(ArgAction::SetTrue)
+                .help("print the gcloud commands instead of running them (needs --project)"),
+        )
+        .arg(
+            Arg::new("command")
+                .value_name("command")
+                .required(true)
+                .last(true)
+                .num_args(1..)
+                .help("the monitor, guard, guards or alerts command line the job runs"),
+        )
 }
 
 fn export_cli() -> Command {
@@ -1245,6 +1358,7 @@ pub async fn run(
         Some(("guard", m)) => guard(m, backends, stdout, stderr).await,
         Some(("guards", m)) => guards(m, backends, stdout, stderr).await,
         Some(("alerts", m)) => alerts(m, backends, stdout, stderr).await,
+        Some(("schedule", m)) => Ok(schedule(m, backends, stdout, stderr).await),
         _ => Ok(2),
     };
     match result {
@@ -1855,6 +1969,108 @@ async fn usage(
     Ok((groups, to))
 }
 
+/// `schedule`: 0 when the job and its trigger are deployed (or, with `--dry-run`, printed);
+/// any failure is written as `gadk-eval: schedule: <message>` and gives 2.
+async fn schedule(
+    m: &ArgMatches,
+    backends: &dyn Backends,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    let result = match schedule_request(m) {
+        Ok(req) if m.get_flag("dry-run") => dry_run(&req, stdout),
+        Ok(req) => match backends.command_runner() {
+            Some(runner) => deploy(&req, runner.as_ref(), stdout).await,
+            None => Err(ScheduleError::new(SCHEDULE_UNSUPPORTED)),
+        },
+        Err(e) => Err(e),
+    };
+    match result {
+        Ok(()) => 0,
+        Err(e) => {
+            let _ = writeln!(stderr, "gadk-eval: schedule: {e}");
+            2
+        }
+    }
+}
+
+/// The checked request of a `schedule` command line: the job name, exactly one of `--image` and
+/// `--repository`, each `--env` and `--secret`, [`ScheduleRequest::validate`], then the command
+/// parsed as a `gadk-eval` command line.
+fn schedule_request(m: &ArgMatches) -> Result<ScheduleRequest, ScheduleError> {
+    let text = |id: &str| m.get_one::<String>(id).cloned();
+    let name = text("name").unwrap_or_default();
+    check_name(&name)?;
+    let image = match (text("image"), text("repository")) {
+        (Some(image), None) => ImageSource::Image(image),
+        (None, Some(repository)) => ImageSource::Repository(repository),
+        _ => {
+            return Err(ScheduleError::new(
+                "give exactly one of --image and --repository",
+            ));
+        }
+    };
+    let items = |id: &str, flag: &str| -> Result<Vec<(String, String)>, ScheduleError> {
+        m.get_many::<String>(id)
+            .into_iter()
+            .flatten()
+            .map(|raw| parse_assignment(flag, raw))
+            .collect()
+    };
+    let env = items("env", "--env")?;
+    let secrets = items("secret", "--secret")?;
+    let command: Vec<String> = m
+        .get_many::<String>("command")
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
+    let mut req = ScheduleRequest::new(
+        name,
+        text("schedule").unwrap_or_default(),
+        text("region").unwrap_or_default(),
+        text("service-account").unwrap_or_default(),
+        image,
+        command,
+    );
+    if let Some(project) = text("project") {
+        req = req.with_project(project);
+    }
+    if let Some(time_zone) = text("time-zone") {
+        req = req.with_time_zone(time_zone);
+    }
+    if let Some(timeout) = text("task-timeout") {
+        req = req.with_task_timeout(timeout);
+    }
+    for (var, value) in env {
+        req = req.with_env(var, value);
+    }
+    for (var, value) in secrets {
+        req = req.with_secret(var, value);
+    }
+    req.validate()?;
+    check_command(&req.command)?;
+    Ok(req)
+}
+
+/// Parses `command` as `gadk-eval <command…>` with [`cli`], so a scheduled command line is one
+/// `gadk-eval` accepts (flag combinations `run` checks later are not checked).
+fn check_command(command: &[String]) -> Result<(), ScheduleError> {
+    let argv = std::iter::once("gadk-eval".to_owned()).chain(command.iter().cloned());
+    match cli().try_get_matches_from(argv) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == clap::error::ErrorKind::DisplayHelp => Err(ScheduleError::new(
+            "invalid command: help cannot be scheduled",
+        )),
+        Err(e) => {
+            let text = e.render().to_string();
+            let line = text.lines().next().unwrap_or_default();
+            let line = line.strip_prefix("error: ").unwrap_or(line);
+            Err(ScheduleError::new(format!("invalid command: {line}")))
+        }
+    }
+}
+
 /// A writer that remembers whether a write to `inner` failed.
 struct Watched<'a> {
     inner: &'a mut dyn Write,
@@ -2191,6 +2407,7 @@ fn build_agent(
 mod tests {
     mod batch_mode;
     mod metrics_mode;
+    mod schedule_mode;
 
     use std::collections::HashMap;
     use std::path::Path;

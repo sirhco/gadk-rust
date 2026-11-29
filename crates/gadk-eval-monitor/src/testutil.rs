@@ -13,7 +13,8 @@
 // limitations under the License.
 
 //! Test helpers: hand-built httprr traces, a scripted judge model, a fixed judge backend and
-//! pairwise judge, a scripted batch predictor, a fixed transcript source and run builders.
+//! pairwise judge, a scripted batch predictor, a fixed transcript source, run builders and a
+//! scripted command runner.
 
 use std::any::Any;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -35,6 +36,7 @@ use crate::batch::{BatchLine, BatchPredictor, BatchReply, BatchResult};
 use crate::error::MonitorError;
 use crate::eval_service::{PairwiseChoice, PairwiseJudge, PairwiseOutcome};
 use crate::judge_rows::{JudgeRow, ScoreSink};
+use crate::schedule::{CommandOutput, CommandRunner};
 use crate::source::{ProductionRun, TranscriptQuery, TranscriptSource};
 
 /// One HTTP exchange of a trace.
@@ -403,6 +405,68 @@ pub(crate) fn run(id: &str, started: i64, turns: &[(&str, &str, &[&str])]) -> Pr
         tools_complete: true,
         notes: Vec::new(),
     }
+}
+
+/// A command runner replaying scripted replies in order and recording each call as
+/// `[program, args…]`. At a `builds submit` call it keeps the build directory's `Dockerfile`.
+/// With no reply left it returns an error.
+pub(crate) struct FakeRunner {
+    replies: Mutex<VecDeque<std::io::Result<CommandOutput>>>,
+    calls: Mutex<Vec<Vec<String>>>,
+    dockerfile: Mutex<Option<String>>,
+}
+
+impl FakeRunner {
+    pub(crate) fn new(replies: Vec<std::io::Result<CommandOutput>>) -> Self {
+        Self {
+            replies: Mutex::new(replies.into()),
+            calls: Mutex::new(Vec::new()),
+            dockerfile: Mutex::new(None),
+        }
+    }
+
+    /// Every call so far, each as `[program, args…]`.
+    pub(crate) fn calls(&self) -> Vec<Vec<String>> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    /// The `Dockerfile` the last `builds submit` call found in its directory.
+    pub(crate) fn dockerfile(&self) -> Option<String> {
+        self.dockerfile.lock().unwrap().clone()
+    }
+}
+
+impl CommandRunner for FakeRunner {
+    fn run<'a>(
+        &'a self,
+        program: &'a str,
+        args: &'a [String],
+    ) -> BoxFuture<'a, std::io::Result<CommandOutput>> {
+        let mut call = vec![program.to_owned()];
+        call.extend(args.iter().cloned());
+        self.calls.lock().unwrap().push(call);
+        if args.len() > 2 && args[0] == "builds" && args[1] == "submit" {
+            let text = std::fs::read_to_string(Path::new(&args[2]).join("Dockerfile")).ok();
+            *self.dockerfile.lock().unwrap() = text;
+        }
+        let reply = self
+            .replies
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err(std::io::Error::other("no reply scripted")));
+        Box::pin(async move { reply })
+    }
+}
+
+/// A command that exits 0 with `stdout`.
+pub(crate) fn gcloud_ok(stdout: &str) -> std::io::Result<CommandOutput> {
+    Ok(CommandOutput::new(0, stdout, ""))
+}
+
+/// A command that exits 1 with `stderr`.
+pub(crate) fn gcloud_failed(stderr: &str) -> std::io::Result<CommandOutput> {
+    Ok(CommandOutput::new(1, "", stderr))
 }
 
 #[cfg(test)]
