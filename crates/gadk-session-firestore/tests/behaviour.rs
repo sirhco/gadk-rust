@@ -430,6 +430,8 @@ async fn a_failed_commit_rolls_the_transaction_back() {
             FakeResponse::json(json!(missing).to_string())
         } else if path.ends_with(":commit") {
             FakeResponse::json_status(500, body)
+        } else if path.ends_with(":runQuery") {
+            FakeResponse::json("[]")
         } else {
             FakeResponse::json("{}")
         }
@@ -442,6 +444,17 @@ async fn a_failed_commit_rolls_the_transaction_back() {
         .iter()
         .map(|r| r.path.rsplit(':').next().unwrap_or_default())
         .collect();
-    assert_eq!(ops, ["beginTransaction", "batchGet", "commit", "rollback"]);
-    assert_eq!(reqs[3].json(), json!({"transaction": "tx1"}));
+    // `create` first checks for the session and leftover events outside the transaction.
+    assert_eq!(
+        ops,
+        [
+            "batchGet",
+            "runQuery",
+            "beginTransaction",
+            "batchGet",
+            "commit",
+            "rollback"
+        ]
+    );
+    assert_eq!(reqs[5].json(), json!({"transaction": "tx1"}));
 }

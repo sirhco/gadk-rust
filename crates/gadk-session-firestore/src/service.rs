@@ -16,8 +16,10 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use gadk_firestore::{Document, FirestoreError};
 use gadk_session::state_util::{
     check_not_stale, extract_state_deltas, merge_states, prepare_append, require,
@@ -37,6 +39,25 @@ use crate::session::FirestoreSession;
 
 /// Writes per commit: Firestore's limit.
 const MAX_WRITES: usize = 500;
+
+/// Attempts of one transaction before an abort is returned.
+const ATTEMPTS: u32 = 5;
+
+/// The wait before retry `retry` (1 before the second attempt): 50 ms, doubled per retry, at
+/// most 1 s.
+fn backoff(retry: u32) -> Duration {
+    Duration::from_millis(50 << retry.saturating_sub(1).min(5)).min(Duration::from_secs(1))
+}
+
+/// `now + ttl`, at most `9999-12-31T23:59:59.999999Z`, the latest timestamp Firestore accepts.
+fn expiry(now: DateTime<Utc>, ttl: Duration) -> DateTime<Utc> {
+    let latest = DateTime::<Utc>::from_timestamp(253_402_300_799, 999_999_000)
+        .unwrap_or(DateTime::<Utc>::MAX_UTC);
+    chrono::Duration::from_std(ttl)
+        .ok()
+        .and_then(|d| now.checked_add_signed(d))
+        .map_or(latest, |t| t.min(latest))
+}
 
 /// Why one transaction attempt failed: Firestore aborted it (another attempt may succeed), or
 /// anything else.
@@ -87,7 +108,22 @@ impl SessionService for FirestoreSessionService {
             state: session_state.clone(),
             update_time: now,
             next_seq: 0,
+            expire_at: self.ttl.map(|ttl| expiry(now, ttl)),
         };
+        // A session its TTL removed can leave events behind: delete them before the session is
+        // created again, outside the transaction. An existing session is refused right away
+        // (the transaction checks again).
+        let existing = self
+            .client
+            .batch_get(None, std::slice::from_ref(&session_doc))
+            .await
+            .map_err(firestore)?;
+        if existing[0].is_some() {
+            return Err(errors::message(format!(
+                "session already exists: {session_id}"
+            )));
+        }
+        self.delete_documents(&session_doc, false).await?;
         let reads = [session_doc.clone(), app_doc.clone(), user_doc.clone()];
         let (app_state, user_state) = self
             .transact(&reads, |found| {
@@ -289,19 +325,29 @@ impl SessionService for FirestoreSessionService {
 impl FirestoreSessionService {
     /// One read-write transaction: reads `reads` in it (one `batchGet`, entries in that order),
     /// lets `decide` turn what it read into the writes to commit (an error rolls the
-    /// transaction back and is returned) and commits them.
+    /// transaction back and is returned) and commits them. When Firestore aborts it (a lost
+    /// race), it runs again, `ATTEMPTS` times in all with `backoff` between attempts, and then
+    /// fails with the last reply.
     async fn transact<T: Send>(
         &self,
         reads: &[String],
         mut decide: impl FnMut(&[Option<Document>]) -> Decided<T> + Send,
     ) -> Result<T, SessionError> {
-        match self.attempt(reads, &mut decide).await {
-            Ok(out) => Ok(out),
-            Err(Attempt::Aborted { status, body }) => {
-                Err(firestore(FirestoreError::Aborted { status, body }))
+        let mut last = (0, String::new());
+        for attempt in 1..=ATTEMPTS {
+            if attempt > 1 {
+                tokio::time::sleep(backoff(attempt - 1)).await;
             }
-            Err(Attempt::Failed(e)) => Err(e),
+            match self.attempt(reads, &mut decide).await {
+                Ok(out) => return Ok(out),
+                Err(Attempt::Aborted { status, body }) => last = (status, body),
+                Err(Attempt::Failed(e)) => return Err(e),
+            }
         }
+        Err(errors::message(format!(
+            "firestore transaction aborted after {ATTEMPTS} attempts: {} {}",
+            last.0, last.1
+        )))
     }
 
     /// One attempt of `transact`.
@@ -386,7 +432,10 @@ impl FirestoreSessionService {
             reads.push(user_doc.clone());
             reads.len() - 1
         });
-        let event_fields = docs::event_fields(event)?;
+        let expire_at = self
+            .ttl
+            .map(|ttl| expiry(truncate_to_micros(self.platform.now()), ttl));
+        let event_fields = docs::event_fields(event, expire_at)?;
         let caller = sess.updated_at();
         self.transact(&reads, |found| {
             let Some(doc) = found[0].as_ref() else {
@@ -410,9 +459,38 @@ impl FirestoreSessionService {
             stored.state.extend(session_delta.clone());
             stored.update_time = event.timestamp;
             stored.next_seq += 1;
+            stored.expire_at = expire_at;
             writes.push(docs::update(&session_doc, stored.fields()));
             Ok((writes, ()))
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backoff_doubles_from_50_ms_up_to_1_s() {
+        let ms: Vec<u128> = (1..=7).map(|r| backoff(r).as_millis()).collect();
+        assert_eq!(ms, [50, 100, 200, 400, 800, 1000, 1000]);
+    }
+
+    #[test]
+    fn expiry_adds_the_ttl_and_saturates() {
+        let now: DateTime<Utc> = "2026-01-01T00:00:00Z".parse().unwrap();
+        assert_eq!(
+            expiry(now, Duration::from_secs(3600)),
+            "2026-01-01T01:00:00Z".parse::<DateTime<Utc>>().unwrap()
+        );
+        let latest = "9999-12-31T23:59:59.999999Z"
+            .parse::<DateTime<Utc>>()
+            .unwrap();
+        assert_eq!(expiry(now, Duration::MAX), latest);
+        assert_eq!(
+            expiry(now, Duration::from_secs(400 * 365 * 86_400 * 100)),
+            latest
+        );
     }
 }

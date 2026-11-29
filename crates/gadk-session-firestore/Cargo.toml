@@ -19,6 +19,7 @@ gadk-platform = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 serde_json = { workspace = true }
+tokio = { workspace = true }
 
 [dev-dependencies]
 gadk-session = { workspace = true, features = ["testsuite"] }

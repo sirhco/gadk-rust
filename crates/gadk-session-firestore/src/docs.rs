@@ -66,19 +66,25 @@ pub(crate) struct SessionDoc {
     pub(crate) update_time: DateTime<Utc>,
     /// The sequence number the next event gets.
     pub(crate) next_seq: i64,
+    /// `now + ttl` of the last write, when the writing service has a TTL.
+    pub(crate) expire_at: Option<DateTime<Utc>>,
 }
 
 impl SessionDoc {
     /// The document's fields.
     pub(crate) fn fields(&self) -> Value {
-        json!({
+        let mut fields = json!({
             "app_name": string(&self.app_name),
             "user_id": string(&self.user_id),
             "session_id": string(&self.session_id),
             "state": string(&state_text(&self.state)),
             "update_time": timestamp(self.update_time),
             "next_seq": integer(self.next_seq),
-        })
+        });
+        if let Some(t) = self.expire_at {
+            fields["expire_at"] = timestamp(t);
+        }
+        fields
     }
 
     /// Reads a session document.
@@ -91,15 +97,27 @@ impl SessionDoc {
             state: decode_state(&doc.name, &get_string(f, "state")?)?,
             update_time: get_timestamp(f, "update_time")?,
             next_seq: get_integer(f, "next_seq")?,
+            expire_at: f
+                .contains_key("expire_at")
+                .then(|| get_timestamp(f, "expire_at"))
+                .transpose()?,
         })
     }
 }
 
-/// The fields of an event document: `event` (the event as JSON text) and `timestamp`.
-pub(crate) fn event_fields(event: &Event) -> Result<Value, SessionError> {
+/// The fields of an event document: `event` (the event as JSON text), `timestamp` and, with a
+/// TTL, `expire_at`.
+pub(crate) fn event_fields(
+    event: &Event,
+    expire_at: Option<DateTime<Utc>>,
+) -> Result<Value, SessionError> {
     let text =
         serde_json::to_string(event).map_err(|e| errors::wrap("failed to encode event", e))?;
-    Ok(json!({ "event": string(&text), "timestamp": timestamp(event.timestamp) }))
+    let mut fields = json!({ "event": string(&text), "timestamp": timestamp(event.timestamp) });
+    if let Some(t) = expire_at {
+        fields["expire_at"] = timestamp(t);
+    }
+    Ok(fields)
 }
 
 /// Reads the event of an event document.
@@ -171,6 +189,7 @@ mod tests {
             state: object(json!({"k": [1, 2]})),
             update_time: "2026-01-02T03:04:05.123456Z".parse().unwrap(),
             next_seq: 7,
+            expire_at: None,
         }
     }
 
@@ -187,6 +206,25 @@ mod tests {
         assert_eq!(fields["next_seq"], json!({"integerValue": "7"}));
         let read = SessionDoc::read(&Document::new("n", object(fields))).unwrap();
         assert_eq!(read, doc);
+    }
+
+    #[test]
+    fn expire_at_is_written_and_read_only_when_set() {
+        let none = sample();
+        assert!(none.fields().get("expire_at").is_none());
+        let some = SessionDoc {
+            expire_at: Some("2026-02-01T00:00:00Z".parse().unwrap()),
+            ..sample()
+        };
+        let fields = some.fields();
+        assert_eq!(
+            fields["expire_at"],
+            json!({"timestampValue": "2026-02-01T00:00:00.000000Z"})
+        );
+        assert_eq!(
+            SessionDoc::read(&Document::new("n", object(fields))).unwrap(),
+            some
+        );
     }
 
     #[test]
@@ -210,7 +248,13 @@ mod tests {
             ..Event::default()
         };
         ev.actions.state_delta = Some(object(json!({"k": 1})));
-        let fields = event_fields(&ev).unwrap();
+        let fields = event_fields(&ev, None).unwrap();
+        assert!(fields.get("expire_at").is_none());
+        let t: DateTime<Utc> = "2026-02-01T00:00:00Z".parse().unwrap();
+        assert_eq!(
+            event_fields(&ev, Some(t)).unwrap()["expire_at"],
+            json!({"timestampValue": "2026-02-01T00:00:00.000000Z"})
+        );
         assert_eq!(
             fields["timestamp"],
             json!({"timestampValue": "2026-01-02T03:04:05.123456Z"})
