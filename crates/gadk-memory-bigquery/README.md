@@ -40,8 +40,9 @@ memory.ensure_table().await?;
   `with_credentials`). Implement `Embedder` to use another model: return one vector per text,
   in order, for `EmbedTask::Document` (stored text) or `EmbedTask::Query` (a search). The
   service checks the vectors before it sends anything to BigQuery: a count other than one per
-  text fails the call with `EmbedError::Count`, and a NaN or infinite value, or an empty query
-  vector, with `EmbedError::Decode`.
+  text fails the call with a `MemoryError::Backend` carrying an `EmbedError::Count`, and a NaN
+  or infinite value, or an empty query vector, with a `MemoryError::Backend` carrying an
+  `EmbedError::Decode`.
 - `EmbeddingSource::BigQueryModel("project.dataset.model")`: BigQuery computes the embeddings in
   SQL with `ML.GENERATE_EMBEDDING` over a remote model, once per row. If any row of a statement
   fails to embed, nothing from that statement is written and the call fails with
@@ -88,10 +89,12 @@ stored keys of the same name. An empty query returns nothing without a request.
 
 ## BigQuery ML remote model setup
 
-For `EmbeddingSource::BigQueryModel`, create a Cloud resource connection, let its service
-account call Vertex AI, and create the remote model in the location of the memory table:
+For `EmbeddingSource::BigQueryModel`, enable the BigQuery Connection API, create a Cloud
+resource connection, let its service account call Vertex AI, and create the remote model in the
+location of the memory table:
 
 ```sh
+gcloud services enable bigqueryconnection.googleapis.com --project=PROJECT
 bq mk --connection --location=US --project_id=PROJECT --connection_type=CLOUD_RESOURCE gadk_embedding
 bq show --connection PROJECT.us.gadk_embedding   # prints the connection's serviceAccountId
 gcloud projects add-iam-policy-binding PROJECT \
@@ -104,29 +107,46 @@ CREATE MODEL `PROJECT.DATASET.embedding_model`
   OPTIONS (ENDPOINT = 'gemini-embedding-001');
 ```
 
+Creating the connection takes BigQuery Connection Admin (`roles/bigquery.connectionAdmin`).
+Creating the remote model takes `bigquery.connections.delegate` on the connection (BigQuery
+Connection Admin has it; BigQuery Connection User does not) and BigQuery Data Editor on the
+dataset.
+
 Then use `EmbeddingSource::BigQueryModel("PROJECT.DATASET.embedding_model".into())` and
 `with_location("US")`.
 
 ## Vector index (optional)
 
-`VECTOR_SEARCH` scans the requesting user's rows. For large tables, a vector index can make
-searches cheaper:
+Without an index, `VECTOR_SEARCH` compares the query with every row of the requesting app and
+user: an exact search. For large tables, a vector index can make searches cheaper. A search
+filters the table to the app and user first (`(SELECT * FROM table WHERE app_name = @app AND
+user_id = @user)`), and BigQuery uses an index for such a pre-filtered search only when every
+filtered column is stored in the index, so create it with `STORING (app_name, user_id)`:
 
 ```sql
 CREATE VECTOR INDEX memories_index ON `PROJECT.DATASET.memories`(embedding)
+  STORING (app_name, user_id)
   OPTIONS (index_type = 'IVF', distance_type = 'COSINE');
 ```
 
-BigQuery builds and uses a vector index only once a table is large; below that it searches
-without one, with the same results.
+`SELECT *` in the filtered subquery does not stop BigQuery from using the index; the filter's
+columns decide. An index without those stored columns is not used for these searches; they
+then stay exact scans.
+
+A search through the index is approximate (approximate nearest neighbor): it can miss some of
+the nearest memories, so results may differ from the exact search. BigQuery populates a vector
+index only for a table of at least 10 MB; below that, and for rows not yet indexed, it
+searches exactly without the index.
 
 ## IAM
 
 - BigQuery Data Editor (`roles/bigquery.dataEditor`) on the dataset, and BigQuery Job User
   (`roles/bigquery.jobUser`) on the compute project.
 - Vertex AI User (`roles/aiplatform.user`) for `VertexEmbedder`.
-- For `EmbeddingSource::BigQueryModel`: the connection's service account needs Vertex AI User,
-  and the caller BigQuery Connection User (`roles/bigquery.connectionUser`).
+- For `EmbeddingSource::BigQueryModel`: the connection's service account needs Vertex AI User
+  in the project of the model. The caller needs no Vertex AI role; it needs read access to the
+  model (BigQuery Data Editor or Data Viewer on its dataset) besides the roles above. Setting
+  up the connection and model needs more roles (see "BigQuery ML remote model setup").
 
 Credentials are Application Default Credentials with the cloud-platform scope
 (`BigQueryMemoryConfig::with_client` and `VertexEmbedder::with_credentials` take others).

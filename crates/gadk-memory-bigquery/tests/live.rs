@@ -74,6 +74,15 @@ impl Live {
             .and_then(Value::as_i64)
             .ok_or_else(|| format!("no row count for {table}"))
     }
+
+    /// Fails, naming the observed count, unless `table` holds `want` rows.
+    async fn expect_rows(&self, table: &str, want: i64, when: &str) -> Result<(), String> {
+        let got = self.count(table).await?;
+        check(
+            got == want,
+            &format!("expected {want} rows {when}, got {got}"),
+        )
+    }
 }
 
 fn check(ok: bool, what: &str) -> Result<(), String> {
@@ -135,10 +144,7 @@ async fn exercise(live: &Live, table: &str, config: BigQueryMemoryConfig) -> Res
     svc.add_session_to_memory(&garden)
         .await
         .map_err(|e| e.to_string())?;
-    check(
-        live.count(table).await? == 4,
-        "four rows after two sessions",
-    )?;
+    live.expect_rows(table, 4, "after two sessions").await?;
 
     let found = svc
         .search_memory(search("u1"))
@@ -154,10 +160,8 @@ async fn exercise(live: &Live, table: &str, config: BigQueryMemoryConfig) -> Res
     svc.add_session_to_memory(&trip)
         .await
         .map_err(|e| e.to_string())?;
-    check(
-        live.count(table).await? == 4,
-        "re-adding a session adds no row",
-    )?;
+    live.expect_rows(table, 4, "after re-adding a session")
+        .await?;
 
     let mut late = Event {
         id: "t2".into(),
@@ -174,7 +178,8 @@ async fn exercise(live: &Live, table: &str, config: BigQueryMemoryConfig) -> Res
     })
     .await
     .map_err(|e| e.to_string())?;
-    check(live.count(table).await? == 5, "add_events adds one new row")?;
+    live.expect_rows(table, 5, "after add_events with one new event")
+        .await?;
 
     let other = svc
         .search_memory(search("u2"))

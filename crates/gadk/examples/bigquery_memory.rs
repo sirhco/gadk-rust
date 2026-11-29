@@ -28,6 +28,7 @@
 
 use std::sync::Arc;
 
+use anyhow::Context;
 use futures::StreamExt;
 use gadk::agent::RunConfig;
 use gadk::engine::llm::LlmAgentConfig;
@@ -71,8 +72,9 @@ const HISTORY: [(&str, &str, &str); 4] = [
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let project = std::env::var("GOOGLE_CLOUD_PROJECT")?;
-    let table = std::env::var("GADK_MEMORY_BQ_TABLE")?;
+    let project = std::env::var("GOOGLE_CLOUD_PROJECT").context("set GOOGLE_CLOUD_PROJECT")?;
+    let table = std::env::var("GADK_MEMORY_BQ_TABLE")
+        .context("set GADK_MEMORY_BQ_TABLE to project.dataset.table")?;
     let embedding_location = std::env::var("GOOGLE_CLOUD_EMBEDDING_LOCATION")
         .unwrap_or_else(|_| "us-central1".to_string());
 
