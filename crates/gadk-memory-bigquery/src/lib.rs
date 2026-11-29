@@ -15,18 +15,41 @@
 //! gadk-memory-bigquery: long-term memory for gadk agents in a BigQuery table, searched by
 //! meaning with embeddings and `VECTOR_SEARCH`.
 //!
-//! [`BigQueryMemoryService`] stores the memories; [`BigQueryMemoryConfig`] names the table and
-//! the [`EmbeddingSource`]: an [`Embedder`] that gadk calls, such as [`VertexEmbedder`], or a
-//! BigQuery ML remote model that BigQuery calls in SQL.
+//! [`BigQueryMemoryService`] implements [`gadk_memory::MemoryService`] and
+//! [`gadk_memory::EventAdder`]. Each event with text is one row; adding the same events again
+//! writes nothing new. A search returns the requesting app and user's memories nearest to the
+//! query by cosine distance.
+//!
+//! [`BigQueryMemoryConfig`] names the table and the [`EmbeddingSource`]:
+//!
+//! - [`EmbeddingSource::Embedder`]: gadk computes the embeddings with an [`Embedder`], such as
+//!   [`VertexEmbedder`] (Vertex AI, default model `gemini-embedding-001`), and sends them to
+//!   BigQuery as query parameters;
+//! - [`EmbeddingSource::BigQueryModel`]: BigQuery computes them in SQL with
+//!   `ML.GENERATE_EMBEDDING` over a remote model.
+//!
+//! ```no_run
+//! # async fn demo() -> Result<(), gadk_memory::MemoryError> {
+//! use std::sync::Arc;
+//!
+//! use gadk_memory_bigquery::{
+//!     BigQueryMemoryConfig, BigQueryMemoryService, EmbeddingSource, VertexEmbedder,
+//! };
+//!
+//! let embedder = VertexEmbedder::new("my-project", "us-central1");
+//! let memory = BigQueryMemoryService::new(BigQueryMemoryConfig::new(
+//!     "my-project.agent_memory.memories",
+//!     EmbeddingSource::Embedder(Arc::new(embedder)),
+//! ))?;
+//! memory.ensure_table().await?;
+//! // Pass `Arc::new(memory)` as `RunnerConfig::memory_service`.
+//! # Ok(()) }
+//! ```
 
-// Search, which reads the remaining settings, rows and SQL texts, is added to `service.rs` next.
-#[allow(dead_code)]
 mod config;
 mod embed;
-#[allow(dead_code)]
 mod rows;
 mod service;
-#[allow(dead_code)]
 mod sql;
 mod vertex;
 

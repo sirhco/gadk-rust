@@ -19,13 +19,18 @@ use std::fmt;
 
 use async_trait::async_trait;
 use gadk_bigquery::{QueryOptions, QueryResult};
-use gadk_memory::{AddEventsRequest, EventAdder, MemoryError};
-use gadk_session::Event;
+use gadk_memory::{
+    AddEventsRequest, EventAdder, MemoryError, MemoryService, SearchRequest, SearchResponse,
+};
+use gadk_session::{Event, Session};
 use serde_json::{Map, Value};
 
 use crate::config::{BigQueryMemoryConfig, Embedding, Settings};
 use crate::embed::{EmbedError, EmbedTask};
-use crate::rows::{MAX_PARAM_BYTES, collect_rows, rows_parameter, split_rows};
+use crate::rows::{
+    MAX_PARAM_BYTES, collect_rows, entry_from_row, float_param, rows_parameter, split_rows,
+    string_param, vector_param,
+};
 use crate::sql;
 
 /// A memory service on a BigQuery table.
@@ -214,5 +219,99 @@ impl EventAdder for BigQueryMemoryService {
             &req.custom_metadata,
         )
         .await
+    }
+}
+
+#[async_trait]
+impl MemoryService for BigQueryMemoryService {
+    /// Adds one row per event of the session that has text, with the rules of
+    /// [`EventAdder::add_events`] and no request metadata; an event without an ID gets
+    /// `{session_id}:{index}`, its position among all the session's events. Adding a session
+    /// again writes only the rows whose event ID is not stored yet.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryError::InvalidRequest`] when the session's app name or user id is empty (nothing
+    /// is sent); [`MemoryError::Backend`] with the embedder's or BigQuery's error.
+    async fn add_session_to_memory(&self, session: &dyn Session) -> Result<(), MemoryError> {
+        self.ingest(
+            session.app_name(),
+            session.user_id(),
+            session.id(),
+            session.events(),
+            &Map::new(),
+        )
+        .await
+    }
+
+    /// The `top_k` memories of the requesting app and user nearest to `req.query` by cosine
+    /// distance, nearest first, only those within `max_distance` when it is set. Each entry's
+    /// `custom_metadata` is the stored metadata plus `session_id` and `distance`, which replace
+    /// stored keys of the same name. An empty query returns no memories and sends nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryError::InvalidRequest`] when the app name or user id is empty (nothing is sent);
+    /// [`MemoryError::Backend`] with the embedder's or BigQuery's error (such as a missing
+    /// table, a query vector of another dimension, or `embedding failed: <status>`), or an
+    /// [`EmbedError`] when the embedder returns no query vector, an empty one, or one with a
+    /// NaN or infinite value (nothing is sent then).
+    async fn search_memory(&self, req: SearchRequest) -> Result<SearchResponse, MemoryError> {
+        require_scope(&req.app_name, &req.user_id)?;
+        if req.query.is_empty() {
+            return Ok(SearchResponse::default());
+        }
+        let s = &self.settings;
+        let has_max = s.max_distance.is_some();
+        let mut params = vec![
+            string_param("app", &req.app_name),
+            string_param("user", &req.user_id),
+        ];
+        let statement = match &s.embedding {
+            Embedding::Embedder(embedder) => {
+                let mut vectors = embedder
+                    .embed(std::slice::from_ref(&req.query), EmbedTask::Query)
+                    .await
+                    .map_err(backend)?;
+                if vectors.len() != 1 {
+                    return Err(backend(EmbedError::Count {
+                        expected: 1,
+                        got: vectors.len(),
+                    }));
+                }
+                let vector = vectors.remove(0);
+                if vector.is_empty() {
+                    return Err(backend(EmbedError::Decode(
+                        "query vector is empty".to_owned(),
+                    )));
+                }
+                if vector.iter().any(|x| !x.is_finite()) {
+                    return Err(backend(EmbedError::Decode(
+                        "query vector has a non-finite value".to_owned(),
+                    )));
+                }
+                params.push(vector_param("qv", &vector));
+                sql::search(&s.table, s.top_k, has_max)
+            }
+            Embedding::Model(model) => {
+                params.push(string_param("query", &req.query));
+                sql::search_model(&s.table, model, s.output_dimensionality, s.top_k, has_max)
+            }
+        };
+        if let Some(max) = s.max_distance {
+            params.push(float_param("max", max));
+        }
+        let result = self.run(&statement, params, Some(s.top_k)).await?;
+        let memories = result
+            .rows
+            .iter()
+            .map(entry_from_row)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(backend)?;
+        Ok(SearchResponse { memories })
+    }
+
+    fn as_event_adder(&self) -> Option<&dyn EventAdder> {
+        Some(self)
     }
 }
