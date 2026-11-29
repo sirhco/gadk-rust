@@ -125,6 +125,7 @@ The `gadk` crate re-exports the member crates as modules (`gadk::agent`, `gadk::
 | [`gadk-bigquery`](crates/gadk-bigquery/README.md) | BigQuery toolset for agents (read-only by default) and its REST client |
 | [`gadk-openapi`](crates/gadk-openapi/README.md) | OpenAPI 3.0 and 3.1 toolset: one tool per REST operation, static credentials, confirmation before changes |
 | [`gadk-prompts`](crates/gadk-prompts/README.md) | Versioned, labelled prompt registry: prompt stores, the file store, and prompts as instruction providers |
+| [`gadk-firestore`](crates/gadk-firestore/README.md) | Firestore REST client shared by the Firestore backends: configuration, transactions, test fake |
 | [`gadk-prompts-firestore`](crates/gadk-prompts-firestore/README.md) | Firestore store for `gadk-prompts` |
 | [`gadk-prompts-cli`](crates/gadk-prompts-cli/README.md) | `gadk-prompts` CLI: manage prompt versions and labels in a file or Firestore store |
 | [`gadk-console`](crates/gadk-console/README.md) | Local web console: Cloud Trace traces with their Cloud Logging entries, the prompt registry, and Evals pages for `gadk-eval-monitor` reports |

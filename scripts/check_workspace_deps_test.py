@@ -619,5 +619,19 @@ class EdgeTest(unittest.TestCase):
         self.assertTrue(any("gadk -> gadk-openapi must be optional = true" in e for e in errs), errs)
 
 
+    def test_firestore_edges_are_exactly_model_platform_and_the_prompt_store_uses_it(self):
+        self.assertEqual(cwd.ALLOWED["gadk-firestore"], {"gadk-model", "gadk-platform"})
+        self.assertEqual(cwd.ALLOWED["gadk-prompts-firestore"],
+                         {"gadk-prompts", "gadk-firestore", "gadk-model", "gadk-platform"})
+        self.edit("gadk-prompts-firestore", "gadk-firestore = { workspace = true }\n", "")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk-prompts-firestore -> gadk-firestore is missing" in e for e in errs), errs)
+
+    def test_firestore_dependency_on_session_is_rejected(self):
+        self.edit("gadk-firestore", "[dependencies]\n", "[dependencies]\ngadk-session = { workspace = true }\n")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk-firestore -> gadk-session is not allowed" in e for e in errs), errs)
+
+
 if __name__ == "__main__":
     unittest.main()

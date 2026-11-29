@@ -16,7 +16,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-mod fake_firestore;
+use gadk_firestore::fake as fake_firestore;
 
 use std::collections::HashMap;
 use std::sync::Arc;

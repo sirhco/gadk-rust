@@ -46,10 +46,8 @@
 //! # let _ = store; Ok(()) }
 //! ```
 
-mod client;
-mod config;
 mod store;
 mod value;
 
-pub use config::FirestoreConfig;
-pub use store::{FirestoreStore, encode_doc_id};
+pub use gadk_firestore::{FirestoreConfig, encode_doc_id};
+pub use store::FirestoreStore;

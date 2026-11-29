@@ -1,0 +1,32 @@
+[package]
+name = "gadk-firestore"
+description = "Google Cloud Firestore REST client shared by gadk's Firestore backends"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# `gadk_firestore::fake`: an in-memory Firestore REST fake for the backends' tests.
+test-util = ["gadk-model/test-util"]
+
+[dependencies]
+gadk-model = { workspace = true, features = ["gcp-auth"] }
+gadk-platform = { workspace = true }
+google-cloud-auth = { workspace = true }
+async-trait = { workspace = true }
+bytes = { workspace = true }
+chrono = { workspace = true }
+http = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+gadk-firestore = { path = ".", features = ["test-util"] }
+gadk-model = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true, features = ["test-util"] }

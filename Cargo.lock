@@ -1790,6 +1790,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "gadk-firestore"
+version = "0.5.31"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "chrono",
+ "gadk-firestore",
+ "gadk-model",
+ "gadk-platform",
+ "google-cloud-auth",
+ "http",
+ "serde_json",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "gadk-gemini"
 version = "0.5.31"
 dependencies = [
@@ -2076,12 +2093,11 @@ name = "gadk-prompts-firestore"
 version = "0.5.31"
 dependencies = [
  "async-trait",
- "bytes",
  "chrono",
+ "gadk-firestore",
  "gadk-model",
  "gadk-platform",
  "gadk-prompts",
- "google-cloud-auth",
  "http",
  "serde_json",
  "tokio",
