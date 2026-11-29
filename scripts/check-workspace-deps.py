@@ -116,7 +116,8 @@
 - memory-bigquery: `gadk-memory-bigquery` (the BigQuery vector-search memory service) depends on
   exactly `gadk-memory`, `gadk-session`, `gadk-genai`, `gadk-bigquery` (its client and
   identifier checks), `gadk-model` (REST transport and `gcp-auth`, for `VertexEmbedder`) and
-  `gadk-platform` (the user agent).
+  `gadk-platform` (the user agent); only the façade depends on it, optionally (feature
+  `memory-bigquery`).
 - analytics: `gadk-analytics` (the typed queries over the agent-analytics table) depends on
   exactly `gadk-bigquery` (its client), `gadk-eval-monitor` (the price tables of its costs) and,
   optionally (its `test-util` feature, for the fake HTTP client of `testutil`), `gadk-model`; it
@@ -194,7 +195,8 @@ ALLOWED = {
              "gadk-session-firestore", "gadk-artifact-gcs", "gadk-vertexai", "gadk-server",
              "gadk-a2a", "gadk-launcher", "gadk-agentregistry", "gadk-telemetry",
              "gadk-agentanalytics", "gadk-prompts", "gadk-prompts-firestore", "gadk-eval",
-             "gadk-bigquery", "gadk-openapi"},
+             "gadk-bigquery", "gadk-openapi",
+             "gadk-memory-bigquery"},
 }
 # (crate, dependency) normal edges that must be `optional = true`.
 OPTIONAL = {("gadk-engine", "gadk-gemini"), ("gadk-engine", "gadk-httprr"), ("gadk-a2a", "gadk-server"),
@@ -204,7 +206,8 @@ OPTIONAL = {("gadk-engine", "gadk-gemini"), ("gadk-engine", "gadk-httprr"), ("ga
             ("gadk-prompts-cli", "gadk-prompts-firestore"), ("gadk", "gadk-prompts"),
             ("gadk", "gadk-prompts-firestore"), ("gadk", "gadk-eval"),
             ("gadk", "gadk-bigquery"), ("gadk-analytics", "gadk-model"),
-            ("gadk", "gadk-openapi"), ("gadk", "gadk-session-firestore")}
+            ("gadk", "gadk-openapi"), ("gadk", "gadk-session-firestore"),
+            ("gadk", "gadk-memory-bigquery")}
 FACADE = "gadk"  # no crate may dev-depend on the façade
 ENGINE_DEPENDENTS = ("gadk", "gadk-tools", "gadk-server", "gadk-a2a", "gadk-launcher",
                      "gadk-agentregistry", "gadk-telemetry", "gadk-configurable",

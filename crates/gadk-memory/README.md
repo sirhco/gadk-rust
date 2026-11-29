@@ -10,7 +10,8 @@ memories in front of the model.
 user, a search returns at most ten entries ranked by the number of distinct query words they
 match, and thought parts are neither searched nor returned. Re-adding a session replaces what
 was stored for it. Other backends live in their own crates, for example the Vertex AI Memory
-Bank service in `gadk-vertexai`.
+Bank service in `gadk-vertexai` and the BigQuery vector-search service in
+`gadk-memory-bigquery`.
 
 Most applications use this crate through the `gadk` facade (`gadk::memory`; the prelude
 re-exports `MemoryService` and `InMemoryMemoryService`).

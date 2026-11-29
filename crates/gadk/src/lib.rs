@@ -87,6 +87,11 @@ pub use gadk_launcher as launcher;
 #[cfg(feature = "mcp")]
 pub use gadk_mcp as mcp;
 pub use gadk_memory as memory;
+/// Long-term memory in a BigQuery table, searched by meaning with embeddings and
+/// `VECTOR_SEARCH`; embeddings come from Vertex AI or BigQuery ML (feature `memory-bigquery`,
+/// not on by default; re-export of `gadk-memory-bigquery`).
+#[cfg(feature = "memory-bigquery")]
+pub use gadk_memory_bigquery as memory_bigquery;
 pub use gadk_model as model;
 /// OpenAI models on the Responses and Chat Completions APIs (feature `openai`, not on by
 /// default; re-export of `gadk-openai`).

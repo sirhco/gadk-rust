@@ -656,6 +656,14 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-memory-bigquery -> gadk-bigquery is missing" in e for e in errs), errs)
 
+    def test_only_the_facade_depends_on_memory_bigquery_and_optionally(self):
+        self.assertEqual([c for c, deps in cwd.ALLOWED.items() if "gadk-memory-bigquery" in deps], ["gadk"])
+        self.assertIn(("gadk", "gadk-memory-bigquery"), cwd.OPTIONAL)
+        self.edit("gadk", "gadk-memory-bigquery = { workspace = true, optional = true }",
+                  "gadk-memory-bigquery = { workspace = true }")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk -> gadk-memory-bigquery must be optional = true" in e for e in errs), errs)
+
 
 if __name__ == "__main__":
     unittest.main()

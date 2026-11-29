@@ -7,6 +7,24 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-memory-bigquery`: `BigQueryMemoryService`, a `MemoryService` and `EventAdder` on a
+  BigQuery table, searched by cosine distance with `VECTOR_SEARCH`. Embeddings come from an
+  `Embedder` (the built-in `VertexEmbedder` calls the Vertex AI `predict` method, default model
+  `gemini-embedding-001`) or from a BigQuery ML remote model (`EmbeddingSource::BigQueryModel`,
+  called with `ML.GENERATE_EMBEDDING`). `BigQueryMemoryConfig` sets the table, compute
+  project, `top_k` (default 10), `max_distance`, job location, labels, rows per statement
+  (default 500), output dimensionality and client; `ensure_table()` creates the table. Ingest
+  writes with `MERGE … WHEN NOT MATCHED`, so adding the same events again writes nothing. The
+  façade re-exports it as `gadk::memory_bigquery` (feature `memory-bigquery`, not in
+  `default`); example `bigquery_memory`.
+- `gadk-bigquery`: the `ident` module is public, with `valid_project`, `valid_dataset` and
+  `valid_table`.
+- `gadk-memory`: `memory_content`, what memory keeps of an event's content (thought parts
+  dropped, text parts joined by spaces), shared by `InMemoryMemoryService` and
+  `gadk-memory-bigquery`.
+
 ## [0.5.32] - 2026-11-29
 
 ### Added

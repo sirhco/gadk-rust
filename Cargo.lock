@@ -1283,6 +1283,7 @@ dependencies = [
  "gadk-launcher",
  "gadk-mcp",
  "gadk-memory",
+ "gadk-memory-bigquery",
  "gadk-model",
  "gadk-openai",
  "gadk-openapi",
