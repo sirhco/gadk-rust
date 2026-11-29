@@ -22,7 +22,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::FutureExt;
-use gadk_firestore::{Client, FirestoreConfig};
+use gadk_firestore::value::get_timestamp;
+use gadk_firestore::{Client, FirestoreConfig, FirestoreError};
 use gadk_platform::Platform;
 use gadk_session::testsuite::{SuiteOptions, run_named};
 use gadk_session::{CreateRequest, Event, GetRequest, SessionService};
@@ -42,31 +43,51 @@ fn config(project: &str, database: &str, root: &str) -> FirestoreConfig {
 }
 
 /// Every document the service may have written under `client`'s root.
-async fn documents(client: &Client) -> Vec<String> {
+async fn documents(client: &Client) -> Result<Vec<String>, FirestoreError> {
     let mut names = Vec::new();
     for collection in COLLECTIONS {
         let query = json!({
             "select": {"fields": [{"fieldPath": "__name__"}]},
             "from": [{"collectionId": collection, "allDescendants": true}],
         });
-        let found = client.run_query(client.root(), query, None).await.unwrap();
+        let found = client.run_query(client.root(), query, None).await?;
         names.extend(found.into_iter().map(|d| d.name));
     }
-    names
+    Ok(names)
 }
 
-/// Deletes every document under `client`'s root; returns how many are left afterwards.
-async fn wipe(client: &Client) -> usize {
-    let names = documents(client).await;
-    for chunk in names.chunks(500) {
-        let writes = chunk.iter().map(|n| json!({ "delete": n })).collect();
-        // Keep going on a failed commit, so the other roots are still cleaned; the count of
-        // documents left afterwards is what the test asserts.
-        if let Err(e) = client.commit(None, writes).await {
-            eprintln!("cleanup: {e}");
+/// [`documents`], tried a second time when the first query fails.
+async fn documents_retried(client: &Client) -> Result<Vec<String>, FirestoreError> {
+    match documents(client).await {
+        Ok(names) => Ok(names),
+        Err(e) => {
+            eprintln!("cleanup query failed, retrying once: {e}");
+            documents(client).await
         }
     }
-    documents(client).await.len()
+}
+
+/// Deletes every document under `client`'s root. Never panics, so every root is cleaned: each
+/// failed query or commit becomes one problem in the result, and the documents still there
+/// afterwards are reported as one more.
+async fn wipe(client: &Client) -> Vec<String> {
+    let mut problems = Vec::new();
+    let names = match documents_retried(client).await {
+        Ok(names) => names,
+        Err(e) => return vec![format!("listing documents failed: {e}")],
+    };
+    for chunk in names.chunks(500) {
+        let writes = chunk.iter().map(|n| json!({ "delete": n })).collect();
+        if let Err(e) = client.commit(None, writes).await {
+            problems.push(format!("delete commit failed: {e}"));
+        }
+    }
+    match documents_retried(client).await {
+        Ok(remaining) if remaining.is_empty() => {}
+        Ok(remaining) => problems.push(format!("{} documents left", remaining.len())),
+        Err(e) => problems.push(format!("listing documents after the deletes failed: {e}")),
+    }
+    problems
 }
 
 /// A second service holding a newer copy makes the first one's append stale; with a TTL, the
@@ -109,6 +130,7 @@ async fn stale_and_ttl(cfg: FirestoreConfig) {
     );
 
     let current = a.get(get).await.unwrap();
+    let ttl_written = chrono::Utc::now();
     a.append_event(
         current.as_ref(),
         &mut Event::new(&Platform::default(), "inv-a2"),
@@ -130,6 +152,18 @@ async fn stale_and_ttl(cfg: FirestoreConfig) {
     );
     assert!(!has(1), "the event written without a TTL has no expire_at");
     assert!(has(2), "the event written by the TTL service has expire_at");
+    // `expire_at` is about a day after the TTL service's write, which catches a unit mistake.
+    let want = ttl_written + chrono::Duration::seconds(86_400);
+    for i in [0, 2] {
+        let fields = &found[i].as_ref().unwrap().fields;
+        let got = get_timestamp(fields, "expire_at").unwrap();
+        let off = (got - want).num_seconds().abs();
+        assert!(
+            off <= 600,
+            "expire_at of {} is {got}, want about {want}",
+            names[i]
+        );
+    }
 }
 
 /// Runs the contract suite against a real Firestore project with Application Default
@@ -182,15 +216,22 @@ async fn live_project() {
     let all = roots.lock().unwrap().clone();
     let mut left = Vec::new();
     for root in &all {
-        let client = Client::new(&config(&project, &database, root)).unwrap();
-        let remaining = wipe(&client).await;
-        if remaining > 0 {
-            left.push(format!("{root}: {remaining}"));
+        let problems = match Client::new(&config(&project, &database, root)) {
+            Ok(client) => wipe(&client).await,
+            Err(e) => vec![format!("client failed: {e}")],
+        };
+        for problem in problems {
+            eprintln!("cleanup of {root}: {problem}");
+            left.push(format!("{root}: {problem}"));
         }
     }
+    // The test body's failure first; then the roots that still hold data or failed to clean.
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
     }
-    assert!(left.is_empty(), "documents left: {left:?}");
+    assert!(
+        left.is_empty(),
+        "roots not cleaned (documents left or errors): {left:?}"
+    );
     eprintln!("no documents left under {} roots", all.len());
 }

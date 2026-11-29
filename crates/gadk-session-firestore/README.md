@@ -118,7 +118,8 @@ export FIRESTORE_EMULATOR_HOST=localhost:8080
 read). `create` is one transaction: a `batchGet` of 3 documents plus a `runQuery` over the
 session's event names (one read per leftover event, at least one), then 1 to 3 writes and one
 delete per leftover event. `append_event` reads 1 to 3 documents and writes 2 to 4. `list`
-reads one document per session and one per distinct user, plus the app document. A
+reads one document per session; when it finds any, it also reads one document per distinct
+user and the app document. A
 transaction that Firestore aborts and the service runs again costs its reads again.
 
 ## Testing
