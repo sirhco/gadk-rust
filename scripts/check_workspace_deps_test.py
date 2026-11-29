@@ -632,6 +632,13 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-firestore -> gadk-session is not allowed" in e for e in errs), errs)
 
+    def test_session_firestore_edges_are_exactly_session_firestore_model_platform(self):
+        self.assertEqual(cwd.ALLOWED["gadk-session-firestore"],
+                         {"gadk-session", "gadk-firestore", "gadk-model", "gadk-platform"})
+        self.edit("gadk-session-firestore", "gadk-firestore = { workspace = true }\n", "")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk-session-firestore -> gadk-firestore is missing" in e for e in errs), errs)
+
 
 if __name__ == "__main__":
     unittest.main()

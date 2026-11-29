@@ -87,7 +87,9 @@
   stores), and nothing depends on `gadk-console`.
 - firestore: `gadk-firestore` (the Firestore REST client, its configuration, transactions and the
   `test-util` fake) depends on exactly `gadk-model` (REST transport, `gcp-auth`) and
-  `gadk-platform`; `gadk-prompts-firestore` depends on it.
+  `gadk-platform`; `gadk-prompts-firestore` and `gadk-session-firestore` depend on it.
+- session-firestore: `gadk-session-firestore` (the Firestore session service) depends on exactly
+  `gadk-session`, `gadk-firestore`, `gadk-model` and `gadk-platform`.
 - eval: `gadk-eval` depends on exactly `gadk-agent`, `gadk-engine`, `gadk-genai`, `gadk-model`,
   `gadk-platform`, `gadk-prompts` and `gadk-session` (the eleventh crate that may depend on
   `gadk-engine`); the façade depends on it optionally (feature `eval`), and `gadk-console` (its
@@ -142,6 +144,7 @@ ALLOWED = {
     "gadk-anthropic": {"gadk-genai", "gadk-model", "gadk-platform"},
     "gadk-openai": {"gadk-genai", "gadk-model", "gadk-platform"},
     "gadk-session-database": {"gadk-session", "gadk-model", "gadk-platform"},
+    "gadk-session-firestore": {"gadk-session", "gadk-firestore", "gadk-model", "gadk-platform"},
     "gadk-artifact-gcs": {"gadk-artifact", "gadk-genai", "gadk-model", "gadk-platform"},
     "gadk-vertexai": {"gadk-session", "gadk-memory", "gadk-genai", "gadk-model", "gadk-platform",
                       "gadk-tools", "gadk-agent"},

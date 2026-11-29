@@ -18,6 +18,7 @@ members = [
   "crates/gadk-anthropic",
   "crates/gadk-openai",
   "crates/gadk-session-database",
+  "crates/gadk-session-firestore",
   "crates/gadk-vertexai",
   "crates/gadk-server",
   "crates/gadk-a2a",
@@ -69,6 +70,7 @@ gadk-mcp = { path = "crates/gadk-mcp", version = "0.5.31" }
 gadk-anthropic = { path = "crates/gadk-anthropic", version = "0.5.31" }
 gadk-openai = { path = "crates/gadk-openai", version = "0.5.31" }
 gadk-session-database = { path = "crates/gadk-session-database", version = "0.5.31" }
+gadk-session-firestore = { path = "crates/gadk-session-firestore", version = "0.5.31" }
 gadk-vertexai = { path = "crates/gadk-vertexai", version = "0.5.31" }
 gadk-server = { path = "crates/gadk-server", version = "0.5.31" }
 # default-features off so members can pick `client` / `server` alone (Cargo 1.95 refuses a member-side

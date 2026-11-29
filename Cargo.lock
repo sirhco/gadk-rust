@@ -2186,6 +2186,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "gadk-session-firestore"
+version = "0.5.31"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "gadk-firestore",
+ "gadk-model",
+ "gadk-platform",
+ "gadk-session",
+ "parking_lot 0.13.0",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "gadk-telemetry"
 version = "0.5.31"
 dependencies = [
