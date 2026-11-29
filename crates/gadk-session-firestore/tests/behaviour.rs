@@ -412,3 +412,36 @@ fn an_invalid_configuration_is_a_backend_error_with_its_message() {
     assert!(matches!(e, SessionError::Backend(_)));
     assert_eq!(e.to_string(), "firestore: project is required");
 }
+
+#[tokio::test]
+async fn a_failed_commit_rolls_the_transaction_back() {
+    let body = r#"{"error":{"code":500,"status":"INTERNAL","message":"boom"}}"#;
+    let server = FakeServer::start(move |req| {
+        let path = req.path.as_str();
+        if path.ends_with(":beginTransaction") {
+            FakeResponse::json(json!({"transaction": "tx1"}).to_string())
+        } else if path.ends_with(":batchGet") {
+            let missing: Vec<_> = req.json()["documents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|n| json!({"missing": n, "readTime": "2026-01-01T00:00:00Z"}))
+                .collect();
+            FakeResponse::json(json!(missing).to_string())
+        } else if path.ends_with(":commit") {
+            FakeResponse::json_status(500, body)
+        } else {
+            FakeResponse::json("{}")
+        }
+    });
+    let svc = FirestoreSessionService::new(config(server.url())).unwrap();
+    let e = err(svc.create(create_req("app", "u", "s")).await);
+    assert_eq!(e.to_string(), format!("firestore: HTTP 500: {body}"));
+    let reqs = server.requests();
+    let ops: Vec<&str> = reqs
+        .iter()
+        .map(|r| r.path.rsplit(':').next().unwrap_or_default())
+        .collect();
+    assert_eq!(ops, ["beginTransaction", "batchGet", "commit", "rollback"]);
+    assert_eq!(reqs[3].json(), json!({"transaction": "tx1"}));
+}

@@ -12,33 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The session the service hands out.
+//! The session handed out by the service.
 
 use chrono::{DateTime, Utc};
-use gadk_session::state_util::trim_temp_delta_state;
-use gadk_session::{Event, Session, SessionError, State};
-use parking_lot::RwLock;
-use serde_json::Value;
+use gadk_session::stored::SessionData;
+use gadk_session::{Event, Session, State};
 
 use crate::docs::StateMap;
 
-/// A session read from or created in Firestore. `append_event` on the service downcasts to it
-/// through `Session::as_any`.
-pub(crate) struct FirestoreSession {
-    app_name: String,
-    user_id: String,
-    id: String,
-    data: SessionData,
-}
-
-/// The mutable part of a [`FirestoreSession`] behind one lock; also its [`State`].
-pub(crate) struct SessionData(RwLock<Inner>);
-
-struct Inner {
-    state: StateMap,
-    events: Vec<Event>,
-    updated_at: DateTime<Utc>,
-}
+/// A session read from or created in Firestore. `append_event` on the service downcasts to
+/// it through `Session::as_any`.
+pub(crate) struct FirestoreSession(SessionData);
 
 impl FirestoreSession {
     pub(crate) fn new(
@@ -49,87 +33,46 @@ impl FirestoreSession {
         events: Vec<Event>,
         updated_at: DateTime<Utc>,
     ) -> Self {
-        Self {
-            app_name,
-            user_id,
-            id,
-            data: SessionData(RwLock::new(Inner {
-                state,
-                events,
-                updated_at,
-            })),
-        }
+        Self(SessionData::new(
+            app_name, user_id, id, state, events, updated_at,
+        ))
     }
 
-    /// Appends an event: a partial event is ignored; otherwise the whole state delta (`temp:`
-    /// keys included) is copied into the session state and the event, with `temp:` keys trimmed
-    /// from its delta, is appended.
+    /// See [`SessionData::append_event`].
     pub(crate) fn append_event(&self, event: &Event) {
-        if event.response.partial {
-            return;
-        }
-        let mut inner = self.data.0.write();
-        if let Some(delta) = &event.actions.state_delta {
-            inner
-                .state
-                .extend(delta.iter().map(|(k, v)| (k.clone(), v.clone())));
-        }
-        inner.events.push(trim_temp_delta_state(event));
+        self.0.append_event(event);
     }
 
     pub(crate) fn updated_at(&self) -> DateTime<Utc> {
-        self.data.0.read().updated_at
+        self.0.updated_at()
     }
 
     pub(crate) fn set_updated_at(&self, t: DateTime<Utc>) {
-        self.data.0.write().updated_at = t;
+        self.0.set_updated_at(t);
     }
 }
 
 impl Session for FirestoreSession {
     fn id(&self) -> &str {
-        &self.id
+        self.0.id()
     }
     fn app_name(&self) -> &str {
-        &self.app_name
+        self.0.app_name()
     }
     fn user_id(&self) -> &str {
-        &self.user_id
+        self.0.user_id()
     }
     fn state(&self) -> &dyn State {
-        &self.data
+        &self.0
     }
     /// A snapshot: later appends do not change it.
     fn events(&self) -> Vec<Event> {
-        self.data.0.read().events.clone()
+        self.0.events()
     }
     fn last_update_time(&self) -> DateTime<Utc> {
-        self.updated_at()
+        self.0.updated_at()
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
-    }
-}
-
-impl State for SessionData {
-    fn get(&self, key: &str) -> Result<Value, SessionError> {
-        self.0
-            .read()
-            .state
-            .get(key)
-            .cloned()
-            .ok_or(SessionError::StateKeyNotExist)
-    }
-    fn set(&self, key: &str, value: Value) -> Result<(), SessionError> {
-        self.0.write().state.insert(key.to_string(), value);
-        Ok(())
-    }
-    fn all(&self) -> Vec<(String, Value)> {
-        self.0
-            .read()
-            .state
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect()
     }
 }

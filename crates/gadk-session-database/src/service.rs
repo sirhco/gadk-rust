@@ -21,7 +21,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use gadk_session::state_util::{
-    extract_state_deltas, go_rfc3339_nano, merge_states, require, trim_temp_delta_state,
+    check_not_stale, extract_state_deltas, merge_states, prepare_append, require,
+    trim_temp_delta_state,
 };
 use gadk_session::{
     CreateRequest, DeleteRequest, Event, GetRequest, ListRequest, Session, SessionError,
@@ -174,19 +175,6 @@ async fn save_delta(
         }
     };
     saved.map_err(|e| wrap(prefix, e))
-}
-
-/// Truncates `t` to microsecond precision.
-fn truncate_to_micros(t: DateTime<Utc>) -> DateTime<Utc> {
-    DateTime::from_timestamp_micros(t.timestamp_micros()).unwrap_or(t)
-}
-
-/// Formats microseconds since the Unix epoch as an RFC 3339 timestamp with up to nanosecond
-/// precision, in UTC.
-fn micros_rfc3339(us: i64) -> String {
-    DateTime::from_timestamp_micros(us)
-        .map(|t| go_rfc3339_nano(&t))
-        .unwrap_or_default()
 }
 
 #[async_trait]
@@ -394,22 +382,11 @@ impl SessionService for DatabaseSessionService {
         session: &dyn Session,
         event: &mut Event,
     ) -> Result<(), SessionError> {
-        // Partial events are not stored.
-        if event.response.partial {
+        // Partial events are not stored; the rest are checked (before the local session takes
+        // the event), given an ID when they have none, and truncated to microseconds.
+        if !prepare_append(event, &self.platform).map_err(errors::message)? {
             return Ok(());
         }
-        // A stored request that does not decode would fail every later read of the session.
-        // Checked before the local session takes the event.
-        gadk_session::state_util::check_requested_auth_configs(
-            &event.actions.requested_auth_configs,
-        )
-        .map_err(|e| errors::message(format!("cannot append event: {e}")))?;
-        // Give the event an identity if it arrived without one, as the in-memory service does.
-        if event.id.is_empty() {
-            event.id = self.platform.new_uuid();
-        }
-        // The database keeps microseconds.
-        event.timestamp = truncate_to_micros(event.timestamp);
 
         let sess = session
             .as_any()
@@ -444,15 +421,7 @@ impl DatabaseSessionService {
             .map_err(|e| wrap("failed to get session", e))?
             .ok_or(SessionError::NotFound)?;
 
-        let storage_us = stored.update_time.timestamp_micros();
-        let session_us = sess.updated_at().timestamp_micros();
-        if storage_us > session_us {
-            return Err(errors::message(format!(
-                "stale session error: last update time from request ({}) is older than in database ({})",
-                micros_rfc3339(session_us),
-                micros_rfc3339(storage_us)
-            )));
-        }
+        check_not_stale(sess.updated_at(), stored.update_time).map_err(errors::message)?;
 
         let delta = event.actions.state_delta.clone().unwrap_or_default();
         let (app_delta, user_delta, session_delta) = extract_state_deltas(&delta);

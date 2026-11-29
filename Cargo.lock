@@ -2195,7 +2195,6 @@ dependencies = [
  "gadk-model",
  "gadk-platform",
  "gadk-session",
- "parking_lot 0.13.0",
  "serde_json",
  "tokio",
 ]

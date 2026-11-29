@@ -18,11 +18,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use gadk_firestore::{Document, FirestoreError};
 use gadk_session::state_util::{
-    check_requested_auth_configs, extract_state_deltas, go_rfc3339_nano, merge_states, require,
-    trim_temp_delta_state,
+    check_not_stale, extract_state_deltas, merge_states, prepare_append, require,
+    trim_temp_delta_state, truncate_to_micros,
 };
 use gadk_session::{
     CreateRequest, DeleteRequest, Event, GetRequest, ListRequest, Session, SessionError,
@@ -38,18 +37,6 @@ use crate::session::FirestoreSession;
 
 /// Writes per commit: Firestore's limit.
 const MAX_WRITES: usize = 500;
-
-/// Truncates `t` to microseconds (Firestore keeps microseconds).
-fn truncate_to_micros(t: DateTime<Utc>) -> DateTime<Utc> {
-    DateTime::from_timestamp_micros(t.timestamp_micros()).unwrap_or(t)
-}
-
-/// Microseconds since the Unix epoch as RFC 3339 in UTC, trailing zeros trimmed.
-fn micros_rfc3339(us: i64) -> String {
-    DateTime::from_timestamp_micros(us)
-        .map(|t| go_rfc3339_nano(&t))
-        .unwrap_or_default()
-}
 
 /// Why one transaction attempt failed: Firestore aborted it (another attempt may succeed), or
 /// anything else.
@@ -231,6 +218,7 @@ impl SessionService for FirestoreSessionService {
             .map_err(firestore)?;
         let app_state = docs::read_state(found[0].as_ref()).map_err(firestore)?;
         let mut user_states = BTreeMap::new();
+        // `batch_get` returns one entry per requested name, in request order.
         for (user, doc) in users.iter().zip(&found[1..]) {
             let state = docs::read_state(doc.as_ref()).map_err(firestore)?;
             user_states.insert((*user).to_owned(), state);
@@ -275,19 +263,12 @@ impl SessionService for FirestoreSessionService {
         session: &dyn Session,
         event: &mut Event,
     ) -> Result<(), SessionError> {
-        // Partial events are not stored.
-        if event.response.partial {
+        // Partial events are not stored; the rest are checked (before the caller's session
+        // takes the event), given an ID when they have none, and truncated to microseconds
+        // (Firestore keeps microseconds).
+        if !prepare_append(event, &self.platform).map_err(errors::message)? {
             return Ok(());
         }
-        // A stored request that does not decode would fail every later read of the session.
-        // Checked before the caller's session takes the event.
-        check_requested_auth_configs(&event.actions.requested_auth_configs)
-            .map_err(|e| errors::message(format!("cannot append event: {e}")))?;
-        if event.id.is_empty() {
-            event.id = self.platform.new_uuid();
-        }
-        // Firestore keeps microseconds.
-        event.timestamp = truncate_to_micros(event.timestamp);
         let sess = session
             .as_any()
             .downcast_ref::<FirestoreSession>()
@@ -344,8 +325,16 @@ impl FirestoreSessionService {
                 return Err(Attempt::Failed(e));
             }
         };
-        self.client.commit(Some(&tx), writes).await?;
-        Ok(out)
+        match self.client.commit(Some(&tx), writes).await {
+            Ok(()) => Ok(out),
+            // Firestore has already ended an aborted transaction; any other failure leaves it
+            // open, so it is rolled back.
+            Err(e @ FirestoreError::Aborted { .. }) => Err(e.into()),
+            Err(e) => {
+                self.client.rollback(&tx).await;
+                Err(e.into())
+            }
+        }
     }
 
     /// Deletes the event documents of `session_doc` and, with `with_session`, the session
@@ -398,20 +387,13 @@ impl FirestoreSessionService {
             reads.len() - 1
         });
         let event_fields = docs::event_fields(event)?;
-        let caller_us = sess.updated_at().timestamp_micros();
+        let caller = sess.updated_at();
         self.transact(&reads, |found| {
             let Some(doc) = found[0].as_ref() else {
                 return Err(SessionError::NotFound);
             };
             let mut stored = SessionDoc::read(doc).map_err(firestore)?;
-            let stored_us = stored.update_time.timestamp_micros();
-            if stored_us > caller_us {
-                return Err(errors::message(format!(
-                    "stale session error: last update time from request ({}) is older than in database ({})",
-                    micros_rfc3339(caller_us),
-                    micros_rfc3339(stored_us)
-                )));
-            }
+            check_not_stale(caller, stored.update_time).map_err(errors::message)?;
             let mut writes = Vec::new();
             if let Some(at) = app_at {
                 let mut state = docs::read_state(found[at].as_ref()).map_err(firestore)?;
