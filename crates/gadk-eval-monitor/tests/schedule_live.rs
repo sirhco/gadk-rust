@@ -48,8 +48,13 @@
 //! 3. Create the job's service account (`gcloud iam service-accounts create <name> --project
 //!    <project>`) and give it what `alerts` needs for the spec: BigQuery Data Viewer on the
 //!    spec's dataset, BigQuery Job User on the project, and Storage Object Viewer on the spec's
-//!    bucket.
-//! 4. Give the Cloud Build service account Artifact Registry Writer on the repository.
+//!    bucket. After the first `schedule`, grant it Cloud Run Invoker on the job (`gcloud run jobs
+//!    add-iam-policy-binding <name> --member serviceAccount:<email> --role roles/run.invoker`) so
+//!    the trigger can start it; the test itself runs the job with `gcloud run jobs execute`, which
+//!    uses `gcloud`'s account.
+//! 4. Give the service account Cloud Build runs as (in new projects the Compute Engine default
+//!    service account) Artifact Registry Writer on the repository, unless it already has a broader
+//!    role such as Editor.
 //! 5. Give `gcloud`'s account Cloud Run Admin, Cloud Scheduler Admin, Cloud Build Editor,
 //!    Artifact Registry Writer on the repository, Storage Object Creator on the
 //!    `<project>_cloudbuild` bucket, and Service Account User on the job's service account.

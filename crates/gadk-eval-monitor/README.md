@@ -1021,8 +1021,9 @@ needs:
   Artifact Registry Writer (`roles/artifactregistry.writer`) on the repository, Cloud Build
   Editor (`roles/cloudbuild.builds.editor`) and Storage Object Creator
   (`roles/storage.objectCreator`) on the `<project>_cloudbuild` bucket;
-- for the Cloud Build service account (with `--repository`): Artifact Registry Writer on the
-  repository;
+- for the service account Cloud Build runs as (with `--repository`; in new projects the Compute
+  Engine default service account): Artifact Registry Writer on the repository, unless it already
+  has a broader role such as Editor;
 - for the job's service account: the roles its command needs (see [Access (IAM)](#access-iam)),
   and Cloud Run Invoker (`roles/run.invoker`) on the job, so the trigger can start it. Grant it
   once after the first `schedule`:
@@ -1031,6 +1032,9 @@ needs:
   gcloud run jobs add-iam-policy-binding guards-hourly --region us-central1 \
     --member serviceAccount:guard@my-proj.iam.gserviceaccount.com --role roles/run.invoker
   ```
+
+The roles for `gcloud`'s account are the narrowest set known to cover the calls; the live test ran
+as a project Owner.
 
 Without `gadk-eval schedule`, run the command with cron, every hour:
 
