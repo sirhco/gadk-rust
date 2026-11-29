@@ -28,7 +28,7 @@ use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
 use crate::service::{
     AddEventsRequest, EventAdder, MemoryEntry, MemoryError, MemoryService, SearchRequest,
-    SearchResponse,
+    SearchResponse, memory_content,
 };
 
 /// The most entries a search returns.
@@ -130,25 +130,11 @@ fn build_value(event: Event) -> Option<StoredValue> {
     // Thought parts are the model's reasoning, not conversation, so they are neither searched
     // nor returned (adk-python v2.12.0 does both; this keeps internal reasoning out of memory
     // results).
-    let mut texts = Vec::new();
-    let mut visible_parts = Vec::new();
-    for part in content.parts {
-        if part.thought {
-            continue;
-        }
-        if !part.text.is_empty() {
-            texts.push(part.text.clone());
-        }
-        visible_parts.push(part);
-    }
-    let text = texts.join(" ");
+    let (content, text) = memory_content(content);
 
     Some(StoredValue {
         id: event.id,
-        content: Content {
-            parts: visible_parts,
-            role: content.role,
-        },
+        content,
         author: event.author,
         timestamp: (event.timestamp != zero_time()).then_some(event.timestamp),
         custom_metadata: event.response.custom_metadata,

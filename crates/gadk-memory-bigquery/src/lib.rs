@@ -19,10 +19,14 @@
 //! gadk calls, such as [`VertexEmbedder`], or a BigQuery ML remote model that BigQuery calls in
 //! SQL.
 
-// The settings are read by the service, which `service.rs` adds.
+// The settings, rows and SQL texts are used by the service, which `service.rs` adds.
 #[allow(dead_code)]
 mod config;
 mod embed;
+#[allow(dead_code)]
+mod rows;
+#[allow(dead_code)]
+mod sql;
 mod vertex;
 
 pub use config::{BigQueryMemoryConfig, EmbeddingSource};

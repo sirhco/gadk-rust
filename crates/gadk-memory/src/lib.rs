@@ -21,5 +21,5 @@ pub mod service;
 pub use inmemory::InMemoryMemoryService;
 pub use service::{
     AddEventsRequest, EventAdder, MemoryEntry, MemoryError, MemoryService, SearchRequest,
-    SearchResponse, add_events_to_memory,
+    SearchResponse, add_events_to_memory, memory_content,
 };

@@ -100,6 +100,34 @@ pub async fn add_events_to_memory(
     adder.add_events(req).await
 }
 
+/// What memory keeps of an event's `content`, and its text: thought parts (the model's
+/// reasoning) are dropped, every other part is kept in order, and the text is the non-empty
+/// text parts joined by `" "`. An empty text means the event has nothing to search.
+///
+/// [`crate::InMemoryMemoryService`] and other memory services share this rule.
+///
+/// EXPERIMENTAL: its API and behavior may change or be removed later.
+pub fn memory_content(content: Content) -> (Content, String) {
+    let mut texts = Vec::new();
+    let mut parts = Vec::new();
+    for part in content.parts {
+        if part.thought {
+            continue;
+        }
+        if !part.text.is_empty() {
+            texts.push(part.text.clone());
+        }
+        parts.push(part);
+    }
+    (
+        Content {
+            parts,
+            role: content.role,
+        },
+        texts.join(" "),
+    )
+}
+
 /// A request for memory search.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SearchRequest {
@@ -153,4 +181,42 @@ pub enum MemoryError {
         "memory: service does not support adding event deltas; call Service.AddSessionToMemory to ingest the full session"
     )]
     AddEventsUnsupported,
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use gadk_genai::{Content, Part};
+
+    use super::memory_content;
+
+    #[test]
+    fn memory_content_drops_thoughts_and_joins_texts() {
+        let thought = Part {
+            thought: true,
+            ..Part::from_text("thinking")
+        };
+        let content = Content::from_parts(
+            vec![
+                thought,
+                Part::from_text("a"),
+                Part::from_text(""),
+                Part::from_text("b"),
+            ],
+            "model",
+        );
+        let (kept, text) = memory_content(content);
+        assert_eq!(
+            kept,
+            Content::from_parts(
+                vec![
+                    Part::from_text("a"),
+                    Part::from_text(""),
+                    Part::from_text("b")
+                ],
+                "model"
+            )
+        );
+        assert_eq!(text, "a b");
+    }
 }
