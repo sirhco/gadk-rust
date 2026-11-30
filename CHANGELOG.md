@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.36] - 2026-11-30
+
 ### Added
 
 - `gadk-model`: `vertex::{host, base_url, MULTI_REGIONS}`, the Vertex AI host rule: `global` â†’
@@ -1254,7 +1256,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.35...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.36...HEAD
+[0.5.36]: https://github.com/sirhco/gadk-rust/compare/v0.5.35...v0.5.36
 [0.5.35]: https://github.com/sirhco/gadk-rust/compare/v0.5.34...v0.5.35
 [0.5.34]: https://github.com/sirhco/gadk-rust/compare/v0.5.33...v0.5.34
 [0.5.33]: https://github.com/sirhco/gadk-rust/compare/v0.5.32...v0.5.33
