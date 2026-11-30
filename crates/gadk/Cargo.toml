@@ -29,6 +29,9 @@ openai = ["dep:gadk-openai"]
 database = ["dep:gadk-session-database"]
 # Sessions in Google Cloud Firestore (gadk-session-firestore); not in `default`.
 session-firestore = ["dep:gadk-session-firestore"]
+# Long-term memory in BigQuery, searched with embeddings and VECTOR_SEARCH
+# (gadk-memory-bigquery); not in `default`.
+memory-bigquery = ["dep:gadk-memory-bigquery"]
 # Artifacts in Google Cloud Storage (gadk-artifact-gcs); not in `default`.
 gcs = ["dep:gadk-artifact-gcs"]
 # Versioned prompt registry (gadk-prompts); not in `default`.
@@ -81,6 +84,7 @@ gadk-gemini = { workspace = true, optional = true }
 gadk-artifact = { workspace = true }
 gadk-artifact-gcs = { workspace = true, optional = true }
 gadk-memory = { workspace = true }
+gadk-memory-bigquery = { workspace = true, optional = true }
 gadk-agent = { workspace = true }
 gadk-engine = { workspace = true }
 gadk-tools = { workspace = true }
@@ -223,6 +227,10 @@ required-features = ["database", "gemini"]
 [[example]]
 name = "firestore_session"
 required-features = ["session-firestore", "gemini"]
+
+[[example]]
+name = "bigquery_memory"
+required-features = ["memory-bigquery", "gemini"]
 
 [[example]]
 name = "gcs_artifacts"

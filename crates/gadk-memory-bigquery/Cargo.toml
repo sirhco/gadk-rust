@@ -1,0 +1,33 @@
+[package]
+name = "gadk-memory-bigquery"
+description = "Long-term memory for gadk agents in BigQuery, searched with embeddings and VECTOR_SEARCH"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gadk-memory = { workspace = true }
+gadk-session = { workspace = true }
+gadk-genai = { workspace = true }
+gadk-bigquery = { workspace = true }
+gadk-model = { workspace = true, features = ["gcp-auth"] }
+gadk-platform = { workspace = true }
+async-trait = { workspace = true }
+bytes = { workspace = true }
+chrono = { workspace = true }
+futures = { workspace = true }
+# Names `google_cloud_auth::credentials::Credentials` (`VertexEmbedder::with_credentials`).
+google-cloud-auth = { workspace = true }
+http = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+gadk-model = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true }

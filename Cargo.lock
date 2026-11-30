@@ -1283,6 +1283,7 @@ dependencies = [
  "gadk-launcher",
  "gadk-mcp",
  "gadk-memory",
+ "gadk-memory-bigquery",
  "gadk-model",
  "gadk-openai",
  "gadk-openapi",
@@ -1962,6 +1963,27 @@ dependencies = [
  "unicode-normalization",
  "unicode-properties",
  "unicode_names2",
+]
+
+[[package]]
+name = "gadk-memory-bigquery"
+version = "0.5.32"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "chrono",
+ "futures",
+ "gadk-bigquery",
+ "gadk-genai",
+ "gadk-memory",
+ "gadk-model",
+ "gadk-platform",
+ "gadk-session",
+ "google-cloud-auth",
+ "http",
+ "serde_json",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
