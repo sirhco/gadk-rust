@@ -7,6 +7,12 @@ the public API.
 
 ## [Unreleased]
 
+### Changed
+
+- `gadk-analytics`: `AnalyticsSource::trace_scores` breaks timestamp ties by `event_id`
+  (newest first), so scores written at the same instant keep a stable order on the trace
+  page.
+
 ## [0.5.35] - 2026-11-30
 
 ### Added
