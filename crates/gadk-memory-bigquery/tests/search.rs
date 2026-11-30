@@ -259,7 +259,10 @@ async fn an_embedder_without_a_query_vector_is_a_count_error() {
         .await
         .unwrap_err();
     assert!(matches!(err, MemoryError::Backend(_)), "{err}");
-    assert_eq!(err.to_string(), "embedding returned 0 vectors for 1 texts");
+    assert_eq!(
+        err.to_string(),
+        "embedding returned 0 vector(s) for 1 text(s)"
+    );
     assert_eq!(server.hits(), 0);
 }
 
@@ -335,14 +338,14 @@ impl Embedder for FixedEmbedder {
 #[tokio::test]
 async fn an_empty_or_non_finite_query_vector_is_rejected_before_sending() {
     for (vector, message) in [
-        (Vec::new(), "embedding response: query vector is empty"),
+        (Vec::new(), "embedding response: vector 0 is empty"),
         (
             vec![0.5, f32::NAN],
-            "embedding response: query vector has a non-finite value",
+            "embedding response: vector 0 has a non-finite value",
         ),
         (
             vec![f32::INFINITY],
-            "embedding response: query vector has a non-finite value",
+            "embedding response: vector 0 has a non-finite value",
         ),
     ] {
         let server = FakeServer::always(search_reply(Vec::new()));

@@ -58,7 +58,7 @@ pub enum EmbedError {
     #[error("embedding response: {0}")]
     Decode(String),
     /// The service returned a different number of vectors than texts were sent.
-    #[error("embedding returned {got} vectors for {expected} texts")]
+    #[error("embedding returned {got} vector(s) for {expected} text(s)")]
     Count {
         /// The number of texts sent.
         expected: usize,
@@ -115,7 +115,7 @@ mod tests {
                 got: 1
             }
             .to_string(),
-            "embedding returned 1 vectors for 2 texts"
+            "embedding returned 1 vector(s) for 2 text(s)"
         );
     }
 }

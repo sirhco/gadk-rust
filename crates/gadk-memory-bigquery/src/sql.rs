@@ -64,7 +64,7 @@ fn merge_from(table: &TableName, source: &str) -> String {
             "WHEN NOT MATCHED THEN\n",
             "  INSERT ({columns})\n",
             "  VALUES (S.app_name, S.user_id, S.session_id, S.event_id, S.author, S.timestamp, ",
-            "S.text, PARSE_JSON(S.content), PARSE_JSON(S.custom_metadata), S.embedding)",
+            "S.text, PARSE_JSON(S.content, wide_number_mode => 'round'), PARSE_JSON(S.custom_metadata, wide_number_mode => 'round'), S.embedding)",
         ),
         table = table,
         source = source,
@@ -234,7 +234,7 @@ USING (SELECT * FROM UNNEST(@rows)) AS S
 ON T.app_name = S.app_name AND T.user_id = S.user_id AND T.event_id = S.event_id
 WHEN NOT MATCHED THEN
   INSERT (app_name, user_id, session_id, event_id, author, timestamp, text, content, custom_metadata, embedding)
-  VALUES (S.app_name, S.user_id, S.session_id, S.event_id, S.author, S.timestamp, S.text, PARSE_JSON(S.content), PARSE_JSON(S.custom_metadata), S.embedding)"
+  VALUES (S.app_name, S.user_id, S.session_id, S.event_id, S.author, S.timestamp, S.text, PARSE_JSON(S.content, wide_number_mode => 'round'), PARSE_JSON(S.custom_metadata, wide_number_mode => 'round'), S.embedding)"
         );
     }
 
@@ -256,7 +256,7 @@ USING (SELECT app_name, user_id, session_id, event_id, author, timestamp, text, 
 ON T.app_name = S.app_name AND T.user_id = S.user_id AND T.event_id = S.event_id
 WHEN NOT MATCHED THEN
   INSERT (app_name, user_id, session_id, event_id, author, timestamp, text, content, custom_metadata, embedding)
-  VALUES (S.app_name, S.user_id, S.session_id, S.event_id, S.author, S.timestamp, S.text, PARSE_JSON(S.content), PARSE_JSON(S.custom_metadata), S.embedding);"
+  VALUES (S.app_name, S.user_id, S.session_id, S.event_id, S.author, S.timestamp, S.text, PARSE_JSON(S.content, wide_number_mode => 'round'), PARSE_JSON(S.custom_metadata, wide_number_mode => 'round'), S.embedding);"
         );
     }
 

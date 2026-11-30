@@ -52,7 +52,7 @@ USING (SELECT * FROM UNNEST(@rows)) AS S
 ON T.app_name = S.app_name AND T.user_id = S.user_id AND T.event_id = S.event_id
 WHEN NOT MATCHED THEN
   INSERT (app_name, user_id, session_id, event_id, author, timestamp, text, content, custom_metadata, embedding)
-  VALUES (S.app_name, S.user_id, S.session_id, S.event_id, S.author, S.timestamp, S.text, PARSE_JSON(S.content), PARSE_JSON(S.custom_metadata), S.embedding)";
+  VALUES (S.app_name, S.user_id, S.session_id, S.event_id, S.author, S.timestamp, S.text, PARSE_JSON(S.content, wide_number_mode => 'round'), PARSE_JSON(S.custom_metadata, wide_number_mode => 'round'), S.embedding)";
 
 fn embedder_service(server: &FakeServer, embedder: &Arc<FakeEmbedder>) -> BigQueryMemoryService {
     BigQueryMemoryService::new(
@@ -366,7 +366,10 @@ async fn an_embedder_returning_too_few_vectors_is_a_count_error() {
         ]))
         .await
         .unwrap_err();
-    assert_eq!(err.to_string(), "embedding returned 1 vectors for 2 texts");
+    assert_eq!(
+        err.to_string(),
+        "embedding returned 1 vector(s) for 2 text(s)"
+    );
     assert_eq!(server.hits(), 0);
 }
 
@@ -405,18 +408,18 @@ async fn a_failed_job_surfaces_its_error_result() {
     );
 }
 
-/// An embedder whose second vector holds a NaN.
-struct NonFinite;
+/// An embedder that returns `second` for the second text and `[0.5, 0.25]` for the others.
+struct SecondVector(Vec<f32>);
 
 #[async_trait::async_trait]
-impl Embedder for NonFinite {
+impl Embedder for SecondVector {
     async fn embed(&self, texts: &[String], _: EmbedTask) -> Result<Vec<Vec<f32>>, EmbedError> {
         Ok(texts
             .iter()
             .enumerate()
             .map(|(i, _)| {
                 if i == 1 {
-                    vec![0.5, f32::NAN]
+                    self.0.clone()
                 } else {
                     vec![0.5, 0.25]
                 }
@@ -426,24 +429,36 @@ impl Embedder for NonFinite {
 }
 
 #[tokio::test]
-async fn a_non_finite_vector_is_a_decode_error() {
-    let server = FakeServer::always(done());
-    let svc = BigQueryMemoryService::new(
-        BigQueryMemoryConfig::new(TABLE, EmbeddingSource::Embedder(Arc::new(NonFinite)))
+async fn a_bad_second_vector_is_a_decode_error_and_sends_nothing() {
+    for (second, message) in [
+        (
+            vec![0.5, f32::NAN],
+            "embedding response: vector 1 has a non-finite value",
+        ),
+        (Vec::new(), "embedding response: vector 1 is empty"),
+        (
+            vec![0.5, 0.25, 0.125],
+            "embedding response: vector 1 has 3 values, vector 0 has 2",
+        ),
+    ] {
+        let server = FakeServer::always(done());
+        let svc = BigQueryMemoryService::new(
+            BigQueryMemoryConfig::new(
+                TABLE,
+                EmbeddingSource::Embedder(Arc::new(SecondVector(second))),
+            )
             .with_client(client(&server)),
-    )
-    .unwrap();
-    let err = svc
-        .add_events(request(vec![
-            event("e1", "user", "one"),
-            event("e2", "user", "two"),
-        ]))
-        .await
-        .unwrap_err();
-    assert!(matches!(err, MemoryError::Backend(_)), "{err}");
-    assert_eq!(
-        err.to_string(),
-        "embedding response: vector 1 has a non-finite value"
-    );
-    assert_eq!(server.hits(), 0);
+        )
+        .unwrap();
+        let err = svc
+            .add_events(request(vec![
+                event("e1", "user", "one"),
+                event("e2", "user", "two"),
+            ]))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, MemoryError::Backend(_)), "{err}");
+        assert_eq!(err.to_string(), message);
+        assert_eq!(server.hits(), 0);
+    }
 }

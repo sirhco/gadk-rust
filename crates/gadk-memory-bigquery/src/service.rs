@@ -135,26 +135,10 @@ impl BigQueryMemoryService {
                     .embed(&texts, EmbedTask::Document)
                     .await
                     .map_err(backend)?;
-                if vectors.len() != texts.len() {
-                    return Err(backend(EmbedError::Count {
-                        expected: texts.len(),
-                        got: vectors.len(),
-                    }));
-                }
-                if let Some(i) = vectors
-                    .iter()
-                    .position(|v| v.iter().any(|x| !x.is_finite()))
-                {
-                    return Err(backend(EmbedError::Decode(format!(
-                        "vector {i} has a non-finite value"
-                    ))));
-                }
+                check_vectors(&vectors, texts.len()).map_err(backend)?;
                 for (row, vector) in rows.iter_mut().zip(vectors) {
                     row.embedding = Some(vector);
                 }
-                // `row_value` sends a missing embedding as an empty array; the count check
-                // above guarantees every row has one.
-                debug_assert!(rows.iter().all(|r| r.embedding.is_some()));
                 (sql::merge_rows(&s.table), true)
             }
             Embedding::Model(model) => (
@@ -189,6 +173,40 @@ fn require_scope(app_name: &str, user_id: &str) -> Result<(), MemoryError> {
     Ok(())
 }
 
+/// Checks the vectors an [`Embedder`](crate::Embedder) returned for `expected` texts before
+/// anything is sent: [`EmbedError::Count`] unless there is one vector per text, then
+/// [`EmbedError::Decode`] for the first empty vector, the first vector with a NaN or infinite
+/// value, or the first vector whose length differs from vector 0's.
+fn check_vectors(vectors: &[Vec<f32>], expected: usize) -> Result<(), EmbedError> {
+    if vectors.len() != expected {
+        return Err(EmbedError::Count {
+            expected,
+            got: vectors.len(),
+        });
+    }
+    if let Some(i) = vectors.iter().position(Vec::is_empty) {
+        return Err(EmbedError::Decode(format!("vector {i} is empty")));
+    }
+    if let Some(i) = vectors
+        .iter()
+        .position(|v| v.iter().any(|x| !x.is_finite()))
+    {
+        return Err(EmbedError::Decode(format!(
+            "vector {i} has a non-finite value"
+        )));
+    }
+    if let Some(first) = vectors.first() {
+        let m = first.len();
+        if let Some((i, v)) = vectors.iter().enumerate().find(|(_, v)| v.len() != m) {
+            return Err(EmbedError::Decode(format!(
+                "vector {i} has {} values, vector 0 has {m}",
+                v.len()
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// `e` as [`MemoryError::Backend`]; its text is kept as it is.
 fn backend(e: impl std::error::Error + Send + Sync + 'static) -> MemoryError {
     MemoryError::Backend(Box::new(e))
@@ -208,8 +226,11 @@ impl EventAdder for BigQueryMemoryService {
     /// [`MemoryError::InvalidRequest`] when the app name or user id is empty (nothing is sent);
     /// [`MemoryError::Backend`] with the embedder's or BigQuery's error, such as
     /// `embedding failed: <status>` from a BigQuery ML row, or an [`EmbedError`] when the
-    /// embedder returns a vector count other than one per text or a NaN or infinite value
-    /// (nothing is sent then).
+    /// embedder returns a vector count other than one per text, an empty vector, a NaN or
+    /// infinite value, or vectors of unequal length (nothing is sent then).
+    ///
+    /// Every text is embedded before the `MERGE` skips stored event IDs, so events that are
+    /// already stored are still billed for their embeddings; pass only the new events.
     async fn add_events(&self, req: AddEventsRequest) -> Result<(), MemoryError> {
         self.ingest(
             &req.app_name,
@@ -227,7 +248,9 @@ impl MemoryService for BigQueryMemoryService {
     /// Adds one row per event of the session that has text, with the rules of
     /// [`EventAdder::add_events`] and no request metadata; an event without an ID gets
     /// `{session_id}:{index}`, its position among all the session's events. Adding a session
-    /// again writes only the rows whose event ID is not stored yet.
+    /// again writes only the rows whose event ID is not stored yet, but every text with its
+    /// stored rows is embedded (and billed) again before the `MERGE` skips them; for
+    /// incremental updates, call [`EventAdder::add_events`] with only the new events.
     ///
     /// # Errors
     ///
@@ -253,9 +276,10 @@ impl MemoryService for BigQueryMemoryService {
     ///
     /// [`MemoryError::InvalidRequest`] when the app name or user id is empty (nothing is sent);
     /// [`MemoryError::Backend`] with the embedder's or BigQuery's error (such as a missing
-    /// table, a query vector of another dimension, or `embedding failed: <status>`), or an
-    /// [`EmbedError`] when the embedder returns no query vector, an empty one, or one with a
-    /// NaN or infinite value (nothing is sent then).
+    /// table, a query vector of another dimension, or `embedding failed: <status>`), or a
+    /// [`MemoryError::Backend`] carrying an [`EmbedError`] when the embedder returns other than
+    /// one query vector, an empty one, or one with a NaN or infinite value (nothing is sent
+    /// then).
     async fn search_memory(&self, req: SearchRequest) -> Result<SearchResponse, MemoryError> {
         require_scope(&req.app_name, &req.user_id)?;
         if req.query.is_empty() {
@@ -273,23 +297,8 @@ impl MemoryService for BigQueryMemoryService {
                     .embed(std::slice::from_ref(&req.query), EmbedTask::Query)
                     .await
                     .map_err(backend)?;
-                if vectors.len() != 1 {
-                    return Err(backend(EmbedError::Count {
-                        expected: 1,
-                        got: vectors.len(),
-                    }));
-                }
+                check_vectors(&vectors, 1).map_err(backend)?;
                 let vector = vectors.remove(0);
-                if vector.is_empty() {
-                    return Err(backend(EmbedError::Decode(
-                        "query vector is empty".to_owned(),
-                    )));
-                }
-                if vector.iter().any(|x| !x.is_finite()) {
-                    return Err(backend(EmbedError::Decode(
-                        "query vector has a non-finite value".to_owned(),
-                    )));
-                }
                 params.push(vector_param("qv", &vector));
                 sql::search(&s.table, s.top_k, has_max)
             }

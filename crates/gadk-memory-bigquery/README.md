@@ -39,9 +39,10 @@ memory.ensure_table().await?;
   (default 1), `with_concurrency` (default 4), `with_endpoint`, `with_http_client`,
   `with_credentials`). Implement `Embedder` to use another model: return one vector per text,
   in order, for `EmbedTask::Document` (stored text) or `EmbedTask::Query` (a search). The
-  service checks the vectors before it sends anything to BigQuery: a count other than one per
-  text fails the call with a `MemoryError::Backend` carrying an `EmbedError::Count`, and a NaN
-  or infinite value, or an empty query vector, with a `MemoryError::Backend` carrying an
+  service checks the vectors of every ingest and every search before it sends anything to
+  BigQuery: a count other than one per text fails the call with a `MemoryError::Backend`
+  carrying an `EmbedError::Count`, and an empty vector, a NaN or infinite value, or vectors of
+  unequal length within one call with a `MemoryError::Backend` carrying an
   `EmbedError::Decode`.
 - `EmbeddingSource::BigQueryModel("project.dataset.model")`: BigQuery computes the embeddings in
   SQL with `ML.GENERATE_EMBEDDING` over a remote model, once per row. If any row of a statement
@@ -68,9 +69,10 @@ memory.ensure_table().await?;
 
 The table is clustered by `app_name, user_id`. Events without text are not stored. Rows are
 written with `MERGE … WHEN NOT MATCHED THEN INSERT` on `app_name, user_id, event_id`, so adding
-a session again, or an event whose ID is stored, writes nothing new and updates nothing. A
-statement carries at most 500 rows (`with_max_rows_per_statement`) and 8 MiB of row
-parameters; larger ingests run several statements in order. If two processes ingest into one
+a session again, or an event whose ID is stored, writes nothing new and updates nothing, but
+its texts are still embedded and billed (see [Costs](#costs)). A statement carries at most
+500 rows (`with_max_rows_per_statement`) and 8 MiB of row parameters; larger ingests run
+several statements in order. If two processes ingest into one
 table at the same time, BigQuery may fail one with a concurrent-update error; adding again is
 safe.
 
@@ -163,6 +165,9 @@ Credentials are Application Default Credentials with the cloud-platform scope
 - `VertexEmbedder` bills one Vertex AI embedding call per text (per batch of
   `with_batch_size` texts).
 - `ML.GENERATE_EMBEDDING` bills BigQuery ML and the Vertex AI model call per row.
+- Both modes embed every row before the `MERGE` skips stored event IDs, so re-adding a session
+  with `add_session_to_memory` bills one embedding per text again even though nothing new is
+  written. For incremental updates, call `add_events` with only the new events.
 
 ## Testing
 
