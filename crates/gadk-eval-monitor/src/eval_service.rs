@@ -23,7 +23,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use futures::future::BoxFuture;
 use gadk_eval::{JudgeBackend, JudgeKind, JudgeOutcome, JudgeRequest};
-use gadk_model::HttpClient;
+use gadk_model::{HttpClient, vertex};
 use http::Method;
 use serde_json::{Value, json};
 
@@ -33,9 +33,6 @@ use crate::spec::is_location;
 
 /// The API version of the `evaluateInstances` endpoint.
 const API_VERSION: &str = "v1";
-
-/// The host of the `global` location; other locations use `{location}-aiplatform.googleapis.com`.
-const GLOBAL_HOST: &str = "aiplatform.googleapis.com";
 
 /// The criteria of a `reference` grade.
 const REFERENCE_CRITERIA: &str = "The answer agrees in meaning with the reference answer and \
@@ -177,17 +174,20 @@ impl fmt::Debug for EvalServiceJudge {
     }
 }
 
-/// Why `location` cannot be an evaluation service location, else `Ok`: it must be `global` or
-/// a region matching `[A-Za-z0-9-]+` (it becomes part of the endpoint host, which receives the
-/// bearer token). The multi-regions `us` and `eu` are refused, because their endpoints use a host
-/// form this client does not build. The text follows the location, as in
-/// `--eval-location {text}`.
+/// Why `location` cannot be an evaluation service location, else `Ok`: it must be `global`, a
+/// multi-region in [`vertex::MULTI_REGIONS`] (`us`, `eu`) or a region matching `[A-Za-z0-9-]+`
+/// (it becomes part of the endpoint host, which receives the bearer token). A multi-region in
+/// any other case (`US`, `Eu`) is refused, because the host rule expects lowercase locations.
+/// The text follows the location, as in `--eval-location {text}`.
 pub(crate) fn location_problem(location: &str) -> Result<(), String> {
-    if location == "global" {
+    if location == "global" || vertex::MULTI_REGIONS.contains(&location) {
         Ok(())
-    } else if location.eq_ignore_ascii_case("us") || location.eq_ignore_ascii_case("eu") {
+    } else if vertex::MULTI_REGIONS
+        .iter()
+        .any(|region| location.eq_ignore_ascii_case(region))
+    {
         Err(format!(
-            "{location} is a multi-region; use global or a region such as us-central1"
+            "{location} is a multi-region; use lowercase us or eu"
         ))
     } else if is_location(location) {
         Ok(())
@@ -206,15 +206,16 @@ fn check_location(location: &str) -> Result<(), MonitorError> {
 
 impl EvalServiceJudge {
     /// The service in `project` / `location`, with Application Default Credentials. Use location
-    /// `global` (recommended) or a region such as `us-central1`; multi-region locations (`us`,
-    /// `eu`) are rejected, because this client does not build multi-region endpoints. Must be
-    /// called inside a Tokio runtime.
+    /// `global` (recommended), a multi-region (`us`, `eu`, served on
+    /// `aiplatform.{location}.rep.googleapis.com`) or a region such as `us-central1`, in
+    /// lowercase. Must be called inside a Tokio runtime.
     ///
     /// # Errors
     ///
-    /// [`MonitorError::Judge`] (`evaluation service location …`) when `location` is not `global`
-    /// or a region matching `[A-Za-z0-9-]+`; [`MonitorError::Judge`]
-    /// (`Application Default Credentials: …`) when no credentials can be built.
+    /// [`MonitorError::Judge`] (`evaluation service location …`) when `location` is not `global`,
+    /// `us`, `eu` or a region matching `[A-Za-z0-9-]+`, or is a multi-region in another case
+    /// (`US`); [`MonitorError::Judge`] (`Application Default Credentials: …`) when no credentials
+    /// can be built.
     pub fn new(
         project: &str,
         location: &str,
@@ -234,12 +235,14 @@ impl EvalServiceJudge {
         )
     }
 
-    /// [`EvalServiceJudge::new`] with an explicit HTTP client and credentials (tests).
+    /// [`EvalServiceJudge::new`] with an explicit HTTP client and credentials (tests). The host
+    /// follows [`gadk_model::vertex::host`].
     ///
     /// # Errors
     ///
-    /// [`MonitorError::Judge`] (`evaluation service location …`) when `location` is not `global`
-    /// or a region matching `[A-Za-z0-9-]+`, as [`EvalServiceJudge::new`].
+    /// [`MonitorError::Judge`] (`evaluation service location …`) when `location` is not `global`,
+    /// `us`, `eu` or a region matching `[A-Za-z0-9-]+`, or is a multi-region in another case
+    /// (`US`), as [`EvalServiceJudge::new`].
     pub fn with_http(
         project: &str,
         location: &str,
@@ -249,11 +252,7 @@ impl EvalServiceJudge {
         auth: Arc<dyn TokenSource>,
     ) -> Result<Self, MonitorError> {
         check_location(location)?;
-        let host = if location == "global" {
-            GLOBAL_HOST.to_owned()
-        } else {
-            format!("{location}-{GLOBAL_HOST}")
-        };
+        let host = vertex::host(location);
         Ok(EvalServiceJudge {
             gcp: GcpHttp::new(http, auth),
             url: format!(
@@ -625,6 +624,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_multi_region_uses_the_rep_host_and_model() {
+        for (location, url, autorater) in [
+            (
+                "us",
+                "https://aiplatform.us.rep.googleapis.com/v1/projects/my-proj/locations/us:evaluateInstances",
+                "projects/my-proj/locations/us/publishers/google/models/gemini-3.8-flash",
+            ),
+            (
+                "eu",
+                "https://aiplatform.eu.rep.googleapis.com/v1/projects/my-proj/locations/eu:evaluateInstances",
+                "projects/my-proj/locations/eu/publishers/google/models/gemini-3.8-flash",
+            ),
+        ] {
+            let client = pointwise("3");
+            let got = judge(location, client.clone())
+                .grade(&rubric_request())
+                .await;
+            assert_eq!(got, verdict(3), "{location}");
+            let req = client.last_request();
+            assert_eq!(req.url, url, "{location}");
+            assert_eq!(
+                req.json()["autoraterConfig"]["autoraterModel"],
+                autorater,
+                "{location}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn scores_are_rounded_and_clamped() {
         for (raw, want) in [("3.6", 4), ("0.2", 1), ("7", 5), ("2.5", 3), ("1", 1)] {
             assert_eq!(
@@ -800,12 +828,20 @@ mod tests {
                 r#"evaluation service location "" is not a location; use global or a region such as us-central1"#,
             ),
             (
-                "us",
-                "evaluation service location us is a multi-region; use global or a region such as us-central1",
+                "a b",
+                r#"evaluation service location "a b" is not a location; use global or a region such as us-central1"#,
             ),
             (
-                "eu",
-                "evaluation service location eu is a multi-region; use global or a region such as us-central1",
+                "US",
+                "evaluation service location US is a multi-region; use lowercase us or eu",
+            ),
+            (
+                "EU",
+                "evaluation service location EU is a multi-region; use lowercase us or eu",
+            ),
+            (
+                "Eu",
+                "evaluation service location Eu is a multi-region; use lowercase us or eu",
             ),
         ] {
             let Err(MonitorError::Judge(got)) =
@@ -831,7 +867,7 @@ mod tests {
 
     #[test]
     fn global_and_regions_are_locations() {
-        for location in ["global", "us-central1", "europe-west4"] {
+        for location in ["global", "us", "eu", "us-central1", "europe-west4"] {
             assert_eq!(location_problem(location), Ok(()), "{location}");
             let auth = AdcTokenSource::from_credentials(bearer_credentials("tok"));
             assert!(

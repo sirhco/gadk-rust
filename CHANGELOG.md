@@ -21,6 +21,10 @@ the public API.
   `event_id`, so they keep a stable order on the trace page.
 - `gadk-gemini`, `gadk-anthropic` and `gadk-memory-bigquery` share the Vertex AI host rule
   (`gadk_model::vertex`) instead of keeping their own copies; their URLs are unchanged.
+- `gadk-eval-monitor`: the evaluation service judge (`--judge-backend eval-service`,
+  `EvalServiceJudge`) accepts the multi-regions `us` and `eu`, calling
+  `aiplatform.{location}.rep.googleapis.com`. `US` and `EU` in any other case are refused with
+  `… is a multi-region; use lowercase us or eu`.
 
 ## [0.5.35] - 2026-11-30
 

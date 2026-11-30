@@ -44,8 +44,9 @@
 //! default) asks the spec's judge model for a JSON verdict, and `eval-service` sends each grade
 //! to the Vertex AI Gen AI evaluation service in `--eval-location` (default `global`), with the
 //! spec's judge model as the service's judge model ([`Backends::judge_backend`]). With
-//! `eval-service`, `--eval-location` must be `global` or a region such as `us-central1`; the
-//! multi-regions `us` and `eu` are refused (exit 2) before anything runs.
+//! `eval-service`, `--eval-location` must be `global`, the multi-regions `us` and `eu`, or a
+//! region such as `us-central1`, in lowercase; any other value is refused (exit 2) before
+//! anything runs.
 //!
 //! `--judge-mode batch` (`monitor` and `experiment`; the default `live` ignores the other batch
 //! flags) grades every `llm_judge` and `reference` scorer of the command in one Vertex AI batch
@@ -690,8 +691,9 @@ impl JudgeFlags {
     }
 
     /// [`JudgeFlags::of`], refusing a bad `--eval-location` with `--judge-backend eval-service`
-    /// ([`MonitorError::Spec`]: `--eval-location …`): it must be `global` or a region matching
-    /// `[A-Za-z0-9-]+`, and not a multi-region (`us`, `eu`).
+    /// ([`MonitorError::Spec`]: `--eval-location …`): it must be `global`, a lowercase
+    /// multi-region (`us`, `eu`; `US` and `EU` are refused) or a region matching
+    /// `[A-Za-z0-9-]+`.
     fn read(m: &ArgMatches) -> Result<Self, MonitorError> {
         let flags = Self::of(m);
         if flags.backend == JudgeBackendChoice::EvalService {
@@ -6521,12 +6523,12 @@ mod tests {
                     r#"gadk-eval: monitor spec: --eval-location "evil.example/x#" is not a location; use global or a region such as us-central1"#,
                 ),
                 (
-                    "us",
-                    "gadk-eval: monitor spec: --eval-location us is a multi-region; use global or a region such as us-central1",
+                    "US",
+                    "gadk-eval: monitor spec: --eval-location US is a multi-region; use lowercase us or eu",
                 ),
                 (
-                    "eu",
-                    "gadk-eval: monitor spec: --eval-location eu is a multi-region; use global or a region such as us-central1",
+                    "EU",
+                    "gadk-eval: monitor spec: --eval-location EU is a multi-region; use lowercase us or eu",
                 ),
             ] {
                 for command in ["monitor", "experiment", "guard", "guards"] {
@@ -6569,7 +6571,7 @@ mod tests {
 
         #[tokio::test]
         async fn global_and_regions_are_eval_locations() {
-            for location in ["global", "us-central1"] {
+            for location in ["global", "us", "eu", "us-central1"] {
                 for command in ["monitor", "experiment", "guard", "guards"] {
                     let argv = [
                         "gadk-eval",
@@ -6591,7 +6593,7 @@ mod tests {
             }
             // Without the evaluation service the location is not used, so it is not checked.
             let m = cli()
-                .try_get_matches_from(["gadk-eval", "monitor", "m.yaml", "--eval-location", "us"])
+                .try_get_matches_from(["gadk-eval", "monitor", "m.yaml", "--eval-location", "US"])
                 .unwrap();
             assert!(JudgeFlags::read(m.subcommand().unwrap().1).is_ok());
         }
