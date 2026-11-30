@@ -34,11 +34,56 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 /// The largest document [`OpenApiSpec::fetch`] accepts, in bytes (10 MiB).
 pub(crate) const FETCH_MAX_BYTES: usize = 10 * 1024 * 1024;
 
+/// The public Discovery service that [`OpenApiSpec::fetch_discovery`] reads from.
+const DISCOVERY_BASE: &str = "https://www.googleapis.com/discovery/v1/apis";
+
+/// Downloads `url` (30 s timeout, at most 10 MiB) and returns the UTF-8 body and the final
+/// URL. Every failure is [`Error::Fetch`].
+async fn download(url: &str) -> Result<(String, Url), Error> {
+    let fetch_error = |message: String| Error::Fetch {
+        url: url.to_string(),
+        message,
+    };
+    let parsed = Url::parse(url).map_err(|err| fetch_error(format!("invalid URL: {err}")))?;
+    let client = reqwest::Client::builder()
+        .timeout(FETCH_TIMEOUT)
+        .build()
+        .map_err(|err| fetch_error(err.to_string()))?;
+    let mut response = client
+        .get(parsed)
+        .send()
+        .await
+        .map_err(|err| fetch_error(err.to_string()))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(fetch_error(format!("HTTP status {status}")));
+    }
+    let final_url = response.url().clone();
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|err| fetch_error(err.to_string()))?
+    {
+        if body.len() + chunk.len() > FETCH_MAX_BYTES {
+            return Err(fetch_error(format!(
+                "the document is larger than {FETCH_MAX_BYTES} bytes"
+            )));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8(body)
+        .map_err(|err| fetch_error(format!("the document is not UTF-8: {err}")))?;
+    Ok((text, final_url))
+}
+
 /// An OpenAPI 3.0 or 3.1 document, parsed from JSON or YAML.
 ///
 /// Build it with [`str::parse`] (through [`FromStr`]), [`from_file`](OpenApiSpec::from_file),
-/// [`fetch`](OpenApiSpec::fetch) or [`from_discovery`](OpenApiSpec::from_discovery), then turn it
-/// into tools with `OpenApiToolset::new`.
+/// [`fetch`](OpenApiSpec::fetch), [`from_discovery`](OpenApiSpec::from_discovery),
+/// [`fetch_discovery`](OpenApiSpec::fetch_discovery) or
+/// [`fetch_discovery_url`](OpenApiSpec::fetch_discovery_url), then turn it into tools with
+/// `OpenApiToolset::new`.
 #[derive(Debug, Clone)]
 pub struct OpenApiSpec {
     doc: Value,
@@ -73,41 +118,38 @@ impl OpenApiSpec {
     /// [`FromStr`] does. A non-2xx status, a transport failure or a larger body is
     /// [`Error::Fetch`]. The URL is kept as the base for a relative server URL.
     pub async fn fetch(url: &str) -> Result<Self, Error> {
-        let fetch_error = |message: String| Error::Fetch {
-            url: url.to_string(),
-            message,
-        };
-        let parsed = Url::parse(url).map_err(|err| fetch_error(format!("invalid URL: {err}")))?;
-        let client = reqwest::Client::builder()
-            .timeout(FETCH_TIMEOUT)
-            .build()
-            .map_err(|err| fetch_error(err.to_string()))?;
-        let mut response = client
-            .get(parsed)
-            .send()
-            .await
-            .map_err(|err| fetch_error(err.to_string()))?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(fetch_error(format!("HTTP status {status}")));
-        }
-        let final_url = response.url().clone();
-        let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|err| fetch_error(err.to_string()))?
-        {
-            if body.len() + chunk.len() > FETCH_MAX_BYTES {
-                return Err(fetch_error(format!(
-                    "the document is larger than {FETCH_MAX_BYTES} bytes"
-                )));
-            }
-            body.extend_from_slice(&chunk);
-        }
-        let text = String::from_utf8(body)
-            .map_err(|err| fetch_error(format!("the document is not UTF-8: {err}")))?;
+        let (text, final_url) = download(url).await?;
         Self::parse(&text, Some(final_url))
+    }
+
+    /// Downloads the Discovery document at `url` with the same limits and errors as
+    /// [`fetch`](OpenApiSpec::fetch), then converts it as
+    /// [`from_discovery`](OpenApiSpec::from_discovery) does.
+    pub async fn fetch_discovery_url(url: &str) -> Result<Self, Error> {
+        let (text, final_url) = download(url).await?;
+        Self::discovery(&text, Some(final_url))
+    }
+
+    /// Downloads and converts the public Discovery document of a Google API:
+    /// `https://www.googleapis.com/discovery/v1/apis/{api}/{version}/rest`.
+    ///
+    /// `api` and `version` must be non-empty and use only `A-Z a-z 0-9 _ . -`; otherwise the
+    /// result is [`Error::Fetch`] with `url` `"{api}/{version}"` and message `invalid API name
+    /// or version`, and nothing is downloaded.
+    pub async fn fetch_discovery(api: &str, version: &str) -> Result<Self, Error> {
+        let valid = |part: &str| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+        };
+        if !valid(api) || !valid(version) {
+            return Err(Error::Fetch {
+                url: format!("{api}/{version}"),
+                message: "invalid API name or version".to_string(),
+            });
+        }
+        Self::fetch_discovery_url(&format!("{DISCOVERY_BASE}/{api}/{version}/rest")).await
     }
 
     /// The whole document as JSON.
