@@ -108,9 +108,8 @@ CREATE MODEL `PROJECT.DATASET.embedding_model`
 ```
 
 Creating the connection takes BigQuery Connection Admin (`roles/bigquery.connectionAdmin`).
-Creating the remote model takes `bigquery.connections.delegate` on the connection (BigQuery
-Connection Admin has it; BigQuery Connection User does not) and BigQuery Data Editor on the
-dataset.
+Creating the remote model takes the BigQuery Connection Admin role
+(`roles/bigquery.connectionAdmin`) on the connection and BigQuery Data Editor on the dataset.
 
 Then use `EmbeddingSource::BigQueryModel("PROJECT.DATASET.embedding_model".into())` and
 `with_location("US")`.
@@ -119,9 +118,9 @@ Then use `EmbeddingSource::BigQueryModel("PROJECT.DATASET.embedding_model".into(
 
 Without an index, `VECTOR_SEARCH` compares the query with every row of the requesting app and
 user: an exact search. For large tables, a vector index can make searches cheaper. A search
-filters the table to the app and user first (`(SELECT * FROM table WHERE app_name = @app AND
-user_id = @user)`), and BigQuery uses an index for such a pre-filtered search only when every
-filtered column is stored in the index, so create it with `STORING (app_name, user_id)`:
+filters the table to the app and user (`(SELECT * FROM table WHERE app_name = @app AND user_id
+= @user)`); create the index with those columns stored, so that the filter prunes the rows
+before the nearest-neighbor search:
 
 ```sql
 CREATE VECTOR INDEX memories_index ON `PROJECT.DATASET.memories`(embedding)
@@ -130,13 +129,18 @@ CREATE VECTOR INDEX memories_index ON `PROJECT.DATASET.memories`(embedding)
 ```
 
 `SELECT *` in the filtered subquery does not stop BigQuery from using the index; the filter's
-columns decide. An index without those stored columns is not used for these searches; they
-then stay exact scans.
+columns decide. Without `STORING (app_name, user_id)`, BigQuery still uses the index but
+applies the app and user filter after the nearest-neighbor search, so a user whose memories
+are not among the table's overall nearest gets fewer than `top_k` results, or none. Stored
+columns are not used on a table with row-level access policies or on columns with policy tags.
 
 A search through the index is approximate (approximate nearest neighbor): it can miss some of
-the nearest memories, so results may differ from the exact search. BigQuery populates a vector
-index only for a table of at least 10 MB; below that, and for rows not yet indexed, it
-searches exactly without the index.
+the nearest memories, so results may differ from an exact search. BigQuery populates a vector
+index only for a table of at least 10 MB; below that, and before the index is built, searches
+are exact scans, and rows not yet indexed are searched exactly. The job statistics'
+`vectorSearchStatistics` (`indexUsageMode`, `indexUnusedReasons`) show whether a search used the
+index, and `INFORMATION_SCHEMA.VECTOR_INDEXES` (`coverage_percentage`) how much of the table it
+covers.
 
 ## IAM
 
