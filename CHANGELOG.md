@@ -7,6 +7,11 @@ the public API.
 
 ## [Unreleased]
 
+### Changed
+
+- `gadk-analytics`: `AnalyticsSource::trace_scores` orders scores with the same timestamp by
+  `event_id`, so they keep a stable order on the trace page.
+
 ## [0.5.35] - 2026-11-30
 
 ### Added

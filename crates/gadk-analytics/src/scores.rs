@@ -295,7 +295,7 @@ impl ScoreRow {
     }
 }
 
-/// The scores of one trace, newest first.
+/// The scores of one trace, newest first (ties: the larger `event_id` first).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct TraceScores {
@@ -315,7 +315,7 @@ impl TraceScores {
 impl AnalyticsSource {
     /// The scores of the trace `trace_id`: `FEEDBACK` rows with that `trace_id` or with an
     /// `invocation_id` in `invocation_ids`, written from one day before `trace_start` until now,
-    /// newest first, at most [`TRACE_SCORES_CAP`].
+    /// newest first (ties: the larger `event_id` first), at most [`TRACE_SCORES_CAP`].
     pub async fn trace_scores(
         &self,
         trace_id: &str,
@@ -464,7 +464,8 @@ FROM UNNEST(@contents) AS c"
     )
 }
 
-/// The `FEEDBACK` rows of `@trace_id` or of the invocations in `@ids`, newest first.
+/// The `FEEDBACK` rows of `@trace_id` or of the invocations in `@ids`, newest first (ties: the
+/// larger `event_id` first).
 fn trace_scores_sql(table: &str) -> String {
     format!(
         r"SELECT timestamp, JSON_VALUE(attributes, '$.source') AS source,
@@ -476,7 +477,7 @@ WHERE event_type = 'FEEDBACK'
   AND timestamp >= TIMESTAMP_SUB(@start, INTERVAL 1 DAY)
   AND timestamp <= CURRENT_TIMESTAMP()
   AND (trace_id = @trace_id OR invocation_id IN UNNEST(@ids))
-ORDER BY timestamp DESC
+ORDER BY timestamp DESC, event_id DESC
 LIMIT @limit"
     )
 }
@@ -602,7 +603,7 @@ mod tests {
             "AND timestamp >= TIMESTAMP_SUB(@start, INTERVAL 1 DAY)",
             "AND timestamp <= CURRENT_TIMESTAMP()",
             "AND (trace_id = @trace_id OR invocation_id IN UNNEST(@ids))",
-            "ORDER BY timestamp DESC",
+            "ORDER BY timestamp DESC, event_id DESC",
             "LIMIT @limit",
         ] {
             assert!(sql.contains(piece), "{piece}: {sql}");
