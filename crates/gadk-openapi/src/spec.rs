@@ -25,7 +25,9 @@ use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde_json::Value;
 use url::Url;
 
+use crate::discovery;
 use crate::error::Error;
+use crate::operation::SkippedOperation;
 
 /// How long [`OpenApiSpec::fetch`] waits for the whole download.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -34,14 +36,17 @@ pub(crate) const FETCH_MAX_BYTES: usize = 10 * 1024 * 1024;
 
 /// An OpenAPI 3.0 or 3.1 document, parsed from JSON or YAML.
 ///
-/// Build it with [`str::parse`] (through [`FromStr`]), [`from_file`](OpenApiSpec::from_file) or
-/// [`fetch`](OpenApiSpec::fetch), then turn it into tools with `OpenApiToolset::new`.
+/// Build it with [`str::parse`] (through [`FromStr`]), [`from_file`](OpenApiSpec::from_file),
+/// [`fetch`](OpenApiSpec::fetch) or [`from_discovery`](OpenApiSpec::from_discovery), then turn it
+/// into tools with `OpenApiToolset::new`.
 #[derive(Debug, Clone)]
 pub struct OpenApiSpec {
     doc: Value,
     /// Each path with its keys, both in document order.
     order: Vec<(String, Vec<String>)>,
     source_url: Option<Url>,
+    /// Discovery methods that did not convert (see [`OpenApiSpec::conversion_skipped`]).
+    conversion_skipped: Vec<SkippedOperation>,
 }
 
 impl FromStr for OpenApiSpec {
@@ -159,6 +164,59 @@ impl OpenApiSpec {
             doc,
             order,
             source_url,
+            conversion_skipped: Vec::new(),
+        })
+    }
+
+    /// Converts a Google Discovery REST description (JSON) into an OpenAPI `3.0.3` spec.
+    ///
+    /// Each method becomes one operation, named after its `id` without the API name
+    /// (`bigquery.datasets.list` → tool `datasets_list`). A `{+name}` path is replaced by the
+    /// method's `flatPath`, so each segment (`projectsId`) is its own argument. The API-wide
+    /// parameters (`alt`, `fields`, `key`, …) are left out, and media upload and download
+    /// methods are plain JSON calls. Methods that cannot be mapped are listed by
+    /// [`conversion_skipped`](OpenApiSpec::conversion_skipped).
+    ///
+    /// Text that is not JSON is [`Error::Parse`] (`invalid JSON: …`), and so is JSON that is not
+    /// a Discovery REST description (`not a Google Discovery REST description`).
+    pub fn from_discovery(text: &str) -> Result<Self, Error> {
+        Self::discovery(text, None)
+    }
+
+    /// The Discovery methods that did not become operations, and why: a `{+name}` path without
+    /// a `flatPath`, or a second method on the same path and HTTP method. Empty for a spec not
+    /// built from a Discovery document. `OpenApiToolset::skipped_operations` includes them.
+    pub fn conversion_skipped(&self) -> &[SkippedOperation] {
+        &self.conversion_skipped
+    }
+
+    /// Converts the Discovery JSON `text` and records `source_url` as its origin.
+    pub(crate) fn discovery(text: &str, source_url: Option<Url>) -> Result<Self, Error> {
+        let doc: Value = serde_json::from_str(text).map_err(|err| Error::Parse {
+            message: format!("invalid JSON: {err}"),
+        })?;
+        let converted = discovery::convert(&doc)?;
+        Self::from_parts(
+            converted.doc,
+            converted.order,
+            source_url,
+            converted.skipped,
+        )
+    }
+
+    /// A spec from an already-built document and its path order.
+    fn from_parts(
+        doc: Value,
+        order: Vec<(String, Vec<String>)>,
+        source_url: Option<Url>,
+        conversion_skipped: Vec<SkippedOperation>,
+    ) -> Result<Self, Error> {
+        check_version(&doc)?;
+        Ok(Self {
+            doc,
+            order,
+            source_url,
+            conversion_skipped,
         })
     }
 

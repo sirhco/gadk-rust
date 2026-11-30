@@ -86,13 +86,18 @@ impl OpenApiToolset {
             .collect();
         Ok(Self {
             tools,
-            skipped: collected.skipped,
+            skipped: collected
+                .skipped
+                .into_iter()
+                .chain(spec.conversion_skipped().iter().cloned())
+                .collect(),
             prefix: config.prefix,
             tool_filter: config.tool_filter,
         })
     }
 
-    /// The operations that did not become tools, and why.
+    /// The operations that did not become tools, and why, including the Discovery methods that
+    /// did not convert (after the others).
     pub fn skipped_operations(&self) -> &[SkippedOperation] {
         &self.skipped
     }
