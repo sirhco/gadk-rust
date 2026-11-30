@@ -14,8 +14,10 @@
 
 //! The production metrics of prompt versions: per-version calls, tokens and latency
 //! ([`AnalyticsSource::version_metrics`]), the versions each invocation used
-//! ([`AnalyticsSource::versions_for_invocations`]) and the scores of each version's calls
-//! ([`AnalyticsSource::version_feedback`]).
+//! ([`AnalyticsSource::versions_for_invocations`]), the scores of each version's calls
+//! ([`AnalyticsSource::version_feedback`]) and how often a judge score agrees with a human score
+//! per version ([`AnalyticsSource::version_agreement`], with the score names to pick from in
+//! [`AnalyticsSource::agreement_names`]).
 //!
 //! A call's prompt version is the `attributes.prompt` that `gadk-agentanalytics` records on its
 //! `LLM_REQUEST` and `LLM_RESPONSE` rows. Every query is parameterized, filters `timestamp` to
@@ -57,8 +59,9 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::review::trace_feedback_ctes;
 use crate::row::{param, text};
-use crate::source::{count, string_array_param, version_of, window_params};
+use crate::source::{count, string_array_param, string_cells, version_of, window_params};
 use crate::usage::{ModelCalls, calls_cte, model_calls, responses_cte};
 use crate::{AnalyticsSource, SourceError};
 
@@ -233,6 +236,95 @@ impl VersionFeedback {
     }
 }
 
+/// How often a judge score and a human score agree on the traces of one prompt version that
+/// have both.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct AgreementRow {
+    /// The prompt version.
+    pub version: u32,
+    /// Traces with both scores (a trace that used several versions counts in each).
+    pub pairs: u64,
+    /// Pairs where the judge and the human both pass or both fail.
+    pub agree: u64,
+    /// `agree / pairs`; `0.0` when there are no pairs.
+    pub agreement_rate: f64,
+    /// Pairs where the judge passes and the human fails.
+    pub judge_pass_human_fail: u64,
+    /// Pairs where the judge fails and the human passes.
+    pub judge_fail_human_pass: u64,
+    /// Pairs where both scores are numbers.
+    pub numeric_pairs: u64,
+    /// The mean of judge score − human score over the numeric pairs; `None` when there are
+    /// none.
+    pub mean_diff: Option<f64>,
+}
+
+impl AgreementRow {
+    /// The agreement of `version`; `agreement_rate` is computed as `agree / pairs` (`0.0` when
+    /// `pairs` is 0).
+    pub fn new(
+        version: u32,
+        pairs: u64,
+        agree: u64,
+        judge_pass_human_fail: u64,
+        judge_fail_human_pass: u64,
+        numeric_pairs: u64,
+        mean_diff: Option<f64>,
+    ) -> Self {
+        let agreement_rate = if pairs == 0 {
+            0.0
+        } else {
+            agree as f64 / pairs as f64
+        };
+        Self {
+            version,
+            pairs,
+            agree,
+            agreement_rate,
+            judge_pass_human_fail,
+            judge_fail_human_pass,
+            numeric_pairs,
+            mean_diff,
+        }
+    }
+}
+
+/// The per-version agreement of a judge score and a human score on one prompt.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct VersionAgreement {
+    /// One row per version with at least one pair, newest version first.
+    pub rows: Vec<AgreementRow>,
+    /// The query hit its row cap ([`FEEDBACK_CAP`]): some versions are left out.
+    pub truncated: bool,
+}
+
+impl VersionAgreement {
+    /// The agreement `rows`; `truncated` when the query hit its row cap.
+    pub fn new(rows: Vec<AgreementRow>, truncated: bool) -> Self {
+        Self { rows, truncated }
+    }
+}
+
+/// The score names of a prompt's traces that the agreement can compare, at most 100 each,
+/// sorted.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct AgreementNames {
+    /// The names of the `judge` scores.
+    pub judges: Vec<String>,
+    /// The names of the `console` scores of data type `bool` or `number`.
+    pub scores: Vec<String>,
+}
+
+impl AgreementNames {
+    /// The judge score names `judges` and the human score names `scores`.
+    pub fn new(judges: Vec<String>, scores: Vec<String>) -> Self {
+        Self { judges, scores }
+    }
+}
+
 impl AnalyticsSource {
     /// Per-version metrics of `prompt` in `[start, end)`: one query for counts, means and latency
     /// percentiles and one for tokens per version and model (the cost), run concurrently.
@@ -327,6 +419,68 @@ impl AnalyticsSource {
         Ok(VersionFeedback {
             rows: merge_feedback(&rows),
             truncated,
+        })
+    }
+
+    /// How often the judge score `judge` agrees with the console score `score` on the traces of
+    /// `prompt`, per version: the traces with an `LLM_REQUEST` row of the prompt in
+    /// `[start, end)`, paired on the newest judge row and the newest console row (`bool` or
+    /// `number`) of those names on each trace, written from a day before `start` up to now. The
+    /// judge passes when its comment starts with `pass:`; the human passes with `true`, or with a
+    /// number at least `pass_at`; a missing or unparsable value does not pass. Differences are
+    /// judge − human.
+    pub async fn version_agreement(
+        &self,
+        prompt: &str,
+        judge: &str,
+        score: &str,
+        pass_at: f64,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> Result<VersionAgreement, SourceError> {
+        let sql = version_agreement_sql(&self.table_path()?);
+        let mut params = window_params(start, end);
+        params.push(param("prompt", "STRING", Some(prompt.to_owned())));
+        params.push(param("judge", "STRING", Some(judge.to_owned())));
+        params.push(param("score", "STRING", Some(score.to_owned())));
+        params.push(param("pass_at", "FLOAT64", Some(pass_at.to_string())));
+        let (rows, truncated) = self.run_capped(&sql, params, FEEDBACK_CAP).await?;
+        Ok(VersionAgreement {
+            rows: rows
+                .iter()
+                .filter_map(|row| {
+                    Some(AgreementRow::new(
+                        version_of(row)?,
+                        count(row, "pairs"),
+                        count(row, "agree"),
+                        count(row, "judge_pass_human_fail"),
+                        count(row, "judge_fail_human_pass"),
+                        count(row, "numeric_pairs"),
+                        row.get("mean_diff").and_then(Value::as_f64),
+                    ))
+                })
+                .collect(),
+            truncated,
+        })
+    }
+
+    /// The judge and human score names on the traces of `prompt` that have an `LLM_REQUEST` row
+    /// of it in `[start, end)`, at most 100 of each, sorted: the names to pick from for
+    /// [`version_agreement`](Self::version_agreement).
+    pub async fn agreement_names(
+        &self,
+        prompt: &str,
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    ) -> Result<AgreementNames, SourceError> {
+        let sql = agreement_names_sql(&self.table_path()?);
+        let mut params = window_params(start, end);
+        params.push(param("prompt", "STRING", Some(prompt.to_owned())));
+        let result = self.run(&sql, params, 1).await?;
+        let row = result.rows.first();
+        Ok(AgreementNames {
+            judges: row.map(|r| string_cells(r, "judges")).unwrap_or_default(),
+            scores: row.map(|r| string_cells(r, "scores")).unwrap_or_default(),
         })
     }
 }
@@ -490,6 +644,78 @@ LIMIT @limit"
     )
 }
 
+/// `tv`: the distinct `(tid, version)` pairs of the `LLM_REQUEST` rows of `@prompt` in
+/// `[@start, @end)` that have a 32-hex trace id and an INT64 version (`tid` is the lowercase
+/// trace id). A trace that used several versions has one pair per version.
+fn prompt_traces_cte(table: &str) -> String {
+    format!(
+        r"tv AS (
+  SELECT DISTINCT LOWER(trace_id) AS tid,
+    SAFE_CAST(JSON_VALUE(attributes, '$.prompt.version') AS INT64) AS version
+  FROM {table}
+  WHERE event_type = 'LLM_REQUEST' AND timestamp >= @start AND timestamp < @end
+    AND REGEXP_CONTAINS(trace_id, r'^[0-9a-fA-F]{{32}}$')
+    AND JSON_VALUE(attributes, '$.prompt.name') = @prompt
+    AND SAFE_CAST(JSON_VALUE(attributes, '$.prompt.version') AS INT64) IS NOT NULL)"
+    )
+}
+
+/// The agreement of the judge score `@judge` and the console score `@score` per version of
+/// `@prompt`, newest first. `js` and `hs` keep the newest row per trace (by time, then
+/// `event_id`); a judge row with a non-numeric value still pairs on `jpass`.
+fn version_agreement_sql(table: &str) -> String {
+    let tv = prompt_traces_cte(table);
+    let ctes = trace_feedback_ctes(table);
+    format!(
+        r"WITH {tv},
+{ctes},
+js AS (
+  SELECT tid, IFNULL(STARTS_WITH(comment, 'pass:'), FALSE) AS jpass,
+    SAFE_CAST(value AS FLOAT64) AS jscore
+  FROM fm
+  WHERE source = 'judge' AND name = @judge
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY tid ORDER BY timestamp DESC, event_id DESC) = 1),
+hs AS (
+  SELECT tid,
+    IFNULL(IF(data_type = 'bool', value = 'true', SAFE_CAST(value AS FLOAT64) >= @pass_at),
+      FALSE) AS hpass,
+    IF(data_type = 'number', SAFE_CAST(value AS FLOAT64), NULL) AS hscore
+  FROM fm
+  WHERE source = 'console' AND name = @score AND data_type IN ('bool', 'number')
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY tid ORDER BY timestamp DESC, event_id DESC) = 1)
+SELECT version, COUNT(*) AS pairs, COUNTIF(jpass = hpass) AS agree,
+  COUNTIF(jpass AND NOT hpass) AS judge_pass_human_fail,
+  COUNTIF(NOT jpass AND hpass) AS judge_fail_human_pass,
+  COUNTIF(jscore IS NOT NULL AND hscore IS NOT NULL) AS numeric_pairs,
+  AVG(jscore - hscore) AS mean_diff
+FROM tv JOIN js USING (tid) JOIN hs USING (tid)
+GROUP BY version
+ORDER BY version DESC
+LIMIT @limit"
+    )
+}
+
+/// One row: the judge score names and the console `bool`/`number` score names on the traces of
+/// `@prompt` (`fm` joined to `tv`), at most 100 each, sorted. `ARRAY(...)` fails on a NULL
+/// element, hence `name IS NOT NULL`.
+fn agreement_names_sql(table: &str) -> String {
+    let tv = prompt_traces_cte(table);
+    let ctes = trace_feedback_ctes(table);
+    format!(
+        r"WITH {tv},
+{ctes}
+SELECT
+  ARRAY(
+    SELECT DISTINCT name FROM fm JOIN tv USING (tid)
+    WHERE source = 'judge' AND name IS NOT NULL
+    ORDER BY name LIMIT 100) AS judges,
+  ARRAY(
+    SELECT DISTINCT name FROM fm JOIN tv USING (tid)
+    WHERE source = 'console' AND data_type IN ('bool', 'number') AND name IS NOT NULL
+    ORDER BY name LIMIT 100) AS scores"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -502,7 +728,9 @@ mod tests {
     use super::*;
     use crate::BigQueryTable;
     use crate::cost::Usage;
-    use crate::testutil::{FakeHttp, param_value, reply};
+    use crate::testutil::{
+        AGREEMENT_FIELDS, FakeHttp, agreement_cells, agreement_names_reply, param_value, reply,
+    };
     use crate::usage::tests::CALLS_CTE;
 
     fn usage(input: u64, cached: u64, output: u64, reasoning: u64) -> Usage {
@@ -902,5 +1130,193 @@ LIMIT @limit"
         assert_eq!(rows[0].mode.as_deref(), Some("alpha"));
         assert_eq!(rows[0].count, 5);
         assert_eq!(rows[0].mean, None);
+    }
+
+    /// The `tv` CTE of the agreement queries over [`TABLE`].
+    const TV_CTE: &str = r"tv AS (
+  SELECT DISTINCT LOWER(trace_id) AS tid,
+    SAFE_CAST(JSON_VALUE(attributes, '$.prompt.version') AS INT64) AS version
+  FROM `data-proj.agent_analytics.agent_events`
+  WHERE event_type = 'LLM_REQUEST' AND timestamp >= @start AND timestamp < @end
+    AND REGEXP_CONTAINS(trace_id, r'^[0-9a-fA-F]{32}$')
+    AND JSON_VALUE(attributes, '$.prompt.name') = @prompt
+    AND SAFE_CAST(JSON_VALUE(attributes, '$.prompt.version') AS INT64) IS NOT NULL)";
+
+    #[test]
+    fn version_agreement_sql_is_pinned() {
+        // The shared CTEs are pinned by review.rs's byte-identical pending-SQL test.
+        let ctes = trace_feedback_ctes(TABLE);
+        assert_eq!(
+            version_agreement_sql(TABLE),
+            format!(
+                r"WITH {TV_CTE},
+{ctes},
+js AS (
+  SELECT tid, IFNULL(STARTS_WITH(comment, 'pass:'), FALSE) AS jpass,
+    SAFE_CAST(value AS FLOAT64) AS jscore
+  FROM fm
+  WHERE source = 'judge' AND name = @judge
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY tid ORDER BY timestamp DESC, event_id DESC) = 1),
+hs AS (
+  SELECT tid,
+    IFNULL(IF(data_type = 'bool', value = 'true', SAFE_CAST(value AS FLOAT64) >= @pass_at),
+      FALSE) AS hpass,
+    IF(data_type = 'number', SAFE_CAST(value AS FLOAT64), NULL) AS hscore
+  FROM fm
+  WHERE source = 'console' AND name = @score AND data_type IN ('bool', 'number')
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY tid ORDER BY timestamp DESC, event_id DESC) = 1)
+SELECT version, COUNT(*) AS pairs, COUNTIF(jpass = hpass) AS agree,
+  COUNTIF(jpass AND NOT hpass) AS judge_pass_human_fail,
+  COUNTIF(NOT jpass AND hpass) AS judge_fail_human_pass,
+  COUNTIF(jscore IS NOT NULL AND hscore IS NOT NULL) AS numeric_pairs,
+  AVG(jscore - hscore) AS mean_diff
+FROM tv JOIN js USING (tid) JOIN hs USING (tid)
+GROUP BY version
+ORDER BY version DESC
+LIMIT @limit"
+            )
+        );
+    }
+
+    #[test]
+    fn agreement_names_sql_is_pinned() {
+        let ctes = trace_feedback_ctes(TABLE);
+        assert_eq!(
+            agreement_names_sql(TABLE),
+            format!(
+                r"WITH {TV_CTE},
+{ctes}
+SELECT
+  ARRAY(
+    SELECT DISTINCT name FROM fm JOIN tv USING (tid)
+    WHERE source = 'judge' AND name IS NOT NULL
+    ORDER BY name LIMIT 100) AS judges,
+  ARRAY(
+    SELECT DISTINCT name FROM fm JOIN tv USING (tid)
+    WHERE source = 'console' AND data_type IN ('bool', 'number') AND name IS NOT NULL
+    ORDER BY name LIMIT 100) AS scores"
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn version_agreement_sends_typed_parameters_and_reads_the_rows() {
+        let fake = FakeHttp::new(vec![reply(
+            &AGREEMENT_FIELDS,
+            vec![
+                agreement_cells(2, [2, 1, 1, 0, 2], Some(1.0)),
+                agreement_cells(1, [1, 1, 0, 0, 0], None),
+            ],
+            false,
+        )]);
+        let a = source(&fake)
+            .version_agreement("greet", "m/llm_judge_1", "quality", 3.5, start(), end())
+            .await
+            .unwrap();
+        assert_eq!(
+            a,
+            VersionAgreement::new(
+                vec![
+                    AgreementRow::new(2, 2, 1, 1, 0, 2, Some(1.0)),
+                    AgreementRow::new(1, 1, 1, 0, 0, 0, None),
+                ],
+                false
+            )
+        );
+        assert_eq!(a.rows[0].agreement_rate, 0.5);
+        assert_eq!(a.rows[1].mean_diff, None);
+        let body = fake.body(0);
+        assert_eq!(body["query"], json!(version_agreement_sql(TABLE)));
+        assert_eq!(body["maximumBytesBilled"], json!("1000"));
+        for (name, ty, value) in [
+            ("start", "TIMESTAMP", "2026-11-19 12:00:00.000000+00:00"),
+            ("end", "TIMESTAMP", "2026-11-20 12:00:00.000000+00:00"),
+            ("prompt", "STRING", "greet"),
+            ("judge", "STRING", "m/llm_judge_1"),
+            ("score", "STRING", "quality"),
+            ("pass_at", "FLOAT64", "3.5"),
+            ("limit", "INT64", "5001"),
+        ] {
+            assert_eq!(
+                param_value(&body, name),
+                json!({ "name": name, "parameterType": { "type": ty }, "parameterValue": { "value": value } }),
+                "{name}"
+            );
+        }
+        assert_eq!(body["queryParameters"].as_array().unwrap().len(), 7);
+        let sql = body["query"].as_str().unwrap();
+        assert!(!sql.contains("greet") && !sql.contains("quality"), "{sql}");
+    }
+
+    #[tokio::test]
+    async fn version_agreement_reports_truncation_at_the_cap() {
+        let fake = FakeHttp::new(vec![reply(
+            &AGREEMENT_FIELDS,
+            vec![agreement_cells(3, [1, 0, 0, 1, 1], Some(-2.5))],
+            true,
+        )]);
+        let a = source(&fake)
+            .version_agreement("greet", "j", "s", 3.0, start(), end())
+            .await
+            .unwrap();
+        assert!(a.truncated);
+        assert_eq!(
+            a.rows,
+            vec![AgreementRow::new(3, 1, 0, 0, 1, 1, Some(-2.5))]
+        );
+        assert_eq!(
+            param_value(&fake.body(0), "pass_at")["parameterValue"]["value"],
+            json!("3")
+        );
+    }
+
+    #[tokio::test]
+    async fn agreement_names_reads_both_arrays() {
+        let fake = FakeHttp::new(vec![
+            agreement_names_reply(&["m/llm_judge_1", "m/llm_judge_2"], &["quality"]),
+            agreement_names_reply(&[], &[]),
+        ]);
+        let src = source(&fake);
+        let names = src.agreement_names("greet", start(), end()).await.unwrap();
+        assert_eq!(
+            names,
+            AgreementNames::new(
+                vec!["m/llm_judge_1".into(), "m/llm_judge_2".into()],
+                vec!["quality".into()]
+            )
+        );
+        let body = fake.body(0);
+        assert_eq!(body["query"], json!(agreement_names_sql(TABLE)));
+        let sent: Vec<&str> = body["queryParameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            sent,
+            ["start", "end", "prompt"],
+            "no @limit: the caps are in the SQL"
+        );
+        assert_eq!(
+            param_value(&body, "prompt")["parameterValue"]["value"],
+            json!("greet")
+        );
+        assert_eq!(
+            src.agreement_names("greet", start(), end()).await.unwrap(),
+            AgreementNames::new(vec![], vec![])
+        );
+    }
+
+    #[test]
+    fn the_agreement_rate_is_agree_over_pairs_and_zero_without_pairs() {
+        assert_eq!(
+            AgreementRow::new(1, 4, 3, 1, 0, 0, None).agreement_rate,
+            0.75
+        );
+        assert_eq!(
+            AgreementRow::new(1, 0, 0, 0, 0, 0, None).agreement_rate,
+            0.0
+        );
     }
 }

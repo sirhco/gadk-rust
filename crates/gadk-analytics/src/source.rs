@@ -139,6 +139,20 @@ pub(crate) fn version_of(row: &Map<String, Value>) -> Option<u32> {
         .and_then(|v| u32::try_from(v).ok())
 }
 
+/// An `ARRAY<STRING>` cell as strings; a NULL (or non-array) cell is empty, and non-string items
+/// are dropped.
+pub(crate) fn string_cells(row: &Map<String, Value>, key: &str) -> Vec<String> {
+    row.get(key)
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// An `ARRAY<STRING>` query parameter.
 pub(crate) fn string_array_param(name: &str, values: &[String]) -> Value {
     let values: Vec<Value> = values.iter().map(|v| json!({ "value": v })).collect();

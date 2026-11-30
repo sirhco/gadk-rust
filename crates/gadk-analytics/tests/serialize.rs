@@ -17,7 +17,8 @@
 use chrono::{TimeZone, Utc};
 use gadk_analytics::cost::{CostSum, Usage};
 use gadk_analytics::prompts::{
-    FeedbackRow, InvocationVersions, VersionFeedback, VersionMetrics, VersionModel, VersionStats,
+    AgreementNames, AgreementRow, FeedbackRow, InvocationVersions, VersionAgreement,
+    VersionFeedback, VersionMetrics, VersionModel, VersionStats,
 };
 use gadk_analytics::review::{Cursor, JudgeScore, PendingTrace};
 use gadk_analytics::scores::{ScoreRow, TraceRoot, TraceScores};
@@ -221,6 +222,38 @@ fn the_prompt_types_serialize() {
             }],
             "truncated": false,
         })
+    );
+}
+
+#[test]
+fn the_agreement_types_serialize() {
+    let row = AgreementRow::new(2, 2, 1, 1, 0, 2, Some(1.0));
+    let none = AgreementRow::new(1, 1, 1, 0, 0, 0, None);
+    assert_eq!(
+        serde_json::to_value(VersionAgreement::new(vec![row, none], true)).unwrap(),
+        json!({
+            "rows": [
+                {
+                    "version": 2, "pairs": 2, "agree": 1, "agreement_rate": 0.5,
+                    "judge_pass_human_fail": 1, "judge_fail_human_pass": 0,
+                    "numeric_pairs": 2, "mean_diff": 1.0,
+                },
+                {
+                    "version": 1, "pairs": 1, "agree": 1, "agreement_rate": 1.0,
+                    "judge_pass_human_fail": 0, "judge_fail_human_pass": 0,
+                    "numeric_pairs": 0, "mean_diff": null,
+                },
+            ],
+            "truncated": true,
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(AgreementNames::new(
+            vec!["m/llm_judge_1".into()],
+            vec!["quality".into()]
+        ))
+        .unwrap(),
+        json!({ "judges": ["m/llm_judge_1"], "scores": ["quality"] })
     );
 }
 

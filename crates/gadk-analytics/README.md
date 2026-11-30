@@ -35,7 +35,7 @@ as RFC 3339), so results can be served as JSON as they are.
 |---|---|---|
 | `usage` | `breakdown`, `trend`, `top_traces` | Calls and tokens per model, agent and prompt version (`Breakdown`), the same per time bucket (`Trend`; `UsageRange::bucket` gives the widths the console uses), the traces with the most tokens (`TopTrace`) |
 | `sessions` | `sessions`, `users`, `session_turns` | Sessions (`SessionPage`, filtered and paged with `SessionQuery` and `SessionCursor`), users (`UserPage`, `UserQuery`), the turns of a session (`TurnRow`) |
-| `prompts` | `version_metrics`, `version_feedback`, `versions_for_invocations` | Per-version calls, mean tokens and p50/p95 latency (`VersionMetrics`), per-version scores (`VersionFeedback`), the versions each invocation used (`InvocationVersions`) |
+| `prompts` | `version_metrics`, `version_feedback`, `versions_for_invocations`, `version_agreement`, `agreement_names` | Per-version calls, mean tokens and p50/p95 latency (`VersionMetrics`), per-version scores (`VersionFeedback`), the versions each invocation used (`InvocationVersions`), how often a judge score agrees with a human score per version (`VersionAgreement` of `AgreementRow`s) and the score names to compare (`AgreementNames`) |
 | `scores` | `trace_scores`, `trace_root`, `insert_score`, `insert_scores` | The scores of a trace (`TraceScores`), the identity a new score is written under (`TraceRoot`), and adding scores (`NewScore`) |
 | `review` | `pending`, `next_pending` | The traces of a `ReviewQueue` still missing a console score for some of the given score names (`PendingTrace`, with the newest judge score per name as `JudgeScore`s, paged with `Cursor`) |
 | `cost` | none | `Usage` (four token counts), `cost_of` (a usage priced with a `gadk_eval_monitor::PriceTable`), `CostSum` (a sum that remembers unpriced calls) |
@@ -51,9 +51,9 @@ Every query runs as a BigQuery job in the billing project given to `AnalyticsSou
 BigQuery bills, and stops with a `bytesBilledLimitExceeded` error past the byte cap. Every windowed
 query filters `timestamp` to its window, so a table partitioned by day on `timestamp` is read only
 for the days asked for. `trace_root` reads a fixed 30-day lookback. The score reads of
-`trace_scores`, `version_feedback` and the review queries have no upper time bound (scores arrive
-after the calls they score): they read every score written since their start up to now. Every
-value is a query parameter; no input is spliced into SQL.
+`trace_scores`, `version_feedback`, `version_agreement`, `agreement_names` and the review queries
+have no upper time bound (scores arrive after the calls they score): they read every score written
+since their start up to now. Every value is a query parameter; no input is spliced into SQL.
 
 Results are capped, and say when a cap cut them (`truncated`, `has_next`, `more`):
 
