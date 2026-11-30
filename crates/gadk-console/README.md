@@ -69,7 +69,7 @@ shows as an error banner with a hint ("needs roles/cloudtrace.user",
 | `/traces` | Traces, newest first, 50 per page. Filters: time range (`1h`, `6h`, `24h`, `7d`), root span name prefix, agent (`gen_ai.agent.name`), session (`gen_ai.conversation.id`). |
 | `/traces/{id}` | The span waterfall (tree order, indented by depth). Selecting a span shows its labels and the log entries whose `spanId` matches it; entries matching no span are listed as "unattached". A `render_prompt …` span with `prompt.name` and `prompt.version` links to that prompt version. A trace that ended less than 2 minutes ago notes that logs may still be arriving. Model calls (spans whose `gen_ai.operation.name` is `generate_content`) are listed with their tokens and cost, plus totals. With the BigQuery source a Scores section lists the trace's scores and a form adds one ([Scores](#scores)). With `--datasets`, an "Add to dataset" form adds its runs to an eval set ([Datasets](#datasets)). Opened from a review queue, it shows a review bar and the score form continues to the queue's next trace ([Review](#review)). |
 | `/prompts` | Every prompt in the store: latest version, labels and when the latest version was created. |
-| `/prompts/{name}` | All versions (newest first) with their labels and rollouts (a `production 10%` chip on the rollout version); `?v=<n>` shows a version's template and config, `?a=<n>&b=<m>` diffs two versions. Forms set, move and remove labels, conditional on the label not having changed since the page was rendered (a stale page gets 409). The Labels table's Rollout column shows each label's rollout (`v4 at 10%`, or `—`); a label without one has a Start rollout form (version and percent), a label with one has forms to change the percent, promote (move the label to the rollout version, which ends the rollout, in one atomic write; 409 if the label or its rollout changed since the page was rendered) and abort. "Production metrics" (BigQuery source, `?range=`, default `7d`): calls, mean tokens and cost, p50/p95 latency and, with `--reports`, eval pass rate per version, then a Feedback table of the scores per version. With `--reports`, a "guard history" link under the Labels table opens `/guards?prompt=<name>`. |
+| `/prompts/{name}` | All versions (newest first) with their labels and rollouts (a `production 10%` chip on the rollout version); `?v=<n>` shows a version's template and config, `?a=<n>&b=<m>` diffs two versions. Forms set, move and remove labels, conditional on the label not having changed since the page was rendered (a stale page gets 409). The Labels table's Rollout column shows each label's rollout (`v4 at 10%`, or `—`); a label without one has a Start rollout form (version and percent), a label with one has forms to change the percent, promote (move the label to the rollout version, which ends the rollout, in one atomic write; 409 if the label or its rollout changed since the page was rendered) and abort. "Production metrics" (BigQuery source, `?range=`, default `7d`): calls, mean tokens and cost, p50/p95 latency and, with `--reports`, eval pass rate per version, then a Feedback table of the scores per version. A "Judge agreement" section follows (BigQuery source): per version, how often a judge score agrees with a human score on the same traces (see [Judge agreement](#judge-agreement)). With `--reports`, a "guard history" link under the Labels table opens `/guards?prompt=<name>`. |
 | `/evals` | The newest 100 monitor reports: a card per monitor (latest pass rate, errors, and a pass-rate trend over its listed reports), then a table of reports. `?spec=<name>` shows only that monitor's newest 100. Reports are read once and kept in memory (up to 256, and at most 20,000 runs in all), so the first load of a `gs://` store can take a while. |
 | `/evals/{report}` | One report: window, source, runs, pass rate and errors, then one row per run with a chip per scorer. Expanding a run shows each score's outcome, judge score and rationale, the run error, notes on incomplete transcripts, and the transcript with tool calls; runs that recorded a trace id link to `/traces/{id}`. |
 | `/experiments` | The newest 100 experiments in the `--reports` store (its `experiments/`), newest first: name (linking to the comparison), eval set, when it was generated, and each variant's name and pass rate. Experiments are read once and kept in memory (up to 256, and at most 20,000 runs in all). |
@@ -333,6 +333,40 @@ answer 404 with a note.
 - The pending query reads the window's rows and the `FEEDBACK` rows from a day before it, under
   `--bigquery-max-bytes`. The score name and filters are query parameters.
 
+## Judge agreement
+
+`/prompts/{name}` has a "Judge agreement" section after the production metrics. It compares a
+judge score with a human score on the same traces, per prompt version, so you can see whether to
+trust the judge for a version. It needs `--traces bigquery://…`; with the Cloud Trace source the
+section is left out.
+
+- The form picks a judge score (`agree_judge`) and a human score (`agree_score`) from the names on
+  the prompt's traces in the range, at most 100 of each, and the human pass threshold
+  (`agree_pass_at`, default 3). The Range form keeps the choice, and the form keeps `range`, `v`,
+  `a` and `b`. Until both names are chosen the section says "Pick a judge score and a human score
+  to compare."
+- A pair is a trace with an `LLM_REQUEST` row of the prompt in the range that has both scores. The
+  judge score is the newest `FEEDBACK` row with source `judge` and that name. The human score is
+  the newest console row (source `console`) with that name and type `bool` or `number`. Both are
+  matched to the trace by `trace_id` or by one of its invocations, and both count from a day
+  before the range up to now, so scores written after the range still count.
+- Pass rules: the judge passes when its comment starts with `pass:`. The human passes with a
+  `bool` score of `true` or a `number` score of at least `pass_at`. A missing or unparsable value
+  does not pass. A judge score whose value is not a number still pairs on pass and fail.
+- The table has one row per version with at least one pair, newest first: Pairs; Agreement (the
+  share of pairs where both pass or both fail); Judge pass / human fail; Judge fail / human pass;
+  and Mean diff (judge − human), the mean of judge score − human score over the pairs where both
+  are numbers, or `—` when there are none. With no pairs it says "No traces have both scores in
+  this range."
+- A trace that used several versions counts in each.
+- The Feedback table counts scores per invocation and maps them to versions through a request
+  window widened by a day before and an hour after the range. It and the agreement table can
+  therefore count different populations for the same range.
+- A `pass_at` that is not a finite number shows `pass_at: must be a number` and runs no
+  agreement query; a failed query shows a banner with its hint.
+- The same data is JSON at `/api/v1/prompts/{name}/agreement` and
+  `/api/v1/prompts/{name}/agreement/names` (see [JSON API](#json-api)).
+
 ## Rubrics
 
 A rubric scores a trace on several criteria in one submit. `--rubrics <file>` loads the rubrics
@@ -501,6 +535,8 @@ document at `/api/v1/openapi.json` is served without the BigQuery source too.
 | `/api/v1/sessions/{id}/turns` | `range` (default `7d`), as on `/sessions/{id}` | `{"session", "turns": [...]}`: the session's row and its first 200 turns, oldest first, each priced |
 | `/api/v1/users` | `range` (default `7d`), `agent`, as on `/users` | at most 100 users, each priced |
 | `/api/v1/prompts/{name}/versions` | `range` as on `/prompts/{name}` (`1h`, `6h`, `24h`, `7d`; unknown or missing is `7d`) | `{"metrics": {"stats", "models", "truncated"}, "feedback"}`: per-version calls, mean tokens and latency with their cost, the calls per version and model with theirs, and the scores per version |
+| `/api/v1/prompts/{name}/agreement` | `judge` and `score` (both required), `pass_at` (default 3), `range` as on `/prompts/{name}` | `{"rows", "truncated"}`: per version, newest first, `version`, `pairs`, `agree`, `agreement_rate`, `judge_pass_human_fail`, `judge_fail_human_pass`, `numeric_pairs` and `mean_diff` (judge − human, `null` without numeric pairs), as in the [Judge agreement](#judge-agreement) table |
+| `/api/v1/prompts/{name}/agreement/names` | `range` as above | `{"judges", "scores"}`: the judge and human score names on the prompt's traces in the range, at most 100 each, sorted |
 | `/api/v1/traces/{id}/scores` | none | `{"rows", "truncated"}`: the trace's scores and its invocations', newest first, as in the trace page's Scores section |
 | `/api/v1/review/pending` | `score` or `rubric` (one is required), `prompt`, `version`, `flagged=1`, `judge=fail`, `range`, as on `/review` | the queue's pending traces, newest first, at most 100, each with `judge`: `[{"name", "score", "pass"}]`, its newest judge score per name (empty when none) |
 | `/api/v1/openapi.json` | none | not an envelope: the [OpenAPI](#openapi) document of these routes, also without the BigQuery source |
@@ -514,8 +550,8 @@ Every successful response is 200 with `Content-Type: application/json` and the e
 
 - `truncated` is true when the answer is cut: a query hit its row cap (for users, also more
   than 100 users), a session has more than 200 turns, a review queue has more than 100 traces,
-  or the prompt metrics or feedback were truncated. More sessions than fit on one page is not
-  truncation: it is `next`.
+  the prompt metrics or feedback were truncated, or the agreement query hit its row cap. More
+  sessions than fit on one page is not truncation: it is `next`.
 - `next` is set only on `/api/v1/sessions` when there are more sessions: the relative URL of the
   next page, with the same `range`, `user` and `agent` and the cursor of the last row. It is
   `null` everywhere else.
@@ -558,7 +594,7 @@ application/json`:
 
 | Status | `kind` | When |
 |---|---|---|
-| 400 | `bad_request` | A bad parameter, with the page's text (`user is too long`, `invalid cursor`, `invalid session id`, `score and rubric: choose one`, `score: required`, …), or a request the router cannot read (`invalid request: …`). |
+| 400 | `bad_request` | A bad parameter, with the page's text (`user is too long`, `invalid cursor`, `invalid session id`, `score and rubric: choose one`, `score: required`, `judge and score are required`, `pass_at: must be a number`, …), or a request the router cannot read (`invalid request: …`). |
 | 404 | `needs_bigquery` | The console is not using the BigQuery source; the message is the page's note. This comes before any other check. |
 | 404 | `not_found` | An unknown or invalid trace id (`trace not found`), a session without activity in the range (`no activity for session <id> in the last <range>`), or an unknown `/api` path requested with `GET` or `HEAD` (`no such API route`). |
 | 405 | `method_not_allowed` | A method other than `GET`, `HEAD` or `OPTIONS` (`the API is read-only`), with an `Allow: GET, HEAD, OPTIONS` header. A `POST` from another origin gets the console's HTML 403 first. |
