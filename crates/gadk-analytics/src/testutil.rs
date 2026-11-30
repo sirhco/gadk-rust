@@ -491,3 +491,39 @@ pub fn pending_judge_cells(
         judge,
     ]
 }
+
+/// The columns of the agreement query
+/// ([`AnalyticsSource::version_agreement`](crate::AnalyticsSource::version_agreement)), for
+/// [`reply`] (see [`agreement_cells`]).
+pub const AGREEMENT_FIELDS: [(&str, &str); 7] = [
+    ("version", "INT64"),
+    ("pairs", "INT64"),
+    ("agree", "INT64"),
+    ("judge_pass_human_fail", "INT64"),
+    ("judge_fail_human_pass", "INT64"),
+    ("numeric_pairs", "INT64"),
+    ("mean_diff", "FLOAT64"),
+];
+
+/// The cells of one agreement row of `version`: `counts` is `[pairs, agree,
+/// judge_pass_human_fail, judge_fail_human_pass, numeric_pairs]`, and `None` is a NULL
+/// `mean_diff`.
+pub fn agreement_cells(version: u32, counts: [u64; 5], mean_diff: Option<f64>) -> Vec<Value> {
+    let mut cells = vec![Value::from(version.to_string())];
+    cells.extend(counts.iter().map(|n| Value::from(n.to_string())));
+    cells.push(mean_diff.map_or(Value::Null, |d| Value::from(d.to_string())));
+    cells
+}
+
+/// A `jobs.query` reply of the agreement-names query
+/// ([`AnalyticsSource::agreement_names`](crate::AnalyticsSource::agreement_names)): one row with
+/// the `REPEATED` STRING cells `judges` and `scores`.
+pub fn agreement_names_reply(judges: &[&str], scores: &[&str]) -> Result<(u16, String), String> {
+    let field = |name: &str| json!({ "name": name, "type": "STRING", "mode": "REPEATED" });
+    let list = |items: &[&str]| repeated(items.iter().map(|n| Value::from(*n)).collect());
+    schema_reply(
+        vec![field("judges"), field("scores")],
+        vec![vec![list(judges), list(scores)]],
+        false,
+    )
+}

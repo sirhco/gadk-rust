@@ -18,9 +18,9 @@
 //! [`AnalyticsSource`] runs the queries: build it over a `gadk_bigquery::BigQueryClient`, the
 //! project that runs and pays for the queries, the table and a byte cap per query. The queries
 //! are grouped by module: [`usage`] (token usage per model, agent and prompt version),
-//! [`sessions`] (activity per session, per user and per turn), [`prompts`] (the metrics and
-//! feedback of prompt versions), [`scores`] (the scores of a trace, and adding scores) and
-//! [`review`] (the traces still waiting for review scores).
+//! [`sessions`] (activity per session, per user and per turn), [`prompts`] (the metrics, feedback
+//! and judge agreement of prompt versions), [`scores`] (the scores of a trace, and adding scores)
+//! and [`review`] (the traces still waiting for review scores).
 //!
 //! The shared types are at the root: [`BigQueryTable`] names the table, [`TimeRange`] and
 //! [`TraceId`] are the trace-list window and id, and every query fails with a [`SourceError`].

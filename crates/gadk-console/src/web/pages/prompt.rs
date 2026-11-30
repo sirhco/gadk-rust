@@ -15,7 +15,7 @@
 //! The prompt detail page: versions, diff, label and rollout forms.
 
 use chrono::SecondsFormat;
-use gadk_analytics::prompts::FeedbackRow;
+use gadk_analytics::prompts::{AgreementNames, AgreementRow, FeedbackRow};
 use maud::{Markup, html};
 
 use super::cost::{NO_PRICES, PARTIAL_NOTE};
@@ -26,6 +26,7 @@ use crate::prices::thousands;
 use crate::prompts::{DiffLine, DiffTag, DiffView, PromptDetail, VersionView};
 use crate::traces::TimeRange;
 use crate::url::percent_encode;
+use crate::web::prompts::{DEFAULT_PASS_AT, PASS_AT_INVALID};
 
 /// `/prompts/{name}`, with the name percent-encoded so it stays one path segment (prompt
 /// names are `[a-z0-9._-]` segments joined by `/`, so only the `/` becomes `%2F`).
@@ -85,6 +86,84 @@ pub(crate) const PASS_RATES_TRUNCATED: &str =
 pub(crate) const FEEDBACK_TRUNCATED: &str =
     "Some scores are left out: the feedback query reached its row limit.";
 
+/// The Judge agreement note shown until both a judge and a human score are chosen.
+pub(crate) const AGREEMENT_PICK: &str = "Pick a judge score and a human score to compare.";
+/// The Judge agreement note shown when no trace has both scores.
+pub(crate) const AGREEMENT_EMPTY: &str = "No traces have both scores in this range.";
+/// The note shown when the agreement query hit its row cap.
+pub(crate) const AGREEMENT_TRUNCATED: &str =
+    "Some versions are left out: the agreement query reached its row limit.";
+
+/// What the Judge agreement section was asked for: the non-blank `agree_*` values, and the
+/// non-blank `v`, `a` and `b` its form keeps as hidden inputs.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct AgreementChoice {
+    /// `agree_judge`: the judge score name.
+    pub(crate) judge: Option<String>,
+    /// `agree_score`: the human score name.
+    pub(crate) score: Option<String>,
+    /// `agree_pass_at` as entered (echoed, even when invalid).
+    pub(crate) pass_at: Option<String>,
+    /// `("v" | "a" | "b", value)` for the set ones, in that order.
+    pub(crate) keep: Vec<(&'static str, String)>,
+}
+
+impl AgreementChoice {
+    /// The set `agree_*` values as `(name, value)`, for the Range form's hidden inputs.
+    pub(crate) fn hidden(&self) -> Vec<(&'static str, &str)> {
+        [
+            ("agree_judge", &self.judge),
+            ("agree_score", &self.score),
+            ("agree_pass_at", &self.pass_at),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, value.as_deref()?)))
+        .collect()
+    }
+}
+
+/// The Judge agreement section of a prompt page (BigQuery source only).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct JudgeAgreement {
+    /// The choices the page was opened with.
+    pub(crate) choice: AgreementChoice,
+    /// What the section shows.
+    pub(crate) body: AgreementBody,
+}
+
+/// The content of the Judge agreement section.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum AgreementBody {
+    /// Fewer than two names chosen: the form and [`AGREEMENT_PICK`].
+    FormOnly {
+        /// The names to pick from.
+        names: AgreementNames,
+    },
+    /// The agreement table.
+    Table {
+        /// The names to pick from.
+        names: AgreementNames,
+        /// One row per version, newest first.
+        rows: Vec<AgreementRow>,
+        /// The query hit its row cap.
+        truncated: bool,
+    },
+    /// `agree_pass_at` is not a finite number: the form and [`PASS_AT_INVALID`].
+    InvalidPassAt {
+        /// The names to pick from.
+        names: AgreementNames,
+    },
+    /// A query failed: the banner, after the form when the names loaded.
+    Failed {
+        /// The error text.
+        text: String,
+        /// The error hint.
+        hint: Option<&'static str>,
+        /// The names, when only the agreement query failed.
+        names: Option<AgreementNames>,
+    },
+}
+
 /// The Feedback table of the production-metrics section.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum FeedbackBody {
@@ -106,6 +185,8 @@ pub(crate) struct ProductionMetrics {
     pub(crate) range: TimeRange,
     /// What the section shows.
     pub(crate) body: MetricsBody,
+    /// The Judge agreement section (BigQuery source only), shown after the metrics.
+    pub(crate) agreement: Option<JudgeAgreement>,
 }
 
 /// The content of the production-metrics section.
@@ -249,6 +330,120 @@ fn feedback_table(base: &str, range: TimeRange, f: &FeedbackBody) -> Markup {
     }
 }
 
+/// A mean difference with two decimals, or `—`.
+fn mean_diff_text(d: Option<f64>) -> String {
+    d.map_or_else(
+        || "—".to_owned(),
+        |d| {
+            let t = format!("{d:.2}");
+            if t == "-0.00" { "0.00".to_owned() } else { t }
+        },
+    )
+}
+
+/// The Judge agreement form: hidden `range` (and `v`, `a`, `b` when set), the judge and human
+/// score selects (an empty first option, the chosen one selected) and the pass threshold.
+fn agreement_form(
+    base: &str,
+    range: TimeRange,
+    c: &AgreementChoice,
+    names: &AgreementNames,
+) -> Markup {
+    let pass_at = c
+        .pass_at
+        .clone()
+        .unwrap_or_else(|| DEFAULT_PASS_AT.to_string());
+    html! {
+        form class="filters" method="get" action=(base) {
+            input type="hidden" name="range" value=(range.as_str());
+            @for (key, value) in &c.keep {
+                input type="hidden" name=(key) value=(value);
+            }
+            label {
+                "Judge score"
+                select name="agree_judge" {
+                    option value="" {}
+                    @for n in &names.judges {
+                        option value=(n) selected[c.judge.as_deref() == Some(n.as_str())] { (n) }
+                    }
+                }
+            }
+            label {
+                "Human score"
+                select name="agree_score" {
+                    option value="" {}
+                    @for n in &names.scores {
+                        option value=(n) selected[c.score.as_deref() == Some(n.as_str())] { (n) }
+                    }
+                }
+            }
+            label {
+                "Human pass at"
+                input type="number" name="agree_pass_at" step="any" value=(pass_at);
+            }
+            button type="submit" { "Compare" }
+        }
+    }
+}
+
+/// The Judge agreement section: the form (unless the names query failed), then the note, the
+/// `pass_at` error, the error banner or the table.
+fn agreement_section(base: &str, range: TimeRange, a: &JudgeAgreement) -> Markup {
+    let names = match &a.body {
+        AgreementBody::FormOnly { names }
+        | AgreementBody::Table { names, .. }
+        | AgreementBody::InvalidPassAt { names } => Some(names),
+        AgreementBody::Failed { names, .. } => names.as_ref(),
+    };
+    html! {
+        h2 { "Judge agreement" }
+        @if let Some(names) = names {
+            (agreement_form(base, range, &a.choice, names))
+        }
+        @match &a.body {
+            AgreementBody::FormOnly { .. } => {
+                p class="empty" { (AGREEMENT_PICK) }
+            }
+            AgreementBody::InvalidPassAt { .. } => {
+                (banner(PASS_AT_INVALID, None))
+            }
+            AgreementBody::Failed { text, hint, .. } => {
+                (banner(&format!("Judge agreement could not be loaded: {text}"), *hint))
+            }
+            AgreementBody::Table { rows, truncated, .. } => {
+                @if rows.is_empty() {
+                    p class="empty" { (AGREEMENT_EMPTY) }
+                } @else {
+                    table {
+                        thead {
+                            tr {
+                                th { "Version" } th { "Pairs" } th { "Agreement" }
+                                th { "Judge pass / human fail" } th { "Judge fail / human pass" }
+                                th { "Mean diff (judge − human)" }
+                            }
+                        }
+                        tbody {
+                            @for r in rows {
+                                tr {
+                                    td { a href={ (base) "?v=" (r.version) } { "v" (r.version) } }
+                                    td class="num" { (thousands(r.pairs)) }
+                                    td class="num" { (percent(Some(r.agreement_rate))) }
+                                    td class="num" { (thousands(r.judge_pass_human_fail)) }
+                                    td class="num" { (thousands(r.judge_fail_human_pass)) }
+                                    td class="num" { (mean_diff_text(r.mean_diff)) }
+                                }
+                            }
+                        }
+                    }
+                }
+                @if *truncated {
+                    p class="empty" { (AGREEMENT_TRUNCATED) }
+                }
+            }
+        }
+    }
+}
+
 /// The production-metrics section: range picker, then the note, the error banner or the table.
 fn metrics_section(base: &str, m: &ProductionMetrics) -> Markup {
     html! {
@@ -260,6 +455,11 @@ fn metrics_section(base: &str, m: &ProductionMetrics) -> Markup {
                     @for r in TimeRange::ALL {
                         option value=(r.as_str()) selected[r == m.range] { (r.as_str()) }
                     }
+                }
+            }
+            @if let Some(a) = &m.agreement {
+                @for (key, value) in a.choice.hidden() {
+                    input type="hidden" name=(key) value=(value);
                 }
             }
             button type="submit" { "Show" }
@@ -336,7 +536,7 @@ fn metrics_section(base: &str, m: &ProductionMetrics) -> Markup {
 
 /// The prompt detail page: version history, diff picker, the selected version, the diff,
 /// and the label and rollout forms, and, when given, the production metrics after the diff
-/// picker.
+/// picker, followed by the Judge agreement section when it has one.
 /// `error` (an `error::banner`) is shown under the heading. With `guards` (a report store is
 /// configured), a `guard history` link to `/guards?prompt=<name>` follows the labels.
 pub(crate) fn render(
@@ -399,6 +599,9 @@ pub(crate) fn render(
         }
         @if let Some(m) = metrics {
             (metrics_section(&base, m))
+            @if let Some(a) = &m.agreement {
+                (agreement_section(&base, m.range, a))
+            }
         }
 
         @if let Some(v) = view {
@@ -541,9 +744,17 @@ pub(crate) fn render(
 
 #[cfg(test)]
 mod tests {
-    use super::render;
+    use super::{mean_diff_text, render};
     use crate::prompts::{PromptDetail, VersionRow};
     use crate::web::testutil::{CSRF, fixed_now};
+
+    /// A mean that rounds to zero renders without a minus sign.
+    #[test]
+    fn mean_diff_text_normalises_negative_zero() {
+        assert_eq!(mean_diff_text(Some(-0.001)), "0.00");
+        assert_eq!(mean_diff_text(Some(-0.5)), "-0.50");
+        assert_eq!(mean_diff_text(None), "—");
+    }
 
     /// Prompt `a b` with one version and the given labels (at v1).
     fn detail(labels: &[&str]) -> PromptDetail {

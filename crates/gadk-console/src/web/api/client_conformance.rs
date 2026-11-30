@@ -41,6 +41,8 @@ fn decoder(path_template: &str) -> Option<Decoder> {
         "/api/v1/sessions/{id}/turns" => decode::<client::SessionTurnsResponse>,
         "/api/v1/users" => decode::<client::UsersResponse>,
         "/api/v1/prompts/{name}/versions" => decode::<client::PromptVersionsResponse>,
+        "/api/v1/prompts/{name}/agreement" => decode::<client::PromptAgreementResponse>,
+        "/api/v1/prompts/{name}/agreement/names" => decode::<client::AgreementNamesResponse>,
         "/api/v1/traces/{id}/scores" => decode::<client::TraceScoresResponse>,
         "/api/v1/review/pending" => decode::<client::PendingReviewsResponse>,
         "/api/v1/openapi.json" => decode::<Value>,
@@ -61,7 +63,7 @@ pub(super) fn decode_as_client(path_template: &str, body: &Value) -> Result<(), 
 fn every_document_path_has_a_client_type() {
     let doc = document();
     let paths = doc["paths"].as_object().unwrap();
-    assert_eq!(paths.len(), 10);
+    assert_eq!(paths.len(), 12);
     for path in paths.keys() {
         assert!(decoder(path).is_some(), "{path} has no client type");
     }

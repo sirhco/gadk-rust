@@ -58,7 +58,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::row::{param, text, timestamp, ts_param};
-use crate::source::{count, string_array_param, window_params};
+use crate::source::{count, string_array_param, string_cells, window_params};
 use crate::{AnalyticsSource, SourceError, TimeRange, TraceId};
 
 /// The most pending traces `/review` lists.
@@ -306,16 +306,7 @@ fn pending_params(
 fn pending_row(row: &Map<String, Value>) -> Result<PendingTrace, SourceError> {
     let trace_id = text(row, "trace_id")
         .ok_or_else(|| SourceError::bigquery(None, None, "row without a valid trace_id"))?;
-    let prompts = row
-        .get("prompts")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default();
+    let prompts = string_cells(row, "prompts");
     let mut judge: Vec<JudgeScore> = row
         .get("judge")
         .and_then(Value::as_array)
@@ -340,51 +331,18 @@ fn pending_row(row: &Map<String, Value>) -> Result<PendingTrace, SourceError> {
     })
 }
 
-/// The pending traces of a queue, newest first (`first DESC, trace_id DESC`), at most
-/// `@limit`. `with_cursor` keeps only sort keys strictly below `(@after, @after_id)`.
+/// The `inv`, `f` and `fm` CTEs that the review queue and the judge agreement share, with no
+/// leading `WITH` and no trailing comma:
 ///
-/// - `t`: per lowercase trace id, the earliest `LLM_RESPONSE` in `[@start, @end)`.
-/// - `p`: per trace, its `name@version` prompt versions and whether one matches `@prompt`
-///   (and `@version` when set).
-/// - `inv`: the trace's invocations in the window.
-/// - `f`, `fm`: `FEEDBACK` rows since a day before `@start`, with their time and comment,
-///   mapped to traces by `trace_id` or by invocation.
-/// - `agg`: per trace, whether it has a console score for every name in `@names` and how many
-///   distinct app thumbs-down scores there are.
-/// - `j`: per trace, the newest `judge` row per name (by time, then `event_id`), dropped when its
-///   value is not a number, as `ARRAY<STRUCT<name, score, pass>>` sorted by name; `pass` is
-///   whether the comment starts with `pass:`. Judge rows never count toward `scored`.
-///
-/// The final `WHERE` keeps traces not yet `scored`; with `@flagged`, only those with a
-/// thumbs-down; with `@judge_failed`, only those with a `j.judge` item whose `pass` is false (a
-/// trace without judge scores never matches); with `@prompt`, only those whose `p` matches.
-fn pending_sql(table: &str, with_cursor: bool) -> String {
-    let cursor = if with_cursor {
-        "\n  AND (t.first < @after OR (t.first = @after AND t.trace_id < @after_id))"
-    } else {
-        ""
-    };
+/// - `inv`: per lowercase trace id, its invocations, from the non-`FEEDBACK` rows of
+///   `[@start, @end)`.
+/// - `f`: the `FEEDBACK` rows from a day before `@start` up to now, with their time, source,
+///   name, data type, value and comment.
+/// - `fm`: the rows of `f` mapped to a trace (`tid`): by their own `trace_id`, and by their
+///   invocation through `inv`.
+pub(crate) fn trace_feedback_ctes(table: &str) -> String {
     format!(
-        r"WITH t AS (
-  SELECT LOWER(trace_id) AS trace_id, MIN(timestamp) AS first
-  FROM {table}
-  WHERE event_type = 'LLM_RESPONSE' AND timestamp >= @start AND timestamp < @end
-    AND REGEXP_CONTAINS(trace_id, r'^[0-9a-fA-F]{{32}}$')
-  GROUP BY 1),
-p AS (
-  SELECT trace_id,
-    ARRAY_AGG(DISTINCT CONCAT(name, '@', CAST(version AS STRING))
-      ORDER BY CONCAT(name, '@', CAST(version AS STRING))) AS prompts,
-    LOGICAL_OR(name = @prompt AND (@version IS NULL OR version = @version)) AS matches
-  FROM (
-    SELECT LOWER(trace_id) AS trace_id, JSON_VALUE(attributes, '$.prompt.name') AS name,
-      SAFE_CAST(JSON_VALUE(attributes, '$.prompt.version') AS INT64) AS version
-    FROM {table}
-    WHERE event_type = 'LLM_REQUEST' AND timestamp >= @start AND timestamp < @end
-      AND REGEXP_CONTAINS(trace_id, r'^[0-9a-fA-F]{{32}}$'))
-  WHERE name IS NOT NULL AND version IS NOT NULL
-  GROUP BY 1),
-inv AS (
+        r"inv AS (
   SELECT DISTINCT LOWER(trace_id) AS trace_id, invocation_id
   FROM {table}
   WHERE event_type != 'FEEDBACK' AND timestamp >= @start AND timestamp < @end
@@ -406,7 +364,56 @@ fm AS (
   UNION ALL
   SELECT inv.trace_id AS tid, f.event_id, f.timestamp, f.source, f.name, f.data_type, f.value,
     f.comment
-  FROM f JOIN inv USING (invocation_id)),
+  FROM f JOIN inv USING (invocation_id))"
+    )
+}
+
+/// The pending traces of a queue, newest first (`first DESC, trace_id DESC`), at most
+/// `@limit`. `with_cursor` keeps only sort keys strictly below `(@after, @after_id)`.
+///
+/// - `t`: per lowercase trace id, the earliest `LLM_RESPONSE` in `[@start, @end)`.
+/// - `p`: per trace, its `name@version` prompt versions and whether one matches `@prompt`
+///   (and `@version` when set).
+/// - `inv`, `f`, `fm` ([`trace_feedback_ctes`]): the trace's invocations in the window, and
+///   the `FEEDBACK` rows since a day before `@start`, with their time and comment, mapped to
+///   traces by `trace_id` or by invocation.
+/// - `agg`: per trace, whether it has a console score for every name in `@names` and how many
+///   distinct app thumbs-down scores there are.
+/// - `j`: per trace, the newest `judge` row per name (by time, then `event_id`), dropped when its
+///   value is not a number, as `ARRAY<STRUCT<name, score, pass>>` sorted by name; `pass` is
+///   whether the comment starts with `pass:`. Judge rows never count toward `scored`.
+///
+/// The final `WHERE` keeps traces not yet `scored`; with `@flagged`, only those with a
+/// thumbs-down; with `@judge_failed`, only those with a `j.judge` item whose `pass` is false (a
+/// trace without judge scores never matches); with `@prompt`, only those whose `p` matches.
+fn pending_sql(table: &str, with_cursor: bool) -> String {
+    let cursor = if with_cursor {
+        "\n  AND (t.first < @after OR (t.first = @after AND t.trace_id < @after_id))"
+    } else {
+        ""
+    };
+    let ctes = trace_feedback_ctes(table);
+    format!(
+        r"WITH t AS (
+  SELECT LOWER(trace_id) AS trace_id, MIN(timestamp) AS first
+  FROM {table}
+  WHERE event_type = 'LLM_RESPONSE' AND timestamp >= @start AND timestamp < @end
+    AND REGEXP_CONTAINS(trace_id, r'^[0-9a-fA-F]{{32}}$')
+  GROUP BY 1),
+p AS (
+  SELECT trace_id,
+    ARRAY_AGG(DISTINCT CONCAT(name, '@', CAST(version AS STRING))
+      ORDER BY CONCAT(name, '@', CAST(version AS STRING))) AS prompts,
+    LOGICAL_OR(name = @prompt AND (@version IS NULL OR version = @version)) AS matches
+  FROM (
+    SELECT LOWER(trace_id) AS trace_id, JSON_VALUE(attributes, '$.prompt.name') AS name,
+      SAFE_CAST(JSON_VALUE(attributes, '$.prompt.version') AS INT64) AS version
+    FROM {table}
+    WHERE event_type = 'LLM_REQUEST' AND timestamp >= @start AND timestamp < @end
+      AND REGEXP_CONTAINS(trace_id, r'^[0-9a-fA-F]{{32}}$'))
+  WHERE name IS NOT NULL AND version IS NOT NULL
+  GROUP BY 1),
+{ctes},
 agg AS (
   SELECT tid,
     COUNT(DISTINCT IF(source = 'console' AND name IN UNNEST(@names), name, NULL))
@@ -578,6 +585,20 @@ WHERE NOT IFNULL(agg.scored, FALSE)
             format!(
                 "{PENDING_SQL}\n  AND (t.first < @after OR (t.first = @after AND t.trace_id < @after_id)){tail}"
             )
+        );
+    }
+
+    #[test]
+    fn the_trace_feedback_ctes_are_the_pending_sql_text() {
+        let ctes = trace_feedback_ctes("`p.d.t`");
+        assert!(ctes.starts_with("inv AS (\n"), "{ctes}");
+        assert!(
+            ctes.ends_with("  FROM f JOIN inv USING (invocation_id))"),
+            "{ctes}"
+        );
+        assert!(
+            PENDING_SQL.contains(&format!("  GROUP BY 1),\n{ctes},\nagg AS (")),
+            "{ctes}"
         );
     }
 

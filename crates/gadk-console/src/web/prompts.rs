@@ -35,7 +35,10 @@ use super::AppState;
 use super::guard::check_csrf;
 use super::pages::error::{banner, error_page, store_error, store_status, store_text};
 use super::pages::layout::{self, Nav};
-use super::pages::prompt::{FeedbackBody, MetricsBody, MetricsRow, PassColumn, ProductionMetrics};
+use super::pages::prompt::{
+    AgreementBody, AgreementChoice, FeedbackBody, JudgeAgreement, MetricsBody, MetricsRow,
+    PassColumn, ProductionMetrics,
+};
 use super::pages::{prompt, prompts};
 use crate::evals::ReportCache;
 use crate::prices::{PriceTable, cost_of};
@@ -82,14 +85,17 @@ async fn list(State(state): State<AppState>) -> Response {
     }
 }
 
-/// `?v=`, `?a=`, `?b=` and `?range=` (the production-metrics range); empty values count as
-/// absent.
+/// `?v=`, `?a=`, `?b=`, `?range=` (the production-metrics range) and the Judge agreement's
+/// `?agree_judge=`, `?agree_score=` and `?agree_pass_at=`; empty values count as absent.
 #[derive(Debug, Default, Deserialize)]
 struct DetailQuery {
     v: Option<String>,
     a: Option<String>,
     b: Option<String>,
     range: Option<String>,
+    agree_judge: Option<String>,
+    agree_score: Option<String>,
+    agree_pass_at: Option<String>,
 }
 
 fn bad_request(text: &str) -> Response {
@@ -133,7 +139,9 @@ async fn detail(
     match store.load_prompt(&name).await {
         Ok((snap, rollouts)) => {
             let metrics = if prompt_detail(&snap, &rollouts, &name).is_some() {
-                Some(production_metrics(&state, &name, range).await)
+                let mut m = production_metrics(&state, &name, range).await;
+                m.agreement = judge_agreement(&state, &name, range, agreement_choice(&q)).await;
+                Some(m)
             } else {
                 None
             };
@@ -211,6 +219,25 @@ pub(crate) fn metrics_range(raw: Option<&str>) -> TimeRange {
     raw.and_then(TimeRange::parse).unwrap_or(TimeRange::Days7)
 }
 
+/// The message of a `pass_at` that is not a finite number, on `/prompts/{name}` and
+/// `/api/v1/prompts/{name}/agreement`.
+pub(crate) const PASS_AT_INVALID: &str = "pass_at: must be a number";
+/// The human pass threshold when `pass_at` is blank or missing.
+pub(crate) const DEFAULT_PASS_AT: f64 = 3.0;
+
+/// The human pass threshold of the judge agreement: a blank or missing value is
+/// [`DEFAULT_PASS_AT`]; anything but a finite number (after trimming) is [`PASS_AT_INVALID`].
+pub(crate) fn parse_pass_at(raw: Option<&str>) -> Result<f64, &'static str> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(DEFAULT_PASS_AT),
+        Some(s) => s
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or(PASS_AT_INVALID),
+    }
+}
+
 /// The newest monitor reports read for the eval pass-rate column.
 const PASS_RATE_REPORTS: usize = 50;
 /// The most invocations mapped to prompt versions for the pass-rate column.
@@ -249,7 +276,80 @@ async fn production_metrics(state: &AppState, name: &str, range: TimeRange) -> P
             }
         }
     };
-    ProductionMetrics { range, body }
+    ProductionMetrics {
+        range,
+        body,
+        agreement: None,
+    }
+}
+
+/// The Judge agreement choices of `q`: the non-blank (trimmed) `agree_*` values, and the
+/// non-blank `v`, `a` and `b` for the section form's hidden inputs.
+fn agreement_choice(q: &DetailQuery) -> AgreementChoice {
+    let set = |raw: &Option<String>| {
+        raw.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    AgreementChoice {
+        judge: set(&q.agree_judge),
+        score: set(&q.agree_score),
+        pass_at: set(&q.agree_pass_at),
+        keep: [("v", &q.v), ("a", &q.a), ("b", &q.b)]
+            .into_iter()
+            .filter_map(|(key, raw)| Some((key, set(raw)?)))
+            .collect(),
+    }
+}
+
+/// The Judge agreement section of prompt `name` over the `range` before now; `None` without
+/// the BigQuery source. The names query always runs; the agreement query only with both names
+/// and a valid `pass_at`.
+async fn judge_agreement(
+    state: &AppState,
+    name: &str,
+    range: TimeRange,
+    choice: AgreementChoice,
+) -> Option<JudgeAgreement> {
+    let source = state.usage.as_ref()?;
+    let end = (state.now)();
+    let start = end - range.duration();
+    let names = match source.agreement_names(name, start, end).await {
+        Ok(names) => names,
+        Err(e) => {
+            return Some(JudgeAgreement {
+                choice,
+                body: AgreementBody::Failed {
+                    text: e.to_string(),
+                    hint: e.hint(),
+                    names: None,
+                },
+            });
+        }
+    };
+    let body = match (&choice.judge, &choice.score) {
+        (Some(judge), Some(score)) => match parse_pass_at(choice.pass_at.as_deref()) {
+            Err(_) => AgreementBody::InvalidPassAt { names },
+            Ok(pass_at) => match source
+                .version_agreement(name, judge, score, pass_at, start, end)
+                .await
+            {
+                Ok(a) => AgreementBody::Table {
+                    names,
+                    rows: a.rows,
+                    truncated: a.truncated,
+                },
+                Err(e) => AgreementBody::Failed {
+                    text: e.to_string(),
+                    hint: e.hint(),
+                    names: Some(names),
+                },
+            },
+        },
+        _ => AgreementBody::FormOnly { names },
+    };
+    Some(JudgeAgreement { choice, body })
 }
 
 /// The pass-rate column and `(passed, runs)` per version: the runs of the newest reports that
@@ -630,7 +730,9 @@ mod tests {
     use crate::web::testutil::{CSRF, FakeSource, get, post_form, state};
     use crate::web::testutil::{fixed_now, guard_cache, report, report_cache, state_with_reports};
     use gadk_analytics::AnalyticsSource;
-    use gadk_analytics::testutil::{FakeHttp, param_value, reply};
+    use gadk_analytics::testutil::{
+        AGREEMENT_FIELDS, FakeHttp, agreement_cells, agreement_names_reply, param_value, reply,
+    };
     use gadk_bigquery::{BigQueryClient, NoAuth};
     use gadk_eval::Outcome;
     use serde_json::Value;
@@ -1205,12 +1307,31 @@ mod tests {
             "{body}"
         );
         // The diff picker and the production-metrics range picker are the only other forms,
-        // GETs without the token.
+        // GETs without the token (the Cloud Trace source has no Judge agreement form).
         assert_eq!(forms.len(), posts.len() + 2, "{body}");
         assert!(
             body.contains(r#"<form method="get" action="/prompts/greet""#),
             "{body}"
         );
+        // With the BigQuery source, the Judge agreement form is a third GET form.
+        let fake = FakeHttp::new(vec![
+            stats_reply(),
+            models_reply(),
+            no_feedback_reply(),
+            agreement_names_reply(&[], &[]),
+        ]);
+        let (_, _, bq_body) = get(bq_state(&store, &fake, None), "/prompts/greet").await;
+        let bq_forms: Vec<&str> = bq_body
+            .split("<form ")
+            .skip(1)
+            .map(|f| &f[..f.find("</form>").unwrap()])
+            .collect();
+        let bq_posts = bq_forms
+            .iter()
+            .filter(|f| f.starts_with(r#"method="post""#))
+            .count();
+        assert_eq!(bq_posts, posts.len(), "{bq_body}");
+        assert_eq!(bq_forms.len(), bq_posts + 3, "{bq_body}");
     }
 
     // ---- rollouts ----
@@ -1804,6 +1925,7 @@ mod tests {
             models_reply(),
             ids_reply(),
             no_feedback_reply(),
+            agreement_names_reply(&[], &[]),
         ]);
         let (status, _, body) = get(bq_state(&store, &fake, Some(cache)), "/prompts/greet").await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -1826,7 +1948,7 @@ mod tests {
             "{body}"
         );
 
-        assert_eq!(fake.uris().len(), 4);
+        assert_eq!(fake.uris().len(), 5);
         let stats = fake.body(0);
         assert_eq!(
             param_value(&stats, "prompt")["parameterValue"]["value"],
@@ -1849,7 +1971,12 @@ mod tests {
     #[tokio::test]
     async fn production_metrics_take_the_range_and_skip_pass_rates_without_reports() {
         let (_dir, store) = seeded().await;
-        let fake = FakeHttp::new(vec![stats_reply(), models_reply(), no_feedback_reply()]);
+        let fake = FakeHttp::new(vec![
+            stats_reply(),
+            models_reply(),
+            no_feedback_reply(),
+            agreement_names_reply(&[], &[]),
+        ]);
         let (status, _, body) =
             get(bq_state(&store, &fake, None), "/prompts/greet?range=24h").await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -1860,8 +1987,8 @@ mod tests {
         );
         assert_eq!(
             fake.uris().len(),
-            3,
-            "stats, cost and feedback; no mapping query without --reports"
+            4,
+            "stats, cost, feedback and agreement names; no mapping query without --reports"
         );
         assert!(
             body.contains("No scores for calls of this prompt in the last 24h."),
@@ -1883,7 +2010,7 @@ mod tests {
                 json!({ "error": { "code": 403, "message": "Access Denied", "errors": [{ "reason": "accessDenied" }] } }).to_string(),
             ))
         };
-        let fake = FakeHttp::new(vec![denied(), denied()]);
+        let fake = FakeHttp::new(vec![denied(), denied(), agreement_names_reply(&[], &[])]);
         let (status, _, body) = get(bq_state(&store, &fake, None), "/prompts/greet").await;
         assert_eq!(status, StatusCode::OK, "the rest of the page still renders");
         assert!(body.contains("BigQuery: HTTP 403: Access Denied"), "{body}");
@@ -1947,6 +2074,22 @@ mod tests {
         );
     }
 
+    #[test]
+    fn pass_at_is_the_default_when_blank_else_a_finite_number() {
+        assert_eq!(super::parse_pass_at(None), Ok(3.0));
+        assert_eq!(super::parse_pass_at(Some("")), Ok(3.0));
+        assert_eq!(super::parse_pass_at(Some("  ")), Ok(3.0));
+        assert_eq!(super::parse_pass_at(Some(" 2.5 ")), Ok(2.5));
+        assert_eq!(super::parse_pass_at(Some("-1")), Ok(-1.0));
+        for bad in ["abc", "inf", "-inf", "NaN", "1e999", "3,5"] {
+            assert_eq!(
+                super::parse_pass_at(Some(bad)),
+                Err(super::PASS_AT_INVALID),
+                "{bad}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn production_metrics_note_truncated_queries() {
         let (_dir, store) = seeded().await;
@@ -1963,7 +2106,13 @@ mod tests {
             vec![vec![json!("inv-0"), json!("2")]],
             true,
         );
-        let fake = FakeHttp::new(vec![stats, models_reply(), ids, no_feedback_reply()]);
+        let fake = FakeHttp::new(vec![
+            stats,
+            models_reply(),
+            ids,
+            no_feedback_reply(),
+            agreement_names_reply(&[], &[]),
+        ]);
         let (status, _, body) = get(bq_state(&store, &fake, Some(cache)), "/prompts/greet").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
@@ -2042,7 +2191,12 @@ mod tests {
             ],
             true,
         );
-        let fake = FakeHttp::new(vec![stats_reply(), models_reply(), feedback]);
+        let fake = FakeHttp::new(vec![
+            stats_reply(),
+            models_reply(),
+            feedback,
+            agreement_names_reply(&[], &[]),
+        ]);
         let (status, _, body) = get(bq_state(&store, &fake, None), "/prompts/greet").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(body.contains("<h3>Feedback</h3>"), "{body}");
@@ -2078,7 +2232,12 @@ mod tests {
             403,
             json!({ "error": { "code": 403, "message": "Access Denied", "errors": [{ "reason": "accessDenied" }] } }).to_string(),
         ));
-        let fake = FakeHttp::new(vec![stats_reply(), models_reply(), denied]);
+        let fake = FakeHttp::new(vec![
+            stats_reply(),
+            models_reply(),
+            denied,
+            agreement_names_reply(&[], &[]),
+        ]);
         let (status, _, body) = get(bq_state(&store, &fake, None), "/prompts/greet").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
@@ -2089,5 +2248,288 @@ mod tests {
             body.contains(r#"<td class="num">1900 ms</td></tr>"#),
             "the metrics still show: {body}"
         );
+    }
+
+    // ---- judge agreement ----
+
+    /// A 403 `jobs.query` reply.
+    fn forbidden() -> Result<(u16, String), String> {
+        Ok((
+            403,
+            json!({ "error": { "code": 403, "message": "Access Denied", "errors": [{ "reason": "accessDenied" }] } }).to_string(),
+        ))
+    }
+
+    /// The production-metrics replies of a page without `--reports` and without feedback rows.
+    fn metric_replies() -> Vec<Result<(u16, String), String>> {
+        vec![stats_reply(), models_reply(), no_feedback_reply()]
+    }
+
+    /// `metric_replies()` followed by `more`.
+    fn page_replies(more: Vec<Result<(u16, String), String>>) -> Arc<FakeHttp> {
+        let mut replies = metric_replies();
+        replies.extend(more);
+        FakeHttp::new(replies)
+    }
+
+    const JUDGE_OPTIONS: &str = r#"<select name="agree_judge"><option value=""></option><option value="m/llm_judge_1">m/llm_judge_1</option></select>"#;
+
+    #[tokio::test]
+    async fn judge_agreement_without_both_names_is_the_form_and_only_the_names_query() {
+        let (_dir, store) = seeded().await;
+        for path in [
+            "/prompts/greet",
+            "/prompts/greet?agree_judge=m%2Fllm_judge_1",
+        ] {
+            let fake = page_replies(vec![agreement_names_reply(
+                &["m/llm_judge_1"],
+                &["quality"],
+            )]);
+            let (status, _, body) = get(bq_state(&store, &fake, None), path).await;
+            assert_eq!(status, StatusCode::OK, "{path}: {body}");
+            let metrics = body.find("<h2>Production metrics</h2>").expect(&body);
+            let section = body.find("<h2>Judge agreement</h2>").expect(&body);
+            assert!(metrics < section, "after the production metrics: {body}");
+            assert!(
+                body.contains(super::super::pages::prompt::AGREEMENT_PICK),
+                "{path}: {body}"
+            );
+            assert!(
+                body.contains(r#"<form class="filters" method="get" action="/prompts/greet"><input type="hidden" name="range" value="7d"><label>Judge score<select name="agree_judge">"#),
+                "{path}: {body}"
+            );
+            assert!(
+                body.contains(r#"<label>Human score<select name="agree_score"><option value=""></option><option value="quality">quality</option></select></label>"#),
+                "{path}: {body}"
+            );
+            assert!(
+                body.contains(r#"<label>Human pass at<input type="number" name="agree_pass_at" step="any" value="3"></label><button type="submit">Compare</button></form>"#),
+                "{path}: {body}"
+            );
+            assert_eq!(
+                fake.uris().len(),
+                4,
+                "the names query, no agreement query: {path}"
+            );
+            let names = fake.body(3);
+            assert!(
+                names["query"]
+                    .as_str()
+                    .unwrap()
+                    .contains("ARRAY(\n    SELECT DISTINCT name"),
+                "{names}"
+            );
+            assert_eq!(
+                param_value(&names, "prompt")["parameterValue"]["value"],
+                json!("greet")
+            );
+            assert_eq!(
+                param_value(&names, "start")["parameterValue"]["value"],
+                json!("2026-11-09 12:00:00.000000+00:00")
+            );
+        }
+        let fake = page_replies(vec![agreement_names_reply(&["m/llm_judge_1"], &[])]);
+        let (_, _, body) = get(bq_state(&store, &fake, None), "/prompts/greet").await;
+        assert!(body.contains(JUDGE_OPTIONS), "{body}");
+    }
+
+    #[tokio::test]
+    async fn judge_agreement_with_both_names_is_the_table_per_version() {
+        let (_dir, store) = seeded().await;
+        let agreement = reply(
+            &AGREEMENT_FIELDS,
+            vec![
+                agreement_cells(2, [2, 1, 1, 0, 2], Some(1.0)),
+                agreement_cells(1, [1, 1, 0, 0, 0], None),
+            ],
+            true,
+        );
+        let fake = page_replies(vec![
+            agreement_names_reply(&["m/llm_judge_1"], &["quality"]),
+            agreement,
+        ]);
+        let (status, _, body) = get(
+            bq_state(&store, &fake, None),
+            "/prompts/greet?range=24h&agree_judge=m%2Fllm_judge_1&agree_score=quality&agree_pass_at=3.5",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        for piece in [
+            r#"<input type="hidden" name="range" value="24h"><label>Judge score"#,
+            r#"<option value="m/llm_judge_1" selected>m/llm_judge_1</option>"#,
+            r#"<option value="quality" selected>quality</option>"#,
+            r#"<input type="number" name="agree_pass_at" step="any" value="3.5">"#,
+            r#"<tr><th>Version</th><th>Pairs</th><th>Agreement</th><th>Judge pass / human fail</th><th>Judge fail / human pass</th><th>Mean diff (judge − human)</th></tr>"#,
+            r#"<tr><td><a href="/prompts/greet?v=2">v2</a></td><td class="num">2</td><td class="num">50.0%</td><td class="num">1</td><td class="num">0</td><td class="num">1.00</td></tr>"#,
+            r#"<tr><td><a href="/prompts/greet?v=1">v1</a></td><td class="num">1</td><td class="num">100.0%</td><td class="num">0</td><td class="num">0</td><td class="num">—</td></tr>"#,
+            super::super::pages::prompt::AGREEMENT_TRUNCATED,
+            // The Range form keeps the choice.
+            r#"</select></label><input type="hidden" name="agree_judge" value="m/llm_judge_1"><input type="hidden" name="agree_score" value="quality"><input type="hidden" name="agree_pass_at" value="3.5"><button type="submit">Show</button>"#,
+        ] {
+            assert!(body.contains(piece), "{piece}: {body}");
+        }
+        assert!(
+            !body.contains(super::super::pages::prompt::AGREEMENT_PICK),
+            "{body}"
+        );
+        assert_eq!(fake.uris().len(), 5);
+        let sent = fake.body(4);
+        for (name, ty, value) in [
+            ("prompt", "STRING", "greet"),
+            ("judge", "STRING", "m/llm_judge_1"),
+            ("score", "STRING", "quality"),
+            ("pass_at", "FLOAT64", "3.5"),
+            ("start", "TIMESTAMP", "2026-11-15 12:00:00.000000+00:00"),
+            ("end", "TIMESTAMP", "2026-11-16 12:00:00.000000+00:00"),
+        ] {
+            assert_eq!(
+                param_value(&sent, name)["parameterType"]["type"],
+                json!(ty),
+                "{name}"
+            );
+            assert_eq!(
+                param_value(&sent, name)["parameterValue"]["value"],
+                json!(value),
+                "{name}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn judge_agreement_without_pairs_says_so_and_keeps_v_a_b() {
+        let (_dir, store) = seeded().await;
+        let fake = page_replies(vec![
+            agreement_names_reply(&["j"], &["s"]),
+            reply(&AGREEMENT_FIELDS, vec![], false),
+        ]);
+        let (status, _, body) = get(
+            bq_state(&store, &fake, None),
+            "/prompts/greet?v=1&agree_judge=j&agree_score=s&agree_pass_at=",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(
+            body.contains(super::super::pages::prompt::AGREEMENT_EMPTY),
+            "{body}"
+        );
+        assert!(
+            !body.contains(super::super::pages::prompt::AGREEMENT_TRUNCATED),
+            "{body}"
+        );
+        assert!(
+            body.contains(r#"<input type="hidden" name="range" value="7d"><input type="hidden" name="v" value="1"><label>Judge score"#),
+            "{body}"
+        );
+        assert!(
+            body.contains(r#"name="agree_pass_at" step="any" value="3">"#),
+            "a blank pass_at shows the default: {body}"
+        );
+        assert_eq!(
+            param_value(&fake.body(4), "pass_at")["parameterValue"]["value"],
+            json!("3")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_invalid_pass_at_is_an_error_and_no_agreement_query() {
+        let (_dir, store) = seeded().await;
+        for bad in ["abc", "inf", "NaN"] {
+            let fake = page_replies(vec![agreement_names_reply(&["j"], &["s"])]);
+            let path = format!("/prompts/greet?agree_judge=j&agree_score=s&agree_pass_at={bad}");
+            let (status, _, body) = get(bq_state(&store, &fake, None), &path).await;
+            assert_eq!(status, StatusCode::OK, "{bad}: {body}");
+            assert!(
+                body.contains(&format!(
+                    r#"<div class="banner error"><p>{}</p></div>"#,
+                    super::PASS_AT_INVALID
+                )),
+                "{bad}: {body}"
+            );
+            assert!(
+                body.contains(&format!(
+                    r#"name="agree_pass_at" step="any" value="{bad}">"#
+                )),
+                "the value is echoed: {body}"
+            );
+            assert!(body.contains(r#"<select name="agree_judge">"#), "{body}");
+            assert_eq!(fake.uris().len(), 4, "no agreement query: {bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_names_query_is_a_banner_without_the_form() {
+        let (_dir, store) = seeded().await;
+        let fake = page_replies(vec![forbidden()]);
+        let (status, _, body) = get(
+            bq_state(&store, &fake, None),
+            "/prompts/greet?agree_judge=j&agree_score=s",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(
+            body.contains(r#"<div class="banner error"><p>Judge agreement could not be loaded: BigQuery: HTTP 403: Access Denied</p><p class="hint">needs roles/bigquery.dataViewer and roles/bigquery.jobUser</p></div>"#),
+            "{body}"
+        );
+        assert!(body.contains("<h2>Judge agreement</h2>"), "{body}");
+        // The Range form still carries the choice as hidden inputs; the section has no form.
+        assert!(
+            !body.contains(r#"<select name="agree_judge">"#),
+            "no form: {body}"
+        );
+        assert_eq!(fake.uris().len(), 4, "no agreement query");
+    }
+
+    #[tokio::test]
+    async fn a_failed_agreement_query_keeps_the_form_and_shows_the_banner() {
+        let (_dir, store) = seeded().await;
+        let fake = page_replies(vec![agreement_names_reply(&["j"], &["s"]), forbidden()]);
+        let (status, _, body) = get(
+            bq_state(&store, &fake, None),
+            "/prompts/greet?agree_judge=j&agree_score=s",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains(r#"<select name="agree_judge">"#), "{body}");
+        assert!(
+            body.contains("Judge agreement could not be loaded: BigQuery: HTTP 403: Access Denied"),
+            "{body}"
+        );
+        assert!(!body.contains("<th>Pairs</th>"), "no table: {body}");
+    }
+
+    #[tokio::test]
+    async fn judge_agreement_names_and_choices_are_escaped() {
+        let (_dir, store) = seeded().await;
+        let fake = page_replies(vec![agreement_names_reply(&["<j>"], &["<s>"])]);
+        let (_, _, body) = get(
+            bq_state(&store, &fake, None),
+            "/prompts/greet?agree_judge=%3Cx%3E",
+        )
+        .await;
+        assert!(
+            body.contains(r#"<option value="&lt;j&gt;">&lt;j&gt;</option>"#),
+            "{body}"
+        );
+        assert!(
+            body.contains(r#"<option value="&lt;s&gt;">&lt;s&gt;</option>"#),
+            "{body}"
+        );
+        assert!(
+            body.contains(r#"<input type="hidden" name="agree_judge" value="&lt;x&gt;">"#),
+            "{body}"
+        );
+        assert!(
+            !body.contains("<j>") && !body.contains("<s>") && !body.contains("<x>"),
+            "{body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn judge_agreement_with_the_cloud_trace_source_is_not_rendered() {
+        let (_dir, store) = seeded().await;
+        let (status, _, body) = get(st(&store), "/prompts/greet?agree_judge=j&agree_score=s").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!body.contains("Judge agreement"), "{body}");
+        assert!(!body.contains("agree_judge"), "{body}");
     }
 }

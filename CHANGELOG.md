@@ -7,6 +7,23 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-console`: a "Judge agreement" section on `/prompts/{name}` (BigQuery source): per prompt
+  version, how often a judge score and a human score agree on the traces that have both. It shows
+  the pairs, the agreement rate, judge pass / human fail, judge fail / human pass and the mean
+  difference judge − human over the numeric pairs. The form picks the judge score
+  (`agree_judge`), the human score (`agree_score`, `bool` or `number`) and the human pass
+  threshold (`agree_pass_at`, default 3), and the Range form keeps them. The new JSON routes
+  `GET /api/v1/prompts/{name}/agreement` (`judge` and `score` required, `pass_at`, `range`) and
+  `GET /api/v1/prompts/{name}/agreement/names` (`range`) are in the OpenAPI document.
+- `gadk-analytics`: `AnalyticsSource::version_agreement` (`VersionAgreement` of `AgreementRow`s)
+  and `AnalyticsSource::agreement_names` (`AgreementNames`), plus the `testutil` fixtures
+  `AGREEMENT_FIELDS`, `agreement_cells` and `agreement_names_reply`.
+- `gadk-console-client`: `get_prompt_agreement` (`GetPromptAgreementQuery` with `judge`, `score`,
+  `pass_at(f64)` and `range`) and `get_prompt_agreement_names`. The client generator supports
+  `number` query parameters (an `f64` setter).
+
 ## [0.5.34] - 2026-11-29
 
 ### Added

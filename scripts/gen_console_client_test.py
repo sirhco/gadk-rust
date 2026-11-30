@@ -66,6 +66,10 @@ class RealDocumentTest(unittest.TestCase):
         self.assertIn("    pub fn judge(mut self, v: bool) -> Self {\n", first)
         self.assertIn('pairs.push(("judge", "fail".to_owned()));', first)
         self.assertIn("pub async fn get_open_api(", first)
+        self.assertIn("    pub fn pass_at(mut self, v: f64) -> Self {\n", first)
+        self.assertIn('pairs.push(("pass_at", v.to_string()));', first)
+        self.assertIn("pub async fn get_prompt_agreement(", first)
+        self.assertIn("pub async fn get_prompt_agreement_names(", first)
         self.assertIn("Result<serde_json::Value, Error>", first)
 
     def test_check_passes_on_fresh_output_and_fails_on_edited_output(self):
@@ -332,6 +336,25 @@ class ParameterTest(unittest.TestCase):
         self.assertIn('pairs.push(("version", v.to_string()));', src)
         self.assertIn("#[derive(Debug, Clone, PartialEq, Default)]\n#[non_exhaustive]\n"
                       "pub struct ListAQuery {", src)
+
+    def test_a_number_parameter_is_an_f64_setter(self):
+        doc = self.doc({
+            "PassAt": query_param("pass_at", {"type": "number", "default": 3}, "The threshold."),
+        }, {"/a": op("getA", ["PassAt"])})
+        src = render(doc)
+        self.assertIn("pub struct GetAQuery {\n    pass_at: Option<f64>,\n}\n", src)
+        self.assertIn("    /// The threshold.\n"
+                      "    pub fn pass_at(mut self, v: f64) -> Self {\n"
+                      "        self.pass_at = Some(v);\n        self\n    }\n", src)
+        self.assertIn('        if let Some(v) = &self.pass_at {\n'
+                      '            pairs.push(("pass_at", v.to_string()));\n        }\n', src)
+        self.assertIn("#[derive(Debug, Clone, PartialEq, Default)]\n#[non_exhaustive]\n"
+                      "pub struct GetAQuery {", src)
+
+    def test_an_unsupported_parameter_type_fails_naming_it(self):
+        doc = self.doc({"On": query_param("on", {"type": "boolean"})}, {"/a": op("getA", ["On"])})
+        with self.assertRaisesRegex(gen.GenError, r"parameter On: unsupported type 'boolean'"):
+            render(doc)
 
     def test_names_path_parameters_and_segments(self):
         doc = self.doc({

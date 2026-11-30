@@ -62,6 +62,8 @@ set is not sent, so the console's default applies.
 | `get_session_turns` | `/api/v1/sessions/{id}/turns` | `range` | `SessionTurns` |
 | `list_users` | `/api/v1/users` | `range`, `agent` | `Vec<PricedUserRow>` |
 | `get_prompt_versions` | `/api/v1/prompts/{name}/versions` | `range` | `PromptVersions` |
+| `get_prompt_agreement` | `/api/v1/prompts/{name}/agreement` | `judge` and `score` (both required by the console), `pass_at(f64)`, `range` | `VersionAgreement` |
+| `get_prompt_agreement_names` | `/api/v1/prompts/{name}/agreement/names` | `range` | `AgreementNames` |
 | `get_trace_scores` | `/api/v1/traces/{id}/scores` | none | `TraceScores` |
 | `list_pending_reviews` | `/api/v1/review/pending` | `score` or `rubric`, `prompt`, `version`, `flagged(bool)`, `judge(bool)`, `range` | `Vec<PendingTrace>` |
 | `get_open_api` | `/api/v1/openapi.json` | none | the document as `serde_json::Value` |

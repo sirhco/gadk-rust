@@ -248,7 +248,7 @@ class Gen:
     def param(self, name, p):
         """The parameter `name` (a `components.parameters` key) as a dict: `name`, `in`,
         `description`, `rust` (setter type), `kind` (`enum`, `flag`, `string`, `date-time`,
-        `integer`) and, for a flag (a single-value enum), `value` (the value it sends)."""
+        `integer`, `number`) and, for a flag (a single-value enum), `value` (the value it sends)."""
         where = f"parameter {name}"
         check_keys(p, PARAM_KEYS, where)
         s = need(p, "schema", where)
@@ -286,6 +286,8 @@ class Gen:
             minimum = s.get("minimum")
             unsigned = isinstance(minimum, (int, float)) and minimum >= 0
             out.update(kind="integer", rust="u64" if unsigned else "i64")
+        elif t == "number":
+            out.update(kind="number", rust="f64")
         else:
             raise GenError(f"{where}: unsupported type {t!r}")
         if loc == "path" and (out["kind"] != "string" or p.get("required") is not True):
@@ -388,6 +390,7 @@ class Gen:
                 "string": "v.clone()",
                 "date-time": "v.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)",
                 "integer": "v.to_string()",
+                "number": "v.to_string()",
             }[p["kind"]]
             pairs.append(f'        if let Some(v) = &self.{f} {{\n            pairs.push(("{p["name"]}", {value}));\n        }}\n')
         if pairs:

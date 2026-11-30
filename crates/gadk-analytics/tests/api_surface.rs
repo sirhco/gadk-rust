@@ -25,8 +25,8 @@ use gadk_analytics::cost::{
     LABEL_REASONING, OP_GENERATE_CONTENT, UNKNOWN_MODEL, Usage, cost_of,
 };
 use gadk_analytics::prompts::{
-    FEEDBACK_CAP, FeedbackRow, InvocationVersions, VersionFeedback, VersionMetrics, VersionModel,
-    VersionStats,
+    AgreementNames, AgreementRow, FEEDBACK_CAP, FeedbackRow, InvocationVersions, VersionAgreement,
+    VersionFeedback, VersionMetrics, VersionModel, VersionStats,
 };
 use gadk_analytics::review::{Cursor, JudgeScore, PendingTrace, REVIEW_CAP, ReviewQueue, at_text};
 use gadk_analytics::row::{
@@ -170,6 +170,9 @@ fn the_output_constructors() {
     ) -> FeedbackRow = FeedbackRow::new;
     let _: fn(Vec<FeedbackRow>, bool) -> VersionFeedback = VersionFeedback::new;
     let _: usize = FEEDBACK_CAP;
+    let _: fn(u32, u64, u64, u64, u64, u64, Option<f64>) -> AgreementRow = AgreementRow::new;
+    let _: fn(Vec<AgreementRow>, bool) -> VersionAgreement = VersionAgreement::new;
+    let _: fn(Vec<String>, Vec<String>) -> AgreementNames = AgreementNames::new;
 
     let _: fn(DateTime<Utc>, String, String, String, String, String, String) -> ScoreRow =
         ScoreRow::new;
@@ -232,6 +235,8 @@ fn the_queries() {
     is::<Vec<TurnRow>>(src.session_turns("s1", t, t));
     is::<VersionMetrics>(src.version_metrics("triage", t, t));
     is::<VersionFeedback>(src.version_feedback("triage", t, t));
+    is::<VersionAgreement>(src.version_agreement("triage", "m/llm_judge_1", "quality", 3.0, t, t));
+    is::<AgreementNames>(src.agreement_names("triage", t, t));
     is::<InvocationVersions>(src.versions_for_invocations("triage", &ids, t, t));
     is::<TraceScores>(src.trace_scores("0123456789abcdef0123456789abcdef", &ids, t));
     is::<Option<TraceRoot>>(src.trace_root("0123456789abcdef0123456789abcdef"));

@@ -581,6 +581,48 @@ pub struct PromptVersions {
     pub feedback: VersionFeedback,
 }
 
+/// How often a judge score and a human score agree on the traces of one prompt version that have both.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[non_exhaustive]
+pub struct AgreementRow {
+    /// The prompt version.
+    pub version: u64,
+    /// Traces with both scores (a trace that used several versions counts in each).
+    pub pairs: u64,
+    /// Pairs where the judge and the human both pass or both fail.
+    pub agree: u64,
+    /// agree / pairs; 0 when there are no pairs.
+    pub agreement_rate: f64,
+    /// Pairs where the judge passes and the human fails.
+    pub judge_pass_human_fail: u64,
+    /// Pairs where the judge fails and the human passes.
+    pub judge_fail_human_pass: u64,
+    /// Pairs where both scores are numbers.
+    pub numeric_pairs: u64,
+    /// The mean of judge score - human score over the numeric pairs; null when there are none.
+    pub mean_diff: Option<f64>,
+}
+
+/// The judge vs human agreement per version.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[non_exhaustive]
+pub struct VersionAgreement {
+    /// One row per version with at least one pair, newest version first.
+    pub rows: Vec<AgreementRow>,
+    /// The query hit its row cap: some versions are left out.
+    pub truncated: bool,
+}
+
+/// The score names of a prompt's traces that the agreement can compare, at most 100 each, sorted.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[non_exhaustive]
+pub struct AgreementNames {
+    /// The names of the judge scores.
+    pub judges: Vec<String>,
+    /// The names of the console scores of data type bool or number.
+    pub scores: Vec<String>,
+}
+
 /// A trace's scores, newest first.
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 #[non_exhaustive]
@@ -669,6 +711,30 @@ pub struct UsersResponse {
 pub struct PromptVersionsResponse {
     /// The prompt's metrics and feedback per version.
     pub data: PromptVersions,
+    /// The answer is cut (see the operation).
+    pub truncated: bool,
+    /// The relative URL of the next page (sessions only); null everywhere else.
+    pub next: Option<String>,
+}
+
+/// The prompt agreement's envelope.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[non_exhaustive]
+pub struct PromptAgreementResponse {
+    /// The judge vs human agreement per version.
+    pub data: VersionAgreement,
+    /// The answer is cut (see the operation).
+    pub truncated: bool,
+    /// The relative URL of the next page (sessions only); null everywhere else.
+    pub next: Option<String>,
+}
+
+/// The agreement score names' envelope.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
+#[non_exhaustive]
+pub struct AgreementNamesResponse {
+    /// The judge and human score names.
+    pub data: AgreementNames,
     /// The answer is cut (see the operation).
     pub truncated: bool,
     /// The relative URL of the next page (sessions only); null everywhere else.
@@ -943,6 +1009,113 @@ pub struct GetPromptVersionsQuery {
 }
 
 impl GetPromptVersionsQuery {
+    /// The query with the server's defaults.
+    ///
+    /// Each path parameter is sent percent-encoded as one path segment; pass it unencoded.
+    ///
+    /// `name`: The prompt name, percent-encoded (team%2Fgreet).
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            range: None,
+        }
+    }
+
+    /// The window ending now: 1h, 6h, 24h, 7d. Unknown or missing is 7d.
+    pub fn range(mut self, v: Range) -> Self {
+        self.range = Some(v);
+        self
+    }
+
+    /// The query pairs to send: the parameters that are set.
+    fn query_pairs(&self) -> Vec<(&'static str, String)> {
+        let mut pairs: Vec<(&'static str, String)> = Vec::new();
+        if let Some(v) = &self.range {
+            pairs.push(("range", v.as_str().to_owned()));
+        }
+        pairs
+    }
+}
+
+/// Judge vs human agreement per prompt version.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct GetPromptAgreementQuery {
+    name: String,
+    judge: Option<String>,
+    score: Option<String>,
+    pass_at: Option<f64>,
+    range: Option<Range>,
+}
+
+impl GetPromptAgreementQuery {
+    /// The query with the server's defaults.
+    ///
+    /// Each path parameter is sent percent-encoded as one path segment; pass it unencoded.
+    ///
+    /// `name`: The prompt name, percent-encoded (team%2Fgreet).
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            judge: None,
+            score: None,
+            pass_at: None,
+            range: None,
+        }
+    }
+
+    /// The judge score name: FEEDBACK rows with source judge (for example support-monitor/llm_judge_1). Missing or blank is a 400.
+    pub fn judge(mut self, v: impl Into<String>) -> Self {
+        self.judge = Some(v.into());
+        self
+    }
+
+    /// The human score name: console FEEDBACK rows of data type bool or number. Missing or blank is a 400.
+    pub fn score(mut self, v: impl Into<String>) -> Self {
+        self.score = Some(v.into());
+        self
+    }
+
+    /// The human number score at or above which the human passes a trace. Missing or blank is 3; anything but a finite number is a 400.
+    pub fn pass_at(mut self, v: f64) -> Self {
+        self.pass_at = Some(v);
+        self
+    }
+
+    /// The window ending now: 1h, 6h, 24h, 7d. Unknown or missing is 7d.
+    pub fn range(mut self, v: Range) -> Self {
+        self.range = Some(v);
+        self
+    }
+
+    /// The query pairs to send: the parameters that are set.
+    fn query_pairs(&self) -> Vec<(&'static str, String)> {
+        let mut pairs: Vec<(&'static str, String)> = Vec::new();
+        if let Some(v) = &self.judge {
+            pairs.push(("judge", v.clone()));
+        }
+        if let Some(v) = &self.score {
+            pairs.push(("score", v.clone()));
+        }
+        if let Some(v) = &self.pass_at {
+            pairs.push(("pass_at", v.to_string()));
+        }
+        if let Some(v) = &self.range {
+            pairs.push(("range", v.as_str().to_owned()));
+        }
+        pairs
+    }
+}
+
+/// The judge and human score names of a prompt's traces.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct GetPromptAgreementNamesQuery {
+    name: String,
+    range: Option<Range>,
+}
+
+impl GetPromptAgreementNamesQuery {
     /// The query with the server's defaults.
     ///
     /// Each path parameter is sent percent-encoded as one path segment; pass it unencoded.
@@ -1259,6 +1432,59 @@ impl Client {
                 Seg::Lit("prompts"),
                 Seg::Param(&query.name),
                 Seg::Lit("versions"),
+            ],
+            query.query_pairs(),
+        )
+        .await
+    }
+
+    /// Judge vs human agreement per prompt version.
+    ///
+    /// Per version, how often the newest judge score judge and the newest console score score agree on the prompt's traces in the range that have both, as in the Judge agreement table on /prompts/{name}. The judge passes when its comment starts with pass:; the human passes with true, or with a number at least pass_at; a missing or unparsable value does not pass. Differences are judge - human. truncated: the query hit its row cap.
+    ///
+    /// `GET /api/v1/prompts/{name}/agreement`
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the request fails, the console answers a non-2xx status or the body does not decode.
+    pub async fn get_prompt_agreement(
+        &self,
+        query: &GetPromptAgreementQuery,
+    ) -> Result<PromptAgreementResponse, Error> {
+        self.get_json(
+            &[
+                Seg::Lit("api"),
+                Seg::Lit("v1"),
+                Seg::Lit("prompts"),
+                Seg::Param(&query.name),
+                Seg::Lit("agreement"),
+            ],
+            query.query_pairs(),
+        )
+        .await
+    }
+
+    /// The judge and human score names of a prompt's traces.
+    ///
+    /// The judge score names and the console bool and number score names on the prompt's traces in the range, at most 100 each, sorted: the choices of the Judge agreement form on /prompts/{name}. truncated is always false.
+    ///
+    /// `GET /api/v1/prompts/{name}/agreement/names`
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] when the request fails, the console answers a non-2xx status or the body does not decode.
+    pub async fn get_prompt_agreement_names(
+        &self,
+        query: &GetPromptAgreementNamesQuery,
+    ) -> Result<AgreementNamesResponse, Error> {
+        self.get_json(
+            &[
+                Seg::Lit("api"),
+                Seg::Lit("v1"),
+                Seg::Lit("prompts"),
+                Seg::Param(&query.name),
+                Seg::Lit("agreement"),
+                Seg::Lit("names"),
             ],
             query.query_pairs(),
         )
