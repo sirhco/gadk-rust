@@ -211,6 +211,25 @@ pub(crate) fn metrics_range(raw: Option<&str>) -> TimeRange {
     raw.and_then(TimeRange::parse).unwrap_or(TimeRange::Days7)
 }
 
+/// The message of a `pass_at` that is not a finite number, on `/prompts/{name}` and
+/// `/api/v1/prompts/{name}/agreement`.
+pub(crate) const PASS_AT_INVALID: &str = "pass_at: must be a number";
+/// The human pass threshold when `pass_at` is blank or missing.
+pub(crate) const DEFAULT_PASS_AT: f64 = 3.0;
+
+/// The human pass threshold of the judge agreement: a blank or missing value is
+/// [`DEFAULT_PASS_AT`]; anything but a finite number (after trimming) is [`PASS_AT_INVALID`].
+pub(crate) fn parse_pass_at(raw: Option<&str>) -> Result<f64, &'static str> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(DEFAULT_PASS_AT),
+        Some(s) => s
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or(PASS_AT_INVALID),
+    }
+}
+
 /// The newest monitor reports read for the eval pass-rate column.
 const PASS_RATE_REPORTS: usize = 50;
 /// The most invocations mapped to prompt versions for the pass-rate column.
@@ -1945,6 +1964,22 @@ mod tests {
             vec![(1, (1, 1)), (2, (1, 2))],
             "c is past the id cap"
         );
+    }
+
+    #[test]
+    fn pass_at_is_the_default_when_blank_else_a_finite_number() {
+        assert_eq!(super::parse_pass_at(None), Ok(3.0));
+        assert_eq!(super::parse_pass_at(Some("")), Ok(3.0));
+        assert_eq!(super::parse_pass_at(Some("  ")), Ok(3.0));
+        assert_eq!(super::parse_pass_at(Some(" 2.5 ")), Ok(2.5));
+        assert_eq!(super::parse_pass_at(Some("-1")), Ok(-1.0));
+        for bad in ["abc", "inf", "-inf", "NaN", "1e999", "3,5"] {
+            assert_eq!(
+                super::parse_pass_at(Some(bad)),
+                Err(super::PASS_AT_INVALID),
+                "{bad}"
+            );
+        }
     }
 
     #[tokio::test]

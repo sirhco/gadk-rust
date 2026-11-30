@@ -66,6 +66,10 @@ class RealDocumentTest(unittest.TestCase):
         self.assertIn("    pub fn judge(mut self, v: bool) -> Self {\n", first)
         self.assertIn('pairs.push(("judge", "fail".to_owned()));', first)
         self.assertIn("pub async fn get_open_api(", first)
+        self.assertIn("    pub fn pass_at(mut self, v: f64) -> Self {\n", first)
+        self.assertIn('pairs.push(("pass_at", v.to_string()));', first)
+        self.assertIn("pub async fn get_prompt_agreement(", first)
+        self.assertIn("pub async fn get_prompt_agreement_names(", first)
         self.assertIn("Result<serde_json::Value, Error>", first)
 
     def test_check_passes_on_fresh_output_and_fails_on_edited_output(self):

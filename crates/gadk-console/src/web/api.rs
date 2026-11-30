@@ -44,7 +44,7 @@ pub(crate) const READ_ONLY: &str = "the API is read-only";
 /// Every route constant must be listed here: the path-sync test compares the OpenAPI document
 /// with this list, not with the router.
 #[cfg(test)]
-pub(crate) const PATHS: [&str; 10] = [
+pub(crate) const PATHS: [&str; 12] = [
     usage::BREAKDOWN,
     usage::TREND,
     usage::TOP,
@@ -52,6 +52,8 @@ pub(crate) const PATHS: [&str; 10] = [
     sessions::TURNS,
     sessions::USERS,
     prompts::VERSIONS,
+    prompts::AGREEMENT,
+    prompts::AGREEMENT_NAMES,
     scores::SCORES,
     review::PENDING,
     openapi::PATH,

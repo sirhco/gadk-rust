@@ -161,6 +161,57 @@
         }
       }
     },
+    "/api/v1/prompts/{name}/agreement": {
+      "get": {
+        "operationId": "getPromptAgreement",
+        "summary": "Judge vs human agreement per prompt version",
+        "description": "Per version, how often the newest judge score judge and the newest console score score agree on the prompt's traces in the range that have both, as in the Judge agreement table on /prompts/{name}. The judge passes when its comment starts with pass:; the human passes with true, or with a number at least pass_at; a missing or unparsable value does not pass. Differences are judge - human. truncated: the query hit its row cap.",
+        "parameters": [
+          {"$ref": "#/components/parameters/PromptName"},
+          {"$ref": "#/components/parameters/AgreementJudge"},
+          {"$ref": "#/components/parameters/AgreementScore"},
+          {"$ref": "#/components/parameters/PassAt"},
+          {"$ref": "#/components/parameters/WeekRange"}
+        ],
+        "responses": {
+          "200": {
+            "description": "The envelope with the route's data.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/PromptAgreementResponse"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "404": {"$ref": "#/components/responses/NeedsBigQuery"},
+          "502": {"$ref": "#/components/responses/QueryFailed"}
+        }
+      }
+    },
+    "/api/v1/prompts/{name}/agreement/names": {
+      "get": {
+        "operationId": "getPromptAgreementNames",
+        "summary": "The judge and human score names of a prompt's traces",
+        "description": "The judge score names and the console bool and number score names on the prompt's traces in the range, at most 100 each, sorted: the choices of the Judge agreement form on /prompts/{name}. truncated is always false.",
+        "parameters": [
+          {"$ref": "#/components/parameters/PromptName"},
+          {"$ref": "#/components/parameters/WeekRange"}
+        ],
+        "responses": {
+          "200": {
+            "description": "The envelope with the route's data.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/AgreementNamesResponse"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "404": {"$ref": "#/components/responses/NeedsBigQuery"},
+          "502": {"$ref": "#/components/responses/QueryFailed"}
+        }
+      }
+    },
     "/api/v1/traces/{id}/scores": {
       "get": {
         "operationId": "getTraceScores",
@@ -343,6 +394,27 @@
         "required": true,
         "description": "The prompt name, percent-encoded (team%2Fgreet).",
         "schema": {"type": "string"}
+      },
+      "AgreementJudge": {
+        "name": "judge",
+        "in": "query",
+        "required": true,
+        "description": "The judge score name: FEEDBACK rows with source judge (for example support-monitor/llm_judge_1). Missing or blank is a 400.",
+        "schema": {"type": "string"}
+      },
+      "AgreementScore": {
+        "name": "score",
+        "in": "query",
+        "required": true,
+        "description": "The human score name: console FEEDBACK rows of data type bool or number. Missing or blank is a 400.",
+        "schema": {"type": "string"}
+      },
+      "PassAt": {
+        "name": "pass_at",
+        "in": "query",
+        "required": false,
+        "description": "The human number score at or above which the human passes a trace. Missing or blank is 3; anything but a finite number is a 400.",
+        "schema": {"type": "number", "default": 3}
       }
     },
     "responses": {
@@ -950,6 +1022,73 @@
           }
         }
       },
+      "AgreementRow": {
+        "type": "object",
+        "description": "How often a judge score and a human score agree on the traces of one prompt version that have both.",
+        "required": ["version", "pairs", "agree", "agreement_rate", "judge_pass_human_fail", "judge_fail_human_pass", "numeric_pairs", "mean_diff"],
+        "properties": {
+          "version": {"type": "integer", "minimum": 0, "description": "The prompt version."},
+          "pairs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Traces with both scores (a trace that used several versions counts in each)."
+          },
+          "agree": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Pairs where the judge and the human both pass or both fail."
+          },
+          "agreement_rate": {"type": "number", "description": "agree / pairs; 0 when there are no pairs."},
+          "judge_pass_human_fail": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Pairs where the judge passes and the human fails."
+          },
+          "judge_fail_human_pass": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Pairs where the judge fails and the human passes."
+          },
+          "numeric_pairs": {"type": "integer", "minimum": 0, "description": "Pairs where both scores are numbers."},
+          "mean_diff": {
+            "type": ["number", "null"],
+            "description": "The mean of judge score - human score over the numeric pairs; null when there are none."
+          }
+        }
+      },
+      "VersionAgreement": {
+        "type": "object",
+        "description": "The judge vs human agreement per version.",
+        "required": ["rows", "truncated"],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/AgreementRow"},
+            "description": "One row per version with at least one pair, newest version first."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "The query hit its row cap: some versions are left out."
+          }
+        }
+      },
+      "AgreementNames": {
+        "type": "object",
+        "description": "The score names of a prompt's traces that the agreement can compare, at most 100 each, sorted.",
+        "required": ["judges", "scores"],
+        "properties": {
+          "judges": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "The names of the judge scores."
+          },
+          "scores": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "The names of the console scores of data type bool or number."
+          }
+        }
+      },
       "TraceScores": {
         "type": "object",
         "description": "A trace's scores, newest first.",
@@ -1067,6 +1206,38 @@
           "data": {
             "$ref": "#/components/schemas/PromptVersions",
             "description": "The prompt's metrics and feedback per version."
+          },
+          "truncated": {"type": "boolean", "description": "The answer is cut (see the operation)."},
+          "next": {
+            "type": ["string", "null"],
+            "description": "The relative URL of the next page (sessions only); null everywhere else."
+          }
+        }
+      },
+      "PromptAgreementResponse": {
+        "type": "object",
+        "description": "The prompt agreement's envelope.",
+        "required": ["data", "truncated", "next"],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/VersionAgreement",
+            "description": "The judge vs human agreement per version."
+          },
+          "truncated": {"type": "boolean", "description": "The answer is cut (see the operation)."},
+          "next": {
+            "type": ["string", "null"],
+            "description": "The relative URL of the next page (sessions only); null everywhere else."
+          }
+        }
+      },
+      "AgreementNamesResponse": {
+        "type": "object",
+        "description": "The agreement score names' envelope.",
+        "required": ["data", "truncated", "next"],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AgreementNames",
+            "description": "The judge and human score names."
           },
           "truncated": {"type": "boolean", "description": "The answer is cut (see the operation)."},
           "next": {

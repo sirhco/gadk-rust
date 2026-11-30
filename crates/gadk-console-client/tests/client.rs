@@ -25,9 +25,10 @@ use axum::http::{StatusCode, Uri, header::CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use gadk_console_client::{
-    Client, Error, GetOpenApiQuery, GetPromptVersionsQuery, GetSessionTurnsQuery,
-    GetTraceScoresQuery, GetUsageBreakdownQuery, GetUsageTopTracesQuery, GetUsageTrendQuery,
-    ListPendingReviewsQuery, ListSessionsQuery, ListUsersQuery, Range, UsageRange,
+    Client, Error, GetOpenApiQuery, GetPromptAgreementNamesQuery, GetPromptAgreementQuery,
+    GetPromptVersionsQuery, GetSessionTurnsQuery, GetTraceScoresQuery, GetUsageBreakdownQuery,
+    GetUsageTopTracesQuery, GetUsageTrendQuery, ListPendingReviewsQuery, ListSessionsQuery,
+    ListUsersQuery, Range, UsageRange,
 };
 use serde_json::{Value, json};
 
@@ -340,6 +341,67 @@ async fn users_reviews_and_the_document() {
             "/api/v1/review/pending?score=helpful&prompt=triage&version=2&flagged=1&judge=fail&range=24h",
             "/api/v1/review/pending?rubric=tone",
             "/api/v1/openapi.json",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn prompt_agreement_and_its_names() {
+    let agreement = envelope(
+        json!({
+            "rows": [
+                { "version": 2, "pairs": 2, "agree": 1, "agreement_rate": 0.5, "judge_pass_human_fail": 1, "judge_fail_human_pass": 0, "numeric_pairs": 2, "mean_diff": 1.0 },
+                { "version": 1, "pairs": 1, "agree": 1, "agreement_rate": 1.0, "judge_pass_human_fail": 0, "judge_fail_human_pass": 0, "numeric_pairs": 0, "mean_diff": null }
+            ],
+            "truncated": false
+        }),
+        None,
+    );
+    let names = envelope(
+        json!({ "judges": ["m/llm_judge_1"], "scores": ["quality"] }),
+        None,
+    );
+    let (base, server) = serve(vec![
+        (
+            "/api/v1/prompts/team%2Fgreet/agreement?judge=m%2Fllm_judge_1&score=quality&pass_at=3.5&range=24h",
+            200,
+            agreement.clone(),
+        ),
+        ("/api/v1/prompts/greet/agreement?judge=j&score=s", 200, agreement),
+        ("/api/v1/prompts/team%2Fgreet/agreement/names?range=7d", 200, names),
+    ])
+    .await;
+    let client = Client::new(&base).unwrap();
+    let q = GetPromptAgreementQuery::new("team/greet")
+        .judge("m/llm_judge_1")
+        .score("quality")
+        .pass_at(3.5)
+        .range(Range::H24);
+    let a = client.get_prompt_agreement(&q).await.unwrap();
+    assert_eq!(a.data.rows[0].version, 2);
+    assert_eq!(a.data.rows[0].agreement_rate, 0.5);
+    assert_eq!(a.data.rows[0].judge_pass_human_fail, 1);
+    assert_eq!(a.data.rows[0].mean_diff, Some(1.0));
+    assert_eq!(a.data.rows[1].mean_diff, None);
+    assert!(!a.data.truncated);
+    client
+        .get_prompt_agreement(&GetPromptAgreementQuery::new("greet").judge("j").score("s"))
+        .await
+        .unwrap();
+    let n = client
+        .get_prompt_agreement_names(
+            &GetPromptAgreementNamesQuery::new("team/greet").range(Range::D7),
+        )
+        .await
+        .unwrap();
+    assert_eq!(n.data.judges, ["m/llm_judge_1"]);
+    assert_eq!(n.data.scores, ["quality"]);
+    assert_eq!(
+        seen(&server),
+        [
+            "/api/v1/prompts/team%2Fgreet/agreement?judge=m%2Fllm_judge_1&score=quality&pass_at=3.5&range=24h",
+            "/api/v1/prompts/greet/agreement?judge=j&score=s",
+            "/api/v1/prompts/team%2Fgreet/agreement/names?range=7d",
         ]
     );
 }
