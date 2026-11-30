@@ -194,7 +194,7 @@ async fn bad_batch_flags_exit_2_in_order_before_anything_runs() {
                 "--eval-location",
                 "US",
             ]),
-            "--eval-location US is a multi-region; use lowercase us or eu",
+            "--eval-location US is a multi-region; the evaluation service is not served there; use global or a region such as us-central1",
         ),
         (
             monitor(&["--judge-mode", "batch", "--batch-staging", "s3://bkt/stage"]),
