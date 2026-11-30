@@ -16,6 +16,9 @@ The crate also holds what those providers share:
 - `rest`: the REST transport of `gadk-anthropic` and `gadk-openai`: one `POST` with a retry
   policy, call timeouts and per-attempt headers, and the Google API error type.
 - `sse`: the incremental server-sent-events parser.
+- `vertex`: the Vertex AI host rule (`host`, `base_url`, `MULTI_REGIONS`): `global` →
+  `aiplatform.googleapis.com`, `us` / `eu` → `aiplatform.{location}.rep.googleapis.com`, any
+  other location → `{location}-aiplatform.googleapis.com`.
 - `StreamingResponseAggregator`, `ModelError` and the Gemini model-name helpers
   (`is_gemini_model`, `is_gemini2_or_above`, …).
 

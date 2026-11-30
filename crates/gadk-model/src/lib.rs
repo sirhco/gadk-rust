@@ -13,8 +13,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! gadk-model: the LLM abstraction, the model registry, the HTTP seam and the shared SSE parser
-//! ([`sse`]).
+//! gadk-model: the LLM abstraction, the model registry, the HTTP seam, the shared SSE parser
+//! ([`sse`]) and the Vertex AI host rule ([`vertex`]).
 
 mod aggregator;
 mod convert;
@@ -31,6 +31,7 @@ mod registry;
 pub mod rest;
 pub mod sse;
 mod variant;
+pub mod vertex;
 
 pub use aggregator::StreamingResponseAggregator;
 pub use convert::llm_response_from_genai;

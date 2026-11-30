@@ -22,7 +22,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use gadk_model::{Backend, HttpClient, HttpOptions};
+use gadk_model::{Backend, HttpClient, HttpOptions, vertex};
 use gadk_platform::env::{EnvProvider, ProcessEnv};
 use google_cloud_auth::credentials::Credentials;
 
@@ -32,10 +32,6 @@ use crate::error::GeminiError;
 pub const CLOUD_PLATFORM_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 
 const GEMINI_DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com/";
-const VERTEX_GLOBAL_BASE_URL: &str = "https://aiplatform.googleapis.com/";
-
-/// The multi-regional Vertex AI locations.
-const MULTI_REGIONAL_LOCATIONS: &[&str] = &["us", "eu"];
 
 /// Client configuration. Unset fields are resolved from the
 /// environment by [`resolve`]. An empty string is treated as unset.
@@ -306,14 +302,13 @@ pub fn resolve(cfg: &ClientConfig) -> Result<ResolvedConfig, GeminiError> {
                 location.clear();
             }
 
-            // Set the default base URL if still empty.
+            // Set the default base URL if still empty: an API key always uses the global host,
+            // otherwise the location's host (`gadk_model::vertex`).
             if url.is_empty() {
-                url = if location == "global" || !api_key.is_empty() {
-                    VERTEX_GLOBAL_BASE_URL.to_string()
-                } else if MULTI_REGIONAL_LOCATIONS.contains(&location.as_str()) {
-                    format!("https://aiplatform.{location}.rep.googleapis.com/")
+                url = if !api_key.is_empty() {
+                    format!("{}/", vertex::base_url("global"))
                 } else {
-                    format!("https://{location}-aiplatform.googleapis.com/")
+                    format!("{}/", vertex::base_url(&location))
                 };
             }
             url

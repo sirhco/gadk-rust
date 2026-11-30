@@ -83,17 +83,13 @@ impl std::fmt::Debug for Auth {
     }
 }
 
-/// The Vertex base URL for `location`: `global` →
-/// `https://aiplatform.googleapis.com/`, `us` → `https://aiplatform.us.rep.googleapis.com/`,
-/// `eu` → `https://aiplatform.eu.rep.googleapis.com/`, else
+/// The Vertex base URL for `location`, [`gadk_model::vertex::base_url`] with a trailing `/`:
+/// `global` → `https://aiplatform.googleapis.com/`, `us` →
+/// `https://aiplatform.us.rep.googleapis.com/`, `eu` →
+/// `https://aiplatform.eu.rep.googleapis.com/`, else
 /// `https://{location}-aiplatform.googleapis.com/`.
 pub(crate) fn vertex_base_url(location: &str) -> String {
-    match location {
-        "global" => "https://aiplatform.googleapis.com/".to_string(),
-        "us" => "https://aiplatform.us.rep.googleapis.com/".to_string(),
-        "eu" => "https://aiplatform.eu.rep.googleapis.com/".to_string(),
-        region => format!("https://{region}-aiplatform.googleapis.com/"),
-    }
+    format!("{}/", gadk_model::vertex::base_url(location))
 }
 
 /// `v1/messages` resolved against `base_url`: a non-empty path gets a trailing `/`, then the
