@@ -7,10 +7,23 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-model`: `vertex::{host, base_url, MULTI_REGIONS}`, the Vertex AI host rule: `global` →
+  `aiplatform.googleapis.com`, the multi-regions `us` and `eu` →
+  `aiplatform.{location}.rep.googleapis.com`, any other location →
+  `{location}-aiplatform.googleapis.com`. `base_url` is `https://` plus the host, with no
+  trailing slash.
+
 ### Changed
 
 - `gadk-analytics`: `AnalyticsSource::trace_scores` orders scores with the same timestamp by
   `event_id`, so they keep a stable order on the trace page.
+- `gadk-gemini`, `gadk-anthropic` and `gadk-memory-bigquery` share the Vertex AI host rule
+  (`gadk_model::vertex`) instead of keeping their own copies; their URLs are unchanged.
+- `gadk-eval-monitor`: the evaluation service judge refuses the multi-regions `us` and `eu` with
+  `… is a multi-region; the evaluation service is not served there; use global or a region such
+  as us-central1`, and builds its host with `gadk_model::vertex::host`.
 
 ## [0.5.35] - 2026-11-30
 

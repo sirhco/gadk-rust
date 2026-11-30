@@ -228,10 +228,11 @@ A judge call that fails or times out is an error result for that scorer, not exi
   `timeout`) is an error result for that scorer, and nothing is retried.
 
 `--eval-location` is ignored with `gemini`. It defaults to `global`. Use `global`
-(recommended) or a region such as `us-central1`; multi-region values (`us`, `eu`) are rejected,
-because this client does not build multi-region endpoints. With `eval-service`, any other value
-exits 2 before anything runs, for example `gadk-eval: monitor spec: --eval-location us is a
-multi-region; use global or a region such as us-central1`. Regional locations such as
+(recommended) or a region such as `us-central1`; the evaluation service is not served at the
+multi-regions (`us`, `eu`), which are rejected. With `eval-service`, any other value exits 2
+before anything runs, for example `gadk-eval: monitor spec: --eval-location us is a
+multi-region; the evaluation service is not served there; use global or a region such as
+us-central1`. Regional locations such as
 `us-central1` do not serve `gemini-3.8-flash` as a judge model (the service replies 404
 `Autorater model not found`, an error result). The service needs the `Vertex AI User` role on
 the judge's project, through Application Default Credentials.

@@ -228,13 +228,10 @@ fn vector((i, prediction): (usize, &Value)) -> Result<Vec<f32>, EmbedError> {
         .collect()
 }
 
-/// The default endpoint of a Vertex AI `location`.
+/// The default endpoint of a Vertex AI `location` ([`gadk_model::vertex::base_url`], no
+/// trailing slash).
 fn vertex_endpoint(location: &str) -> String {
-    match location {
-        "global" => "https://aiplatform.googleapis.com".to_owned(),
-        "us" | "eu" => format!("https://aiplatform.{location}.rep.googleapis.com"),
-        _ => format!("https://{location}-aiplatform.googleapis.com"),
-    }
+    gadk_model::vertex::base_url(location)
 }
 
 /// The headers of one attempt: the gadk user agent, JSON, and the credential headers when
