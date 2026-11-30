@@ -120,6 +120,11 @@ fn filter_form(queue: Option<&ReviewQueue>, rubrics: Option<&Rubrics>) -> Markup
                 " Thumbs-down only"
             }
             label {
+                input type="checkbox" name="judge" value="fail"
+                    checked[queue.is_some_and(|q| q.judge_failed)];
+                " Judge failed only"
+            }
+            label {
                 "Range"
                 select name="range" {
                     @for r in TimeRange::ALL {

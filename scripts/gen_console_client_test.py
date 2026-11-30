@@ -63,6 +63,8 @@ class RealDocumentTest(unittest.TestCase):
         self.assertNotIn("ApiErrorError", first)
         self.assertIn("    /// The model name.\n    pub String,\n", first)
         self.assertIn("    /// The model's token counts.\n    pub Usage,\n", first)
+        self.assertIn("    pub fn judge(mut self, v: bool) -> Self {\n", first)
+        self.assertIn('pairs.push(("judge", "fail".to_owned()));', first)
         self.assertIn("pub async fn get_open_api(", first)
         self.assertIn("Result<serde_json::Value, Error>", first)
 
@@ -258,6 +260,63 @@ class ParameterTest(unittest.TestCase):
                        {"/a": op("getA", ["Mode"])})
         with self.assertRaisesRegex(gen.GenError, r"parameter Mode: unsupported enum \['a', 'b'\]"):
             render(doc)
+
+    def test_a_flag_value_that_is_not_a_plain_token_is_rejected(self):
+        doc = self.doc({"Bad": query_param("bad", {"type": "string", "enum": ['a"b']})},
+                       {"/a": op("getA", ["Bad"])})
+        with self.assertRaisesRegex(gen.GenError, r"parameter Bad: flag value 'a\"b' must match"):
+            render(doc)
+
+    def test_a_single_value_enum_is_a_flag_sending_that_value(self):
+        doc = self.doc({
+            "Flagged": query_param("flagged", {"type": "string", "enum": ["1"]}, "1: only flagged."),
+            "Judge": query_param("judge", {"type": "string", "enum": ["fail"]}, "fail: only failed."),
+        }, {"/a": op("listA", ["Flagged", "Judge"])})
+        src = render(doc)
+        self.assertEqual(src.count("pub enum "), 0)
+        self.assertIn("pub struct ListAQuery {\n    flagged: bool,\n    judge: bool,\n}\n", src)
+        self.assertIn("    /// fail: only failed.\n"
+                      "    pub fn judge(mut self, v: bool) -> Self {\n"
+                      "        self.judge = v;\n        self\n    }\n", src)
+        self.assertIn('        if self.flagged {\n'
+                      '            pairs.push(("flagged", "1".to_owned()));\n        }\n'
+                      '        if self.judge {\n'
+                      '            pairs.push(("judge", "fail".to_owned()));\n        }\n', src)
+
+    def test_a_one_flag_query_is_unchanged(self):
+        doc = self.doc({
+            "Flagged": query_param("flagged", {"type": "string", "enum": ["1"]}, "1: only flagged."),
+        }, {"/a": op("listA", ["Flagged"])})
+        src = render(doc)
+        self.assertIn(
+            "/// Some things.\n"
+            "#[derive(Debug, Clone, PartialEq, Default)]\n"
+            "#[non_exhaustive]\n"
+            "pub struct ListAQuery {\n"
+            "    flagged: bool,\n"
+            "}\n"
+            "\n"
+            "impl ListAQuery {\n"
+            "    /// The query with the server's defaults.\n"
+            "    pub fn new() -> Self {\n"
+            "        Self::default()\n"
+            "    }\n"
+            "\n"
+            "    /// 1: only flagged.\n"
+            "    pub fn flagged(mut self, v: bool) -> Self {\n"
+            "        self.flagged = v;\n"
+            "        self\n"
+            "    }\n"
+            "\n"
+            "    /// The query pairs to send: the parameters that are set.\n"
+            "    fn query_pairs(&self) -> Vec<(&'static str, String)> {\n"
+            "        let mut pairs: Vec<(&'static str, String)> = Vec::new();\n"
+            "        if self.flagged {\n"
+            '            pairs.push(("flagged", "1".to_owned()));\n'
+            "        }\n"
+            "        pairs\n"
+            "    }\n"
+            "}\n", src)
 
     def test_setter_types_and_query_pairs(self):
         doc = self.doc({

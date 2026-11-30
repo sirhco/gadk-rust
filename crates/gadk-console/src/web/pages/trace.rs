@@ -294,6 +294,7 @@ fn review_fields(bar: &ReviewBar) -> Markup {
         input type="hidden" name="q_version"
             value=(q.version.map(|v| v.to_string()).unwrap_or_default());
         input type="hidden" name="q_flagged" value=(if q.flagged { "1" } else { "" });
+        input type="hidden" name="q_judge" value=(if q.judge_failed { "fail" } else { "" });
         input type="hidden" name="q_range" value=(q.range.as_str());
         input type="hidden" name="q_at" value=(at_text(bar.cursor.at));
     }

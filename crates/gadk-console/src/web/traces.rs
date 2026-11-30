@@ -213,6 +213,7 @@ struct ReviewFields {
     q_prompt: String,
     q_version: String,
     q_flagged: String,
+    q_judge: String,
     q_range: String,
     q_at: String,
 }
@@ -233,6 +234,7 @@ impl ReviewFields {
             q_prompt: first("q_prompt"),
             q_version: first("q_version"),
             q_flagged: first("q_flagged"),
+            q_judge: first("q_judge"),
             q_range: first("q_range"),
             q_at: first("q_at"),
         }
@@ -247,6 +249,7 @@ impl ReviewFields {
             ("prompt", &self.q_prompt),
             ("version", &self.q_version),
             ("flagged", &self.q_flagged),
+            ("judge", &self.q_judge),
             ("range", &self.q_range),
         ]
         .into_iter()
@@ -1732,7 +1735,7 @@ mod tests {
         assert!(page.contains(&bar), "{page}");
         let scores = scores_section(&page);
         let fields = format!(
-            r#"<input type="hidden" name="csrf" value="{CSRF}"><input type="hidden" name="q_score" value="quality"><input type="hidden" name="q_prompt" value="triage"><input type="hidden" name="q_version" value="2"><input type="hidden" name="q_flagged" value="1"><input type="hidden" name="q_range" value="24h"><input type="hidden" name="q_at" value="2026-11-16T11:58:59.999750Z"><input type="text" name="name" placeholder="score name" value="quality" required maxlength="100">"#
+            r#"<input type="hidden" name="csrf" value="{CSRF}"><input type="hidden" name="q_score" value="quality"><input type="hidden" name="q_prompt" value="triage"><input type="hidden" name="q_version" value="2"><input type="hidden" name="q_flagged" value="1"><input type="hidden" name="q_judge" value=""><input type="hidden" name="q_range" value="24h"><input type="hidden" name="q_at" value="2026-11-16T11:58:59.999750Z"><input type="text" name="name" placeholder="score name" value="quality" required maxlength="100">"#
         );
         assert!(scores.contains(&fields), "{scores}");
 
@@ -1743,7 +1746,7 @@ mod tests {
             "{page}"
         );
         assert!(
-            page.contains(r#"<input type="hidden" name="q_prompt" value=""><input type="hidden" name="q_version" value=""><input type="hidden" name="q_flagged" value=""><input type="hidden" name="q_range" value="7d">"#),
+            page.contains(r#"<input type="hidden" name="q_prompt" value=""><input type="hidden" name="q_version" value=""><input type="hidden" name="q_flagged" value=""><input type="hidden" name="q_judge" value=""><input type="hidden" name="q_range" value="7d">"#),
             "{page}"
         );
     }
@@ -1760,6 +1763,7 @@ mod tests {
             format!("?score=quality&version=0&prompt=p&at={AT}"),
             format!("?score=quality&version=2&at={AT}"),
             format!("?score=quality&range=30d&at={AT}"),
+            format!("?score=quality&judge=x&at={AT}"),
         ] {
             assert_eq!(review_page(&query).await, plain, "{query}");
         }
@@ -1820,6 +1824,38 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_judge_failed_queue_keeps_its_filter_in_the_bar_and_the_hidden_fields() {
+        let page = review_page(&format!("?score=quality&flagged=1&judge=fail&at={AT}")).await;
+        let qs = "score=quality&amp;flagged=1&amp;judge=fail";
+        assert!(
+            page.contains(&format!(
+                r#"<a href="/review/next?{qs}&amp;after=2026-11-16T11%3A58%3A59.999750Z&amp;after_id={ID}">Skip →</a> · <a href="/review?{qs}">Back to queue</a>"#
+            )),
+            "{page}"
+        );
+        let scores = scores_section(&page);
+        assert!(
+            scores.contains(r#"<input type="hidden" name="q_flagged" value="1"><input type="hidden" name="q_judge" value="fail"><input type="hidden" name="q_range" value="7d">"#),
+            "{scores}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_score_in_a_judge_failed_queue_redirects_with_the_filter() {
+        let fake = FakeHttp::new(vec![root_reply(), dml_reply()]);
+        let body = format!(
+            "name=quality&kind=up&csrf={CSRF}&q_score=quality&q_prompt=&q_version=&q_flagged=&q_judge=fail&q_range=7d&q_at=2026-11-16T11%3A58%3A59.999750Z"
+        );
+        let st = bq_get(invocation_detail(), &fake);
+        let (status, headers, page) = post_form(st, &score_path(), &body, Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{page}");
+        assert_eq!(
+            headers[LOCATION],
+            format!("/review/next?score=quality&judge=fail&after={AT}&after_id={ID}")
+        );
+    }
+
+    #[tokio::test]
     async fn a_score_without_valid_review_fields_redirects_to_the_trace() {
         for review in [
             "",
@@ -1828,6 +1864,7 @@ mod tests {
             "&q_score=&q_at=2026-11-16T11%3A58%3A59.999750Z",
             "&q_score=quality&q_version=0&q_prompt=p&q_at=2026-11-16T11%3A58%3A59.999750Z",
             "&q_score=quality&q_range=30d&q_at=2026-11-16T11%3A58%3A59.999750Z",
+            "&q_score=quality&q_judge=x&q_at=2026-11-16T11%3A58%3A59.999750Z",
         ] {
             let fake = FakeHttp::new(vec![root_reply(), dml_reply()]);
             let body = format!("name=quality&kind=up&csrf={CSRF}{review}");
@@ -2281,7 +2318,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{page}");
         let fields = format!(
-            r#"<input type="hidden" name="csrf" value="{CSRF}"><input type="hidden" name="q_score" value="quality"><input type="hidden" name="q_prompt" value="triage"><input type="hidden" name="q_version" value="2"><input type="hidden" name="q_flagged" value="1"><input type="hidden" name="q_range" value="24h"><input type="hidden" name="q_at" value="2026-11-16T11:58:59.999750Z"><input type="text" name="dataset""#
+            r#"<input type="hidden" name="csrf" value="{CSRF}"><input type="hidden" name="q_score" value="quality"><input type="hidden" name="q_prompt" value="triage"><input type="hidden" name="q_version" value="2"><input type="hidden" name="q_flagged" value="1"><input type="hidden" name="q_judge" value=""><input type="hidden" name="q_range" value="24h"><input type="hidden" name="q_at" value="2026-11-16T11:58:59.999750Z"><input type="text" name="dataset""#
         );
         let section = dataset_section(&page);
         assert!(section.contains(&fields), "{section}");
@@ -2303,6 +2340,18 @@ mod tests {
         .await;
         let section = dataset_section(&page);
         assert!(!section.contains("name=\"q_"), "{section}");
+    }
+
+    #[tokio::test]
+    async fn a_dataset_add_in_a_judge_failed_queue_keeps_the_filter() {
+        let (status, location) = add_regressions(&format!("{REVIEW_FIELDS}&q_judge=fail")).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(
+            location,
+            format!(
+                "/traces/{ID}?added=2&dataset=regressions&score=quality&prompt=team%2Fgreet&version=3&flagged=1&judge=fail&range=6h&at={AT}"
+            )
+        );
     }
 
     #[tokio::test]
@@ -2448,7 +2497,7 @@ mod tests {
         );
         assert!(page.contains(&bar), "{page}");
         let scores = scores_section(&page);
-        let hidden = r#"<input type="hidden" name="q_rubric" value="support"><input type="hidden" name="q_prompt" value="triage"><input type="hidden" name="q_version" value=""><input type="hidden" name="q_flagged" value=""><input type="hidden" name="q_range" value="24h"><input type="hidden" name="q_at" value="2026-11-16T11:58:59.999750Z">"#;
+        let hidden = r#"<input type="hidden" name="q_rubric" value="support"><input type="hidden" name="q_prompt" value="triage"><input type="hidden" name="q_version" value=""><input type="hidden" name="q_flagged" value=""><input type="hidden" name="q_judge" value=""><input type="hidden" name="q_range" value="24h"><input type="hidden" name="q_at" value="2026-11-16T11:58:59.999750Z">"#;
         let form = format!(
             r#"{}<input type="hidden" name="rubric" value="support">{hidden}{SUPPORT_FIELDS}<form method="post" action="/traces/{ID}/scores""#,
             rubric_form_open()
@@ -2560,6 +2609,22 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_rubric_submit_in_a_judge_failed_queue_redirects_with_the_filter() {
+        let fake = FakeHttp::new(vec![root_reply(), dml_reply()]);
+        let body = format!(
+            "csrf={CSRF}&rubric=support&c_accuracy=5&c_tone=0&comment=&q_score=&q_rubric=support&q_prompt=&q_version=&q_flagged=&q_judge=fail&q_range=6h&q_at=2026-11-16T11%3A58%3A59.999750Z"
+        );
+        let st = rubric_get(invocation_detail(), &fake);
+        let (status, headers, page) = post_form(st, &rubric_path(), &body, Some(ORIGIN)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{page}");
+        assert_eq!(
+            headers[LOCATION],
+            format!("/review/next?rubric=support&judge=fail&range=6h&after={AT}&after_id={ID}")
+        );
+        assert_eq!(fake.uris().len(), 2, "the scores are inserted first");
     }
 
     #[tokio::test]

@@ -236,7 +236,7 @@ mod tests {
             r#"<input type="text" name="score" required maxlength="100">"#,
             r#"<input type="text" name="prompt">"#,
             r#"<input type="number" name="version" min="1">"#,
-            r#"<input type="checkbox" name="flagged" value="1">"#,
+            r#"<label><input type="checkbox" name="flagged" value="1"> Thumbs-down only</label><label><input type="checkbox" name="judge" value="fail"> Judge failed only</label><label>Range"#,
             r#"<option value="7d" selected>7d</option>"#,
             r#"<button type="submit">Show queue</button>"#,
             "Enter a score name",
@@ -281,6 +281,7 @@ mod tests {
             r#"<input type="text" name="prompt" value="triage">"#,
             r#"<input type="number" name="version" min="1" value="2">"#,
             r#"<input type="checkbox" name="flagged" value="1" checked>"#,
+            r#"<input type="checkbox" name="judge" value="fail">"#,
             r#"<option value="24h" selected>24h</option>"#,
         ] {
             assert!(body.contains(piece), "{piece}: {body}");
@@ -293,6 +294,10 @@ mod tests {
         assert_eq!(
             param_value(&sent, "flagged")["parameterValue"]["value"],
             json!("true")
+        );
+        assert_eq!(
+            param_value(&sent, "judge_failed")["parameterValue"]["value"],
+            json!("false")
         );
     }
 
@@ -417,6 +422,8 @@ mod tests {
                 "/review?score=q&range=30d",
                 "range: must be 1h, 6h, 24h or 7d",
             ),
+            ("/review?score=q&judge=FAIL", "judge: must be fail"),
+            ("/review?score=q&judge=pass", "judge: must be fail"),
         ] {
             let fake = FakeHttp::new(vec![]);
             let (status, _, body) = get(bq_state(&fake), path).await;
@@ -522,6 +529,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_judge_failed_queue_checks_the_box_sends_the_filter_and_keeps_it_in_links() {
+        let fake = FakeHttp::new(vec![pending_reply(vec![pending_judge_cells(
+            A,
+            ago(60),
+            &[],
+            0,
+            &[("m/llm_judge", 2.0, false)],
+        )])]);
+        let (status, _, body) = get(bq_state(&fake), "/review?score=quality&judge=fail").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(
+            body.contains(r#"<input type="checkbox" name="judge" value="fail" checked>"#),
+            "{body}"
+        );
+        assert!(
+            body.contains(r#"<input type="checkbox" name="flagged" value="1">"#),
+            "{body}"
+        );
+        assert!(
+            body.contains(&format!(
+                r#"<p><a href="/traces/{A}?score=quality&amp;judge=fail&amp;at=2026-11-16T11%3A58%3A59.999750Z">Start reviewing</a></p>"#
+            )),
+            "{body}"
+        );
+        assert_eq!(
+            param_value(&fake.body(0), "judge_failed")["parameterValue"]["value"],
+            json!("true")
+        );
+    }
+
+    #[tokio::test]
+    async fn next_keeps_the_judge_filter_in_both_redirects() {
+        let fake = FakeHttp::new(vec![
+            pending_reply(vec![pending_cells(B, ago(120), &[], 0)]),
+            pending_reply(vec![]),
+        ]);
+        let next = format!(
+            "/review/next?score=quality&flagged=1&judge=fail&after=2026-11-16T11%3A58%3A59.999750Z&after_id={A}"
+        );
+        let (status, headers, body) = get(bq_state(&fake), &next).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
+        let loc = headers[LOCATION].to_str().unwrap().to_owned();
+        assert_eq!(
+            loc,
+            format!(
+                "/traces/{B}?score=quality&flagged=1&judge=fail&at=2026-11-16T11%3A57%3A59.999750Z"
+            )
+        );
+        assert_eq!(
+            param_value(&fake.body(0), "judge_failed")["parameterValue"]["value"],
+            json!("true")
+        );
+        let (status, headers, _) = get(bq_state(&fake), &next).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(
+            headers[LOCATION],
+            "/review?score=quality&flagged=1&judge=fail&done=1"
+        );
+    }
+
+    #[tokio::test]
     async fn next_with_an_invalid_queue_or_cursor_is_400_and_queries_nothing() {
         for (path, text) in [
             (
@@ -533,6 +601,10 @@ mod tests {
                     "/review/next?score=q&version=x&prompt=p&after=2026-11-16T11:00:00Z&after_id={A}"
                 ),
                 "version: must be a positive integer",
+            ),
+            (
+                format!("/review/next?score=q&judge=x&after=2026-11-16T11:00:00Z&after_id={A}"),
+                "judge: must be fail",
             ),
             (
                 format!("/review/next?score=q&after_id={A}"),

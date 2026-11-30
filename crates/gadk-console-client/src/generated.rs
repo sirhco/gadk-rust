@@ -1003,6 +1003,7 @@ pub struct ListPendingReviewsQuery {
     prompt: Option<String>,
     version: Option<u64>,
     flagged: bool,
+    judge: bool,
     range: Option<Range>,
 }
 
@@ -1042,6 +1043,12 @@ impl ListPendingReviewsQuery {
         self
     }
 
+    /// fail: only traces where at least one judge's newest score did not pass. Any other non-blank value is a 400.
+    pub fn judge(mut self, v: bool) -> Self {
+        self.judge = v;
+        self
+    }
+
     /// The window ending now: 1h, 6h, 24h, 7d; missing is 7d. Anything else is a 400.
     pub fn range(mut self, v: Range) -> Self {
         self.range = Some(v);
@@ -1065,6 +1072,9 @@ impl ListPendingReviewsQuery {
         }
         if self.flagged {
             pairs.push(("flagged", "1".to_owned()));
+        }
+        if self.judge {
+            pairs.push(("judge", "fail".to_owned()));
         }
         if let Some(v) = &self.range {
             pairs.push(("range", v.as_str().to_owned()));

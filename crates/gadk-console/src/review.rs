@@ -49,8 +49,8 @@ impl Target {
 }
 
 /// A review queue: the traces of the last `range` with an LLM response that still miss the
-/// console scores of `target`, optionally only those that called `prompt` (at `version`) or
-/// that carry an app thumbs-down.
+/// console scores of `target`, optionally only those that called `prompt` (at `version`), that
+/// carry an app thumbs-down or that a judge failed.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReviewQueue {
     /// The score or rubric the queue waits for.
@@ -61,14 +61,17 @@ pub(crate) struct ReviewQueue {
     pub(crate) version: Option<u32>,
     /// Only traces with an app thumbs-down.
     pub(crate) flagged: bool,
+    /// Only traces where at least one judge's newest score did not pass (`judge=fail`).
+    pub(crate) judge_failed: bool,
     /// The window, ending now.
     pub(crate) range: TimeRange,
 }
 
 impl ReviewQueue {
     /// The queue of the URL parameters `score` or `rubric` (one of the `rubrics`), `prompt`,
-    /// `version`, `flagged` and `range` (the first value of each counts and is trimmed; a
-    /// blank `score`, `rubric`, `prompt`, `version` or `range` is absent).
+    /// `version`, `flagged`, `range` and `judge` (the first value of each counts and is trimmed;
+    /// a blank `score`, `rubric`, `prompt`, `version`, `range` or `judge` is absent). `judge`
+    /// is `fail` (only traces a judge failed) or absent.
     ///
     /// `Ok(None)` when both `score` and `rubric` are absent, before any other parameter is
     /// checked.
@@ -77,7 +80,8 @@ impl ReviewQueue {
     ///
     /// The text of the 400 page: `score and rubric: choose one`, `` rubric: unknown rubric
     /// `<name>` ``, `score: must be at most 100 bytes`, `version: must be a positive integer`,
-    /// `version: needs a prompt`, `range: must be 1h, 6h, 24h or 7d`.
+    /// `version: needs a prompt`, `range: must be 1h, 6h, 24h or 7d`, `judge: must be fail`
+    /// (checked in that order).
     pub(crate) fn from_params(
         params: &[(String, String)],
         rubrics: Option<&Rubrics>,
@@ -128,11 +132,17 @@ impl ReviewQueue {
             Some(r) => TimeRange::parse(r.trim())
                 .ok_or_else(|| "range: must be 1h, 6h, 24h or 7d".to_owned())?,
         };
+        let judge_failed = match present("judge").map(str::trim) {
+            None => false,
+            Some("fail") => true,
+            Some(_) => return Err("judge: must be fail".to_owned()),
+        };
         Ok(Some(ReviewQueue {
             target,
             prompt,
             version,
             flagged: first("flagged") == Some("1"),
+            judge_failed,
             range,
         }))
     }
@@ -151,7 +161,9 @@ impl ReviewQueue {
 
     /// The queue's filters, for the gadk-analytics review queries.
     pub(crate) fn analytics(&self) -> gadk_analytics::review::ReviewQueue {
-        let mut q = gadk_analytics::review::ReviewQueue::new(self.range).with_flagged(self.flagged);
+        let mut q = gadk_analytics::review::ReviewQueue::new(self.range)
+            .with_flagged(self.flagged)
+            .with_judge_failed(self.judge_failed);
         if let Some(prompt) = &self.prompt {
             q = q.with_prompt(prompt.clone());
         }
@@ -162,8 +174,8 @@ impl ReviewQueue {
     }
 
     /// The queue as URL parameters, in the order `score` (or `rubric`), `prompt`, `version`,
-    /// `flagged`, `range`, each value percent-encoded. Absent filters, `flagged` off and the
-    /// default range (7d) are left out.
+    /// `flagged`, `judge`, `range`, each value percent-encoded. Absent filters, `flagged` and
+    /// `judge` off and the default range (7d) are left out.
     pub(crate) fn query_string(&self) -> String {
         let mut out = match &self.target {
             Target::Score(score) => format!("score={}", percent_encode(score)),
@@ -177,6 +189,9 @@ impl ReviewQueue {
         }
         if self.flagged {
             out.push_str("&flagged=1");
+        }
+        if self.judge_failed {
+            out.push_str("&judge=fail");
         }
         if self.range != TimeRange::Days7 {
             out.push_str(&format!("&range={}", self.range.as_str()));
@@ -262,6 +277,7 @@ mod tests {
                 prompt: None,
                 version: None,
                 flagged: false,
+                judge_failed: false,
                 range: TimeRange::Days7,
             }
         );
@@ -279,6 +295,7 @@ mod tests {
                 prompt: Some("triage".into()),
                 version: Some(3),
                 flagged: true,
+                judge_failed: false,
                 range: TimeRange::Hours24,
             }
         );
@@ -373,12 +390,54 @@ mod tests {
     }
 
     #[test]
+    fn judge_takes_fail_or_blank_and_rejects_anything_else() {
+        let judge = |v: &str| {
+            ReviewQueue::from_params(&params(&[("score", "q"), ("judge", v)]), None)
+                .map(|q| q.unwrap().judge_failed)
+        };
+        assert_eq!(judge("fail"), Ok(true));
+        assert_eq!(judge(" fail "), Ok(true));
+        assert_eq!(judge(""), Ok(false));
+        assert_eq!(judge("  "), Ok(false));
+        assert!(!queue(&[("score", "q")]).judge_failed);
+        for v in ["FAIL", "Fail", "pass", "1", "x"] {
+            assert_eq!(judge(v), Err("judge: must be fail".to_owned()), "{v}");
+        }
+        // The first value counts.
+        assert!(queue(&[("score", "q"), ("judge", "fail"), ("judge", "x")]).judge_failed);
+        // A bad range reports first.
+        assert_eq!(
+            ReviewQueue::from_params(
+                &params(&[("score", "q"), ("judge", "x"), ("range", "30d")]),
+                None
+            ),
+            Err("range: must be 1h, 6h, 24h or 7d".to_owned())
+        );
+        // Without a score or rubric nothing else is checked.
+        assert_eq!(
+            ReviewQueue::from_params(&params(&[("judge", "x")]), None),
+            Ok(None)
+        );
+        let loaded = rubrics();
+        assert!(
+            ReviewQueue::from_params(
+                &params(&[("rubric", "support"), ("judge", "fail")]),
+                Some(&loaded)
+            )
+            .unwrap()
+            .unwrap()
+            .judge_failed
+        );
+    }
+
+    #[test]
     fn the_analytics_queue_carries_the_filters() {
         let q = queue(&[
             ("score", "quality"),
             ("prompt", "triage"),
             ("version", "3"),
             ("flagged", "1"),
+            ("judge", "fail"),
             ("range", "24h"),
         ]);
         assert_eq!(
@@ -387,6 +446,7 @@ mod tests {
                 .with_prompt("triage")
                 .with_version(3)
                 .with_flagged(true)
+                .with_judge_failed(true)
         );
         assert_eq!(
             queue(&[("score", "quality")]).analytics(),
@@ -397,8 +457,13 @@ mod tests {
     #[test]
     fn the_query_string_is_ordered_encoded_and_round_trips() {
         assert_eq!(queue(&[("score", "q")]).query_string(), "score=q");
+        assert_eq!(
+            queue(&[("judge", "fail"), ("score", "q")]).query_string(),
+            "score=q&judge=fail"
+        );
         let q = queue(&[
             ("range", "1h"),
+            ("judge", "fail"),
             ("flagged", "1"),
             ("version", "12"),
             ("prompt", "team/greet"),
@@ -407,7 +472,7 @@ mod tests {
         let qs = q.query_string();
         assert_eq!(
             qs,
-            "score=a%26b%23c%20d%C3%A9&prompt=team%2Fgreet&version=12&flagged=1&range=1h"
+            "score=a%26b%23c%20d%C3%A9&prompt=team%2Fgreet&version=12&flagged=1&judge=fail&range=1h"
         );
         assert_eq!(ReviewQueue::from_params(&decode(&qs), None), Ok(Some(q)));
     }
@@ -438,6 +503,7 @@ mod tests {
                 prompt: Some("triage".into()),
                 version: Some(2),
                 flagged: true,
+                judge_failed: false,
                 range: TimeRange::Hours6,
             }
         );

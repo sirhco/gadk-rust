@@ -191,6 +191,8 @@ fn the_output_constructors() {
     let _: fn(ReviewQueue, String) -> ReviewQueue = ReviewQueue::with_prompt;
     let _: fn(ReviewQueue, u32) -> ReviewQueue = ReviewQueue::with_version;
     let _: fn(ReviewQueue, bool) -> ReviewQueue = ReviewQueue::with_flagged;
+    let _: fn(ReviewQueue, bool) -> ReviewQueue = ReviewQueue::with_judge_failed;
+    let _: bool = ReviewQueue::new(TimeRange::Days7).judge_failed;
     let _: fn(DateTime<Utc>, String) -> Cursor = Cursor::new;
     let _: fn(&str, &str) -> Result<Cursor, String> = Cursor::parse;
     let _: fn(DateTime<Utc>) -> String = at_text;
