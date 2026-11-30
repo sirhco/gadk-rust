@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.34] - 2026-11-29
+
 ### Added
 
 - `gadk-console`: the review queue filter `judge=fail` on `/review`, `/review/next` and
@@ -1215,7 +1217,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.33...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.34...HEAD
+[0.5.34]: https://github.com/sirhco/gadk-rust/compare/v0.5.33...v0.5.34
 [0.5.33]: https://github.com/sirhco/gadk-rust/compare/v0.5.32...v0.5.33
 [0.5.32]: https://github.com/sirhco/gadk-rust/compare/v0.5.31...v0.5.32
 [0.5.31]: https://github.com/sirhco/gadk-rust/compare/v0.5.30...v0.5.31
