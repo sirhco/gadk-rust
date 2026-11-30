@@ -137,6 +137,25 @@ async fn a_rubric_queue_waits_for_every_criterion() {
 }
 
 #[tokio::test]
+async fn the_judge_filter_is_sent_to_the_query() {
+    for (path, want) in [
+        ("/api/v1/review/pending?score=q&judge=fail", "true"),
+        ("/api/v1/review/pending?score=q&judge=%20fail%20", "true"),
+        ("/api/v1/review/pending?score=q&judge=", "false"),
+        ("/api/v1/review/pending?score=q", "false"),
+    ] {
+        let fake = FakeHttp::new(vec![pending_reply(vec![])]);
+        let (status, _, body) = api_get(bq_state(&fake, false), path).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert_eq!(
+            param_value(&fake.body(0), "judge_failed")["parameterValue"]["value"],
+            json!(want),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn more_than_the_cap_is_cut_to_a_hundred_and_truncated() {
     let rows = (0..101)
         .map(|i| pending_cells(&format!("{i:032x}"), ago(i), &[], 0))
@@ -169,6 +188,14 @@ async fn bad_queues_are_the_pages_400_texts_and_query_nothing() {
         (
             "/api/v1/review/pending?score=q&version=0&prompt=p",
             "version: must be a positive integer",
+        ),
+        (
+            "/api/v1/review/pending?score=q&judge=x",
+            "judge: must be fail",
+        ),
+        (
+            "/api/v1/review/pending?score=q&judge=FAIL",
+            "judge: must be fail",
         ),
         (
             "/api/v1/review/pending?score=q&version=2",
