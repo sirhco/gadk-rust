@@ -470,6 +470,18 @@ async fn list_full_names(
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CloudBackends;
 
+/// The BigQuery transcript source on `project.dataset.table`, with Application Default
+/// Credentials: the source, score sink and export source of [`CloudBackends`].
+fn bigquery_source(
+    project: &str,
+    dataset: &str,
+    table: &str,
+) -> Result<Arc<BigQueryTranscriptSource>, MonitorError> {
+    Ok(Arc::new(BigQueryTranscriptSource::new(
+        project, dataset, table,
+    )?))
+}
+
 #[async_trait::async_trait]
 impl Backends for CloudBackends {
     fn source(&self, spec: &SourceSpec) -> Result<Arc<dyn TranscriptSource>, MonitorError> {
@@ -478,9 +490,7 @@ impl Backends for CloudBackends {
                 project,
                 dataset,
                 table,
-            } => Ok(Arc::new(BigQueryTranscriptSource::new(
-                project, dataset, table,
-            )?)),
+            } => Ok(bigquery_source(project, dataset, table)?),
             SourceSpec::CloudTrace { project } => {
                 Ok(Arc::new(CloudTraceTranscriptSource::new(project)?))
             }
@@ -542,9 +552,7 @@ impl Backends for CloudBackends {
                 project,
                 dataset,
                 table,
-            } => Ok(Arc::new(BigQueryTranscriptSource::new(
-                project, dataset, table,
-            )?)),
+            } => Ok(bigquery_source(project, dataset, table)?),
             SourceSpec::CloudTrace { .. } => {
                 Err(MonitorError::Spec(WRITE_SCORES_NEEDS_BIGQUERY.into()))
             }
@@ -557,9 +565,7 @@ impl Backends for CloudBackends {
         dataset: &str,
         table: &str,
     ) -> Result<Arc<dyn ExportSource>, MonitorError> {
-        Ok(Arc::new(BigQueryTranscriptSource::new(
-            project, dataset, table,
-        )?))
+        Ok(bigquery_source(project, dataset, table)?)
     }
 
     async fn model(
