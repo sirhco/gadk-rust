@@ -63,7 +63,7 @@ set is not sent, so the console's default applies.
 | `list_users` | `/api/v1/users` | `range`, `agent` | `Vec<PricedUserRow>` |
 | `get_prompt_versions` | `/api/v1/prompts/{name}/versions` | `range` | `PromptVersions` |
 | `get_trace_scores` | `/api/v1/traces/{id}/scores` | none | `TraceScores` |
-| `list_pending_reviews` | `/api/v1/review/pending` | `score` or `rubric`, `prompt`, `version`, `flagged(bool)`, `range` | `Vec<PendingTrace>` |
+| `list_pending_reviews` | `/api/v1/review/pending` | `score` or `rubric`, `prompt`, `version`, `flagged(bool)`, `judge(bool)`, `range` | `Vec<PendingTrace>` |
 | `get_open_api` | `/api/v1/openapi.json` | none | the document as `serde_json::Value` |
 
 `range` takes a `Range` (`H1`, `H6`, `H24`, `D7`) everywhere except the usage routes, which take

@@ -191,6 +191,7 @@
           {"$ref": "#/components/parameters/Prompt"},
           {"$ref": "#/components/parameters/Version"},
           {"$ref": "#/components/parameters/Flagged"},
+          {"$ref": "#/components/parameters/Judge"},
           {"$ref": "#/components/parameters/ReviewRange"}
         ],
         "responses": {
@@ -314,6 +315,13 @@
         "required": false,
         "description": "1: only traces with an app thumbs-down. Any other value is ignored.",
         "schema": {"type": "string", "enum": ["1"]}
+      },
+      "Judge": {
+        "name": "judge",
+        "in": "query",
+        "required": false,
+        "description": "fail: only traces where at least one judge's newest score did not pass. Any other non-blank value is a 400.",
+        "schema": {"type": "string", "enum": ["fail"]}
       },
       "SessionId": {
         "name": "id",

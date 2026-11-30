@@ -295,7 +295,7 @@ async fn users_reviews_and_the_document() {
     let (base, server) = serve(vec![
         ("/api/v1/users?range=7d&agent=triage", 200, users),
         (
-            "/api/v1/review/pending?score=helpful&prompt=triage&version=2&flagged=1&range=24h",
+            "/api/v1/review/pending?score=helpful&prompt=triage&version=2&flagged=1&judge=fail&range=24h",
             200,
             pending.clone(),
         ),
@@ -318,6 +318,7 @@ async fn users_reviews_and_the_document() {
         .prompt("triage")
         .version(2)
         .flagged(true)
+        .judge(true)
         .range(Range::H24);
     let p = client.list_pending_reviews(&q).await.unwrap();
     assert_eq!(p.data[0].thumbs_down, 1);
@@ -325,7 +326,10 @@ async fn users_reviews_and_the_document() {
     assert_eq!(judge[0].name, "support/llm_judge");
     assert_eq!(judge[0].score, 4.0);
     assert!(judge[0].pass);
-    let q = ListPendingReviewsQuery::new().rubric("tone").flagged(false);
+    let q = ListPendingReviewsQuery::new()
+        .rubric("tone")
+        .flagged(false)
+        .judge(false);
     client.list_pending_reviews(&q).await.unwrap();
     let doc = client.get_open_api(&GetOpenApiQuery::new()).await.unwrap();
     assert_eq!(doc["openapi"], "3.1.0");
@@ -333,7 +337,7 @@ async fn users_reviews_and_the_document() {
         seen(&server),
         [
             "/api/v1/users?range=7d&agent=triage",
-            "/api/v1/review/pending?score=helpful&prompt=triage&version=2&flagged=1&range=24h",
+            "/api/v1/review/pending?score=helpful&prompt=triage&version=2&flagged=1&judge=fail&range=24h",
             "/api/v1/review/pending?rubric=tone",
             "/api/v1/openapi.json",
         ]

@@ -25,9 +25,9 @@ SCHEMA_KEYS = {"type", "properties", "required", "items", "$ref", "allOf", "pref
                "minItems", "format", "minimum", "default", "description"}
 PARAM_KEYS = {"name", "in", "required", "description", "schema"}
 PARAM_SCHEMA_KEYS = {"type", "enum", "format", "minimum", "default"}
-# Range enums by their wire values; any other enum is an error, except FLAG.
+# Range enums by their wire values. A single-value enum is a flag: a `bool` setter that sends
+# that value when set. Any other enum is an error.
 RANGE_ENUMS = {("1h", "6h", "24h", "7d", "30d"): "UsageRange", ("1h", "6h", "24h", "7d"): "Range"}
-FLAG = ("1",)
 RANGE_DOC = "A time window ending now."
 STRUCT_DERIVE = "#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]"
 KEYWORDS = {"as", "async", "await", "break", "const", "continue", "dyn", "else", "enum", "extern",
@@ -248,7 +248,7 @@ class Gen:
     def param(self, name, p):
         """The parameter `name` (a `components.parameters` key) as a dict: `name`, `in`,
         `description`, `rust` (setter type), `kind` (`enum`, `flag`, `string`, `date-time`,
-        `integer`)."""
+        `integer`) and, for a flag (a single-value enum), `value` (the value it sends)."""
         where = f"parameter {name}"
         check_keys(p, PARAM_KEYS, where)
         s = need(p, "schema", where)
@@ -266,8 +266,8 @@ class Gen:
             values = tuple(s["enum"])
             if t != "string" or not all(isinstance(v, str) for v in values):
                 raise GenError(f"{where}: an enum must be of strings")
-            if values == FLAG:
-                out.update(kind="flag", rust="bool")
+            if len(values) == 1:
+                out.update(kind="flag", rust="bool", value=values[0])
             elif values in RANGE_ENUMS:
                 for v in values:
                     variant(v, where)
@@ -372,7 +372,7 @@ class Gen:
                 setters.append(doc(p["description"], "    ")
                                + f"    pub fn {f}(mut self, v: bool) -> Self {{\n"
                                + f"        self.{f} = v;\n        self\n    }}\n")
-                pairs.append(f'        if self.{f} {{\n            pairs.push(("{p["name"]}", "1".to_owned()));\n        }}\n')
+                pairs.append(f'        if self.{f} {{\n            pairs.push(("{p["name"]}", "{p["value"]}".to_owned()));\n        }}\n')
                 continue
             if p["kind"] == "string":
                 arg, store = "impl Into<String>", "v.into()"

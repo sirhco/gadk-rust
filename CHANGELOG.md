@@ -7,6 +7,19 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-console`: the review queue filter `judge=fail` on `/review`, `/review/next` and
+  `GET /api/v1/review/pending`: only the pending traces where at least one judge's newest score
+  did not pass (a trace without judge scores is left out). The `/review` form has a "Judge
+  failed only" checkbox; review links, redirects and the trace page's review mode keep the
+  filter. Any other non-blank `judge` value is a 400 (`judge: must be fail`). The OpenAPI
+  document has the `Judge` parameter.
+- `gadk-analytics`: `ReviewQueue::judge_failed` and `ReviewQueue::with_judge_failed`, sent to
+  `pending` and `next_pending` as the BOOL query parameter `@judge_failed`.
+- `gadk-console-client`: `ListPendingReviewsQuery::judge(bool)`, which sends `judge=fail`. The
+  client generator treats any single-value string enum as a flag.
+
 ## [0.5.33] - 2026-11-29
 
 ### Added
