@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.33] - 2026-11-29
+
 ### Added
 
 - `gadk-memory-bigquery`: `BigQueryMemoryService`, a `MemoryService` and `EventAdder` on a
@@ -1200,7 +1202,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.32...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.33...HEAD
+[0.5.33]: https://github.com/sirhco/gadk-rust/compare/v0.5.32...v0.5.33
 [0.5.32]: https://github.com/sirhco/gadk-rust/compare/v0.5.31...v0.5.32
 [0.5.31]: https://github.com/sirhco/gadk-rust/compare/v0.5.30...v0.5.31
 [0.5.30]: https://github.com/sirhco/gadk-rust/compare/v0.5.29...v0.5.30
