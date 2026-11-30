@@ -87,8 +87,49 @@ let config = OpenApiConfig::new()
 - `query_api_key(name, value)` puts an API key in the query string, for APIs that want it there.
 - Both may be set. With neither, requests carry no credential.
 
-Credentials are static per toolset: they are not chosen from the document's `securitySchemes`,
-and there is no interactive per-user OAuth consent.
+Credentials are static per toolset: they are not chosen from the document's `securitySchemes`
+(or a Discovery document's `auth`), and there is no interactive per-user OAuth consent.
+
+## Google APIs (Discovery)
+
+Google APIs publish Discovery documents instead of OpenAPI. `OpenApiSpec` converts them:
+
+```rust,ignore
+use gadk::agent::toolset::allowed_tools_predicate;
+
+let spec = OpenApiSpec::fetch_discovery("bigquery", "v2").await?;
+let bigquery = Arc::new(OpenApiToolset::new(
+    &spec,
+    OpenApiConfig::new()
+        .prefix("bigquery")
+        .auth(gadk::auth::adc(&["https://www.googleapis.com/auth/cloud-platform"]))
+        .tool_filter(allowed_tools_predicate(&["datasets_list", "tables_list"])),
+)?);
+```
+
+- **Loading:**
+  - `fetch_discovery(api, version)` reads
+    `https://www.googleapis.com/discovery/v1/apis/{api}/{version}/rest`;
+  - `fetch_discovery_url(url)` reads any Discovery URL;
+  - `from_discovery(text)` converts a document you already have.
+
+  Downloads have the same 30 s and 10 MiB limits as `fetch`.
+- **Names:** a method's `id` without the API name (`bigquery.datasets.list` →
+  `datasets_list`). Methods are taken in key order, top-level methods first.
+- **Paths:** a `{+name}` path (one whose value contains slashes) is replaced by the method's
+  `flatPath`. Each segment is its own string argument, so BigQuery's `projectId` becomes
+  `projectsId` and Resource Manager's `projects.get` takes `projectsId` instead of
+  `name = "projects/…"`.
+- **Parameters:** method parameters keep their names; `repeated` ones are arrays. The API-wide
+  parameters (`alt`, `fields`, `key`, `prettyPrint`, `quotaUser`, …) are left out.
+- **Schemas:** `schemas` become `components.schemas`. `any` is an unconstrained schema, and
+  string `default`, `minimum` and `maximum` values become typed values.
+- **Media:** media upload and download methods are plain JSON calls.
+- **Skips:** a `{+name}` method without a `flatPath`, or a second method on the same path
+  and HTTP method, is listed by `OpenApiSpec::conversion_skipped()` and, after the
+  toolset's own skips, by `OpenApiToolset::skipped_operations()`.
+
+Large APIs make many tools, so keep only the ones the agent needs with `tool_filter`.
 
 ## Results
 

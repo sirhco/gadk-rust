@@ -7,6 +7,15 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-openapi`: Google Discovery documents. `OpenApiSpec::from_discovery`,
+  `fetch_discovery(api, version)` and `fetch_discovery_url(url)` convert a Discovery REST
+  description into an OpenAPI 3.0 spec for `OpenApiToolset`. Methods are named after their
+  `id` without the API name, `{+name}` paths use the `flatPath` segments as arguments, and
+  API-wide parameters are left out. Methods that cannot be mapped are listed by
+  `OpenApiSpec::conversion_skipped()` and `OpenApiToolset::skipped_operations()`.
+
 ## [0.5.36] - 2026-11-30
 
 ### Added
