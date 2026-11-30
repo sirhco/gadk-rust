@@ -65,8 +65,8 @@ use crate::{AnalyticsSource, SourceError, TimeRange, TraceId};
 pub const REVIEW_CAP: usize = 100;
 
 /// A review queue's filters: the traces of the last `range` with an LLM response, optionally
-/// only those that called `prompt` (at `version`) or that carry an app thumbs-down. The score
-/// names the traces wait for are passed to the queries on their own.
+/// only those that called `prompt` (at `version`), that carry an app thumbs-down or that a
+/// judge failed. The score names the traces wait for are passed to the queries on their own.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ReviewQueue {
@@ -76,6 +76,9 @@ pub struct ReviewQueue {
     pub version: Option<u32>,
     /// Only traces with an app thumbs-down.
     pub flagged: bool,
+    /// Only traces where at least one judge's newest score did not pass (a trace without judge
+    /// scores never matches).
+    pub judge_failed: bool,
     /// The window, ending at the queries' `end`.
     pub range: TimeRange,
 }
@@ -87,6 +90,7 @@ impl ReviewQueue {
             prompt: None,
             version: None,
             flagged: false,
+            judge_failed: false,
             range,
         }
     }
@@ -107,6 +111,13 @@ impl ReviewQueue {
     /// Only traces with an app thumbs-down (`true`), or every trace (`false`).
     pub fn with_flagged(mut self, flagged: bool) -> Self {
         self.flagged = flagged;
+        self
+    }
+
+    /// Only traces where at least one judge's newest score did not pass (`true`), or every
+    /// trace (`false`). A trace without judge scores never matches when the filter is on.
+    pub fn with_judge_failed(mut self, judge_failed: bool) -> Self {
+        self.judge_failed = judge_failed;
         self
     }
 }
@@ -263,7 +274,7 @@ impl AnalyticsSource {
 }
 
 /// The parameters of [`pending_sql`]: the window, the score `names` as `@names`, the queue's
-/// filters (unset filters are typed NULLs), `@limit` and, with a cursor, `@after` and
+/// filters (unset filters are typed NULLs; `@flagged` and `@judge_failed` are BOOLs), `@limit` and, with a cursor, `@after` and
 /// `@after_id`.
 fn pending_params(
     q: &ReviewQueue,
@@ -277,6 +288,11 @@ fn pending_params(
     params.push(param("prompt", "STRING", q.prompt.clone()));
     params.push(param("version", "INT64", q.version.map(|v| v.to_string())));
     params.push(param("flagged", "BOOL", Some(q.flagged.to_string())));
+    params.push(param(
+        "judge_failed",
+        "BOOL",
+        Some(q.judge_failed.to_string()),
+    ));
     params.push(param("limit", "INT64", Some(limit.to_string())));
     if let Some(c) = after {
         params.push(param("after", "TIMESTAMP", Some(ts_param(c.at))));
@@ -338,6 +354,10 @@ fn pending_row(row: &Map<String, Value>) -> Result<PendingTrace, SourceError> {
 /// - `j`: per trace, the newest `judge` row per name (by time, then `event_id`), dropped when its
 ///   value is not a number, as `ARRAY<STRUCT<name, score, pass>>` sorted by name; `pass` is
 ///   whether the comment starts with `pass:`. Judge rows never count toward `scored`.
+///
+/// The final `WHERE` keeps traces not yet `scored`; with `@flagged`, only those with a
+/// thumbs-down; with `@judge_failed`, only those with a `j.judge` item whose `pass` is false (a
+/// trace without judge scores never matches); with `@prompt`, only those whose `p` matches.
 fn pending_sql(table: &str, with_cursor: bool) -> String {
     let cursor = if with_cursor {
         "\n  AND (t.first < @after OR (t.first = @after AND t.trace_id < @after_id))"
@@ -412,6 +432,7 @@ FROM t LEFT JOIN p USING (trace_id) LEFT JOIN agg ON agg.tid = t.trace_id
   LEFT JOIN j ON j.tid = t.trace_id
 WHERE NOT IFNULL(agg.scored, FALSE)
   AND (NOT @flagged OR IFNULL(agg.thumbs_down, 0) > 0)
+  AND (NOT @judge_failed OR EXISTS (SELECT 1 FROM UNNEST(j.judge) AS s WHERE NOT s.pass))
   AND (@prompt IS NULL OR IFNULL(p.matches, FALSE)){cursor}
 ORDER BY first DESC, trace_id DESC
 LIMIT @limit"
@@ -542,6 +563,7 @@ FROM t LEFT JOIN p USING (trace_id) LEFT JOIN agg ON agg.tid = t.trace_id
   LEFT JOIN j ON j.tid = t.trace_id
 WHERE NOT IFNULL(agg.scored, FALSE)
   AND (NOT @flagged OR IFNULL(agg.thumbs_down, 0) > 0)
+  AND (NOT @judge_failed OR EXISTS (SELECT 1 FROM UNNEST(j.judge) AS s WHERE NOT s.pass))
   AND (@prompt IS NULL OR IFNULL(p.matches, FALSE))";
 
     #[test]
@@ -632,6 +654,7 @@ WHERE NOT IFNULL(agg.scored, FALSE)
             ("prompt", "STRING", json!({})),
             ("version", "INT64", json!({})),
             ("flagged", "BOOL", json!({ "value": "false" })),
+            ("judge_failed", "BOOL", json!({ "value": "false" })),
             ("limit", "INT64", json!({ "value": "101" })),
         ] {
             let p = param_value(&body, name);
@@ -656,7 +679,8 @@ WHERE NOT IFNULL(agg.scored, FALSE)
         let q = ReviewQueue::new(TimeRange::Hour1)
             .with_prompt("p' OR 1=1 --")
             .with_version(7)
-            .with_flagged(true);
+            .with_flagged(true)
+            .with_judge_failed(true);
         assert!(
             source(&fake)
                 .pending(&q, &names(&["<script>\"q\"&"]), end())
@@ -674,6 +698,10 @@ WHERE NOT IFNULL(agg.scored, FALSE)
         );
         assert_eq!(value_of(&fake, 0, "version"), json!({ "value": "7" }));
         assert_eq!(value_of(&fake, 0, "flagged"), json!({ "value": "true" }));
+        assert_eq!(
+            value_of(&fake, 0, "judge_failed"),
+            json!({ "value": "true" })
+        );
         assert_eq!(
             value_of(&fake, 0, "start"),
             json!({ "value": "2026-11-23 11:00:00.000000+00:00" })
@@ -717,6 +745,10 @@ WHERE NOT IFNULL(agg.scored, FALSE)
         );
         assert_eq!(body["maxResults"], json!(1));
         assert_eq!(value_of(&fake, 0, "limit"), json!({ "value": "1" }));
+        assert_eq!(
+            value_of(&fake, 0, "judge_failed"),
+            json!({ "value": "false" })
+        );
         assert_eq!(
             value_of(&fake, 0, "after"),
             json!({ "value": "2026-11-23 10:00:00.000001+00:00" })
@@ -853,5 +885,44 @@ WHERE NOT IFNULL(agg.scored, FALSE)
         assert_eq!(judged.judge[0].name, "m/llm_judge");
         assert_eq!(judged.judge[0].score, 5.0);
         assert!(judged.judge[0].pass);
+    }
+
+    #[test]
+    fn with_judge_failed_sets_the_filter() {
+        let q = ReviewQueue::new(TimeRange::Days7);
+        assert!(!q.judge_failed);
+        assert!(q.clone().with_judge_failed(true).judge_failed);
+        assert!(
+            !q.with_judge_failed(true)
+                .with_judge_failed(false)
+                .judge_failed
+        );
+    }
+
+    #[tokio::test]
+    async fn the_judge_failed_filter_is_a_bool_parameter_of_both_queries() {
+        let fake = FakeHttp::new(vec![pending_reply(vec![]), pending_reply(vec![])]);
+        let src = source(&fake);
+        let q = ReviewQueue::new(TimeRange::Days7).with_judge_failed(true);
+        let names = names(&["quality"]);
+        assert!(src.pending(&q, &names, end()).await.unwrap().is_empty());
+        let after = Cursor::parse("2026-11-23T10:00:00Z", TRACE).unwrap();
+        assert_eq!(
+            src.next_pending(&q, &names, end(), &after).await.unwrap(),
+            None
+        );
+        for i in 0..2 {
+            let p = param_value(&fake.body(i), "judge_failed");
+            assert_eq!(p["parameterType"]["type"], json!("BOOL"), "{i}");
+            assert_eq!(p["parameterValue"], json!({ "value": "true" }), "{i}");
+            let body = fake.body(i);
+            let sql = body["query"].as_str().unwrap();
+            assert!(
+                sql.contains(
+                    "\n  AND (NOT @judge_failed OR EXISTS (SELECT 1 FROM UNNEST(j.judge) AS s WHERE NOT s.pass))\n"
+                ),
+                "{sql}"
+            );
+        }
     }
 }
