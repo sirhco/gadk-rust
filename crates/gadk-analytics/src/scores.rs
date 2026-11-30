@@ -464,7 +464,8 @@ FROM UNNEST(@contents) AS c"
     )
 }
 
-/// The `FEEDBACK` rows of `@trace_id` or of the invocations in `@ids`, newest first (ties: the larger `event_id` first).
+/// The `FEEDBACK` rows of `@trace_id` or of the invocations in `@ids`, newest first (ties: the
+/// larger `event_id` first).
 fn trace_scores_sql(table: &str) -> String {
     format!(
         r"SELECT timestamp, JSON_VALUE(attributes, '$.source') AS source,
