@@ -113,6 +113,11 @@ Creating the connection takes BigQuery Connection Admin (`roles/bigquery.connect
 Creating the remote model takes the BigQuery Connection Admin role
 (`roles/bigquery.connectionAdmin`) on the connection and BigQuery Data Editor on the dataset.
 
+A live run on 2026-11-29 saw IAM lag. Granting the new connection's service account a role can fail
+with "Service account ... does not exist", and `CREATE MODEL` right after the grant can fail with
+"does not have the permission to access or use the endpoint". Both clear within a minute or two, so
+retry after a short wait.
+
 Then use `EmbeddingSource::BigQueryModel("PROJECT.DATASET.embedding_model".into())` and
 `with_location("US")`.
 
