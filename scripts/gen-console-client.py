@@ -267,6 +267,8 @@ class Gen:
             if t != "string" or not all(isinstance(v, str) for v in values):
                 raise GenError(f"{where}: an enum must be of strings")
             if len(values) == 1:
+                if not re.fullmatch(r"[A-Za-z0-9_-]+", values[0]):
+                    raise GenError(f"{where}: flag value {values[0]!r} must match [A-Za-z0-9_-]+")
                 out.update(kind="flag", rust="bool", value=values[0])
             elif values in RANGE_ENUMS:
                 for v in values:

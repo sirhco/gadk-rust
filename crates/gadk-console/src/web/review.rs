@@ -548,7 +548,9 @@ mod tests {
             "{body}"
         );
         assert!(
-            body.contains("score=quality&amp;judge=fail&amp;at="),
+            body.contains(&format!(
+                r#"<p><a href="/traces/{A}?score=quality&amp;judge=fail&amp;at=2026-11-16T11%3A58%3A59.999750Z">Start reviewing</a></p>"#
+            )),
             "{body}"
         );
         assert_eq!(
@@ -569,11 +571,11 @@ mod tests {
         let (status, headers, body) = get(bq_state(&fake), &next).await;
         assert_eq!(status, StatusCode::SEE_OTHER, "{body}");
         let loc = headers[LOCATION].to_str().unwrap().to_owned();
-        assert!(
-            loc.starts_with(&format!(
-                "/traces/{B}?score=quality&flagged=1&judge=fail&at="
-            )),
-            "{loc}"
+        assert_eq!(
+            loc,
+            format!(
+                "/traces/{B}?score=quality&flagged=1&judge=fail&at=2026-11-16T11%3A57%3A59.999750Z"
+            )
         );
         assert_eq!(
             param_value(&fake.body(0), "judge_failed")["parameterValue"]["value"],

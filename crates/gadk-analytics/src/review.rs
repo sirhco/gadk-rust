@@ -274,8 +274,8 @@ impl AnalyticsSource {
 }
 
 /// The parameters of [`pending_sql`]: the window, the score `names` as `@names`, the queue's
-/// filters (unset filters are typed NULLs; `@flagged` and `@judge_failed` are BOOLs), `@limit` and, with a cursor, `@after` and
-/// `@after_id`.
+/// filters (unset filters are typed NULLs; `@flagged` and `@judge_failed` are BOOLs), `@limit`
+/// and, with a cursor, `@after` and `@after_id`.
 fn pending_params(
     q: &ReviewQueue,
     names: &[String],

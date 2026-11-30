@@ -308,8 +308,7 @@ answer 404 with a note.
   without judge scores is left out; any other non-blank `judge` value is a 400,
   `judge: must be fail`) and a range (`1h`, `6h`, `24h` or `7d`, the default). Review links,
   the review bar and the score, rubric and dataset forms keep the filter. A trace is in the
-  window when it has an
-  `LLM_RESPONSE` row in it, and pending while no console score with exactly that name is on it
+  window when it has an `LLM_RESPONSE` row in it, and pending while no console score with exactly that name is on it
   (by `trace_id`, or by one of its invocations).
 - The page lists at most 100 pending traces, newest first by their first LLM response: the time,
   the trace, its prompt versions (`name@version`) and its app thumbs-down count. With more it

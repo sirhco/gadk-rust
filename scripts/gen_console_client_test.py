@@ -261,6 +261,12 @@ class ParameterTest(unittest.TestCase):
         with self.assertRaisesRegex(gen.GenError, r"parameter Mode: unsupported enum \['a', 'b'\]"):
             render(doc)
 
+    def test_a_flag_value_that_is_not_a_plain_token_is_rejected(self):
+        doc = self.doc({"Bad": query_param("bad", {"type": "string", "enum": ['a"b']})},
+                       {"/a": op("getA", ["Bad"])})
+        with self.assertRaisesRegex(gen.GenError, r"parameter Bad: flag value 'a\"b' must match"):
+            render(doc)
+
     def test_a_single_value_enum_is_a_flag_sending_that_value(self):
         doc = self.doc({
             "Flagged": query_param("flagged", {"type": "string", "enum": ["1"]}, "1: only flagged."),
