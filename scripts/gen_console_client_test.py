@@ -333,6 +333,25 @@ class ParameterTest(unittest.TestCase):
         self.assertIn("#[derive(Debug, Clone, PartialEq, Default)]\n#[non_exhaustive]\n"
                       "pub struct ListAQuery {", src)
 
+    def test_a_number_parameter_is_an_f64_setter(self):
+        doc = self.doc({
+            "PassAt": query_param("pass_at", {"type": "number", "default": 3}, "The threshold."),
+        }, {"/a": op("getA", ["PassAt"])})
+        src = render(doc)
+        self.assertIn("pub struct GetAQuery {\n    pass_at: Option<f64>,\n}\n", src)
+        self.assertIn("    /// The threshold.\n"
+                      "    pub fn pass_at(mut self, v: f64) -> Self {\n"
+                      "        self.pass_at = Some(v);\n        self\n    }\n", src)
+        self.assertIn('        if let Some(v) = &self.pass_at {\n'
+                      '            pairs.push(("pass_at", v.to_string()));\n        }\n', src)
+        self.assertIn("#[derive(Debug, Clone, PartialEq, Default)]\n#[non_exhaustive]\n"
+                      "pub struct GetAQuery {", src)
+
+    def test_an_unsupported_parameter_type_fails_naming_it(self):
+        doc = self.doc({"On": query_param("on", {"type": "boolean"})}, {"/a": op("getA", ["On"])})
+        with self.assertRaisesRegex(gen.GenError, r"parameter On: unsupported type 'boolean'"):
+            render(doc)
+
     def test_names_path_parameters_and_segments(self):
         doc = self.doc({
             "PromptName": {"name": "name", "in": "path", "required": True,
