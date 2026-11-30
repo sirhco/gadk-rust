@@ -332,7 +332,13 @@ fn feedback_table(base: &str, range: TimeRange, f: &FeedbackBody) -> Markup {
 
 /// A mean difference with two decimals, or `—`.
 fn mean_diff_text(d: Option<f64>) -> String {
-    d.map_or_else(|| "—".to_owned(), |d| format!("{d:.2}"))
+    d.map_or_else(
+        || "—".to_owned(),
+        |d| {
+            let t = format!("{d:.2}");
+            if t == "-0.00" { "0.00".to_owned() } else { t }
+        },
+    )
 }
 
 /// The Judge agreement form: hidden `range` (and `v`, `a`, `b` when set), the judge and human
@@ -738,9 +744,17 @@ pub(crate) fn render(
 
 #[cfg(test)]
 mod tests {
-    use super::render;
+    use super::{mean_diff_text, render};
     use crate::prompts::{PromptDetail, VersionRow};
     use crate::web::testutil::{CSRF, fixed_now};
+
+    /// A mean that rounds to zero renders without a minus sign.
+    #[test]
+    fn mean_diff_text_normalises_negative_zero() {
+        assert_eq!(mean_diff_text(Some(-0.001)), "0.00");
+        assert_eq!(mean_diff_text(Some(-0.5)), "-0.50");
+        assert_eq!(mean_diff_text(None), "—");
+    }
 
     /// Prompt `a b` with one version and the given labels (at v1).
     fn detail(labels: &[&str]) -> PromptDetail {

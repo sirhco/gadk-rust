@@ -427,8 +427,9 @@ impl AnalyticsSource {
     /// `[start, end)`, paired on the newest judge row and the newest console row (`bool` or
     /// `number`) of those names on each trace, written from a day before `start` up to now. The
     /// judge passes when its comment starts with `pass:`; the human passes with `true`, or with a
-    /// number at least `pass_at`; a missing or unparsable value does not pass. Differences are
-    /// judge − human.
+    /// number at least `pass_at`; a missing or unparsable value does not pass. `pass_at` should be
+    /// finite: NaN or +infinity make every number score fail, and -infinity makes every one pass.
+    /// Differences are judge − human.
     pub async fn version_agreement(
         &self,
         prompt: &str,

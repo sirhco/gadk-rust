@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Tests of the prompt-version API route.
+//! Tests of the prompt API routes: the versions, the judge agreement and the agreement score
+//! names.
 
 use std::sync::Arc;
 
