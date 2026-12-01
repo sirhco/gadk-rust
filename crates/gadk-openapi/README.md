@@ -9,7 +9,8 @@ An OpenAPI toolset for [gadk](../../README.md) agents. It turns an OpenAPI 3.0 o
 use std::sync::Arc;
 use gadk::openapi::{OpenApiConfig, OpenApiSpec, OpenApiToolset};
 
-// From a string (`text.parse()`), a file (`OpenApiSpec::from_file`) or a URL:
+// From a string (`text.parse()`), a file (`OpenApiSpec::from_file`), a URL, Google API Hub
+// (`fetch_api_hub`) or Google Application Integration (`fetch_integration`):
 let spec = OpenApiSpec::fetch("https://petstore3.swagger.io/api/v3/openapi.json").await?;
 let petstore = Arc::new(OpenApiToolset::new(
     &spec,
@@ -135,6 +136,64 @@ let bigquery = Arc::new(OpenApiToolset::new(
   toolset's own skips, by `OpenApiToolset::skipped_operations()`.
 
 Large APIs make many tools, so keep only the ones the agent needs with `tool_filter`.
+
+## Google API Hub and Application Integration
+
+Two more loaders fetch a spec from Google Cloud with your credentials:
+
+```rust,ignore
+use gadk::auth::adc;
+use gadk::openapi::{OpenApiConfig, OpenApiSpec, OpenApiToolset, RequireConfirmation};
+
+// An API registered in API Hub: an API, a version or a spec.
+let spec = OpenApiSpec::fetch_api_hub(
+    "projects/my-project/locations/us-central1/apis/petstore",
+    adc(&[]),
+)
+.await?;
+let petstore = Arc::new(OpenApiToolset::new(&spec, OpenApiConfig::new().auth(petstore_auth))?);
+
+// The API triggers of an Application Integration integration.
+let spec = OpenApiSpec::fetch_integration(
+    "my-project",
+    "us-central1",
+    "order-lookup",
+    &["api_trigger/order-lookup_API_1"],
+    adc(&[]),
+)
+.await?;
+let orders = Arc::new(OpenApiToolset::new(
+    &spec,
+    OpenApiConfig::new()
+        .auth(adc(&[]))
+        .require_confirmation(RequireConfirmation::Never),
+)?);
+```
+
+- **API Hub names:** `projects/{p}/locations/{l}/apis/{a}`, optionally followed by
+  `/versions/{v}` and then `/specs/{s}`. An API uses the first version the service lists,
+  and a version its first spec. The spec's contents are read as JSON or YAML, like
+  `text.parse()`.
+- **Integration specs:** `fetch_integration` calls
+  `https://{location}-integrations.googleapis.com/v1/projects/{p}/locations/{l}:generateOpenApiSpec`
+  for the given triggers, with the header `x-goog-user-project: {project}`. Each trigger is
+  one POST tool on the integration's execute endpoint. POST tools need confirmation unless
+  the toolset sets `require_confirmation(RequireConfirmation::Never)`. If the generated spec's
+  server URL is relative or wrong, set `OpenApiConfig::base_url`.
+- **Two sets of credentials:** the credentials passed to the loader only fetch the spec. The
+  tools use `OpenApiConfig::auth`: the API's own auth for an API Hub spec, and Google
+  credentials (`adc(&[])`, the cloud-platform scope) for an integration.
+- **IAM:**
+  - `roles/apihub.viewer` to read from API Hub;
+  - `roles/integrations.integrationViewer` (or any role with
+    `integrations.apiTriggers.generateOpenApiSpec`) to generate an integration's spec;
+  - `roles/integrations.integrationInvoker` to call it.
+- **Other endpoints:** `fetch_api_hub_at(endpoint, …)` and `fetch_integration_at(endpoint, …)`
+  take the service base URL, for a private endpoint or a test server.
+- **Errors:** a bad name or input, a missing version, spec or contents, and every HTTP failure
+  are `Error::Fetch`. The message ends with up to 512 bytes of Google's error body.
+
+Integration Connectors (a connection's entities and actions) are not supported yet.
 
 ## Results
 

@@ -7,6 +7,16 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-openapi`: specs from Google Cloud.
+  - `OpenApiSpec::fetch_api_hub(resource, credentials)` loads a spec registered in API Hub
+    (an API, a version or a spec; an API uses its first version and a version its first
+    spec).
+  - `OpenApiSpec::fetch_integration(project, location, integration, triggers, credentials)`
+    loads the spec that Application Integration generates for an integration's API triggers.
+  - `fetch_api_hub_at` and `fetch_integration_at` take another service endpoint.
+
 ### Changed
 
 - `gadk-openapi`: a failed `OpenApiSpec::fetch`, `fetch_discovery` or `fetch_discovery_url`
