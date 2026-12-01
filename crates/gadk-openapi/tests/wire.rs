@@ -366,7 +366,7 @@ async fn a_failed_or_oversized_fetch_is_an_error() {
     match OpenApiSpec::fetch(&url).await {
         Err(Error::Fetch { url: got, message }) => {
             assert_eq!(got, url);
-            assert_eq!(message, "HTTP status 404 Not Found");
+            assert_eq!(message, "HTTP status 404 Not Found: missing");
         }
         other => panic!("want Fetch, got {other:?}"),
     }
@@ -441,7 +441,7 @@ async fn a_failed_discovery_fetch_or_a_bad_api_name_is_an_error() {
     match OpenApiSpec::fetch_discovery_url(&url).await {
         Err(Error::Fetch { url: got, message }) => {
             assert_eq!(got, url);
-            assert_eq!(message, "HTTP status 404 Not Found");
+            assert_eq!(message, "HTTP status 404 Not Found: missing");
         }
         other => panic!("want Fetch, got {other:?}"),
     }
@@ -454,4 +454,445 @@ async fn a_failed_discovery_fetch_or_a_bad_api_name_is_an_error() {
             other => panic!("want Fetch, got {other:?}"),
         }
     }
+}
+
+async fn fetch_error(reply: Reply) -> String {
+    let srv = TestServer::replying(reply).await;
+    match OpenApiSpec::fetch(&format!("{}/openapi.yaml", srv.url())).await {
+        Err(Error::Fetch { message, .. }) => message,
+        other => panic!("want Fetch, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_failed_fetch_message_carries_a_trimmed_body_excerpt() {
+    let json = r#"{"error": {"status": "PERMISSION_DENIED"}}"#;
+    assert_eq!(
+        fetch_error(Reply::status(403, format!("  {json}\n"))).await,
+        format!("HTTP status 403 Forbidden: {json}")
+    );
+    assert_eq!(
+        fetch_error(Reply::status(500, " \n\t ")).await,
+        "HTTP status 500 Internal Server Error"
+    );
+    assert_eq!(
+        fetch_error(Reply::status(502, "")).await,
+        "HTTP status 502 Bad Gateway"
+    );
+    // 1 + 2 * 300 = 601 bytes; the first 512 bytes end inside an `é`, so the excerpt is
+    // the 511-byte prefix "a" + 255 × "é".
+    let long = format!("a{}", "é".repeat(300));
+    assert_eq!(
+        fetch_error(Reply::status(400, long)).await,
+        format!("HTTP status 400 Bad Request: a{}", "é".repeat(255))
+    );
+    // Bytes that are not UTF-8 end the excerpt.
+    let mut bytes = b"bad gateway ".to_vec();
+    bytes.extend_from_slice(&[0xff, 0xfe, b'x']);
+    assert_eq!(
+        fetch_error(Reply::status(502, bytes)).await,
+        "HTTP status 502 Bad Gateway: bad gateway"
+    );
+}
+
+#[tokio::test]
+async fn a_plain_fetch_sends_no_authorization_header() {
+    let srv = TestServer::replying(Reply::json(ECHO_3_1)).await;
+    OpenApiSpec::fetch(&format!("{}/openapi.json", srv.url()))
+        .await
+        .unwrap();
+    OpenApiSpec::fetch_discovery_url(&format!("{}/openapi.json", srv.url()))
+        .await
+        .ok();
+    let requests = srv.requests();
+    assert_eq!(requests.len(), 2);
+    for req in &requests {
+        assert_eq!(req.header("authorization"), None);
+    }
+}
+
+/// Standard base64 with padding (tests only; avoids a dev-dependency).
+fn b64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+const HUB_API: &str = "projects/p/locations/us-central1/apis/items";
+const HUB_VERSION: &str = "projects/p/locations/us-central1/apis/items/versions/v1";
+const HUB_SPEC: &str = "projects/p/locations/us-central1/apis/items/versions/v1/specs/oas";
+
+/// An API Hub server: the API lists `HUB_VERSION`, the version lists `HUB_SPEC`, and the
+/// spec's contents are `contents` (already base64).
+async fn api_hub_server(contents: &'static str) -> TestServer {
+    TestServer::start(move |req| async move {
+        match req.path.as_str() {
+            p if p == format!("/v1/{HUB_API}") => Reply::json(format!(
+                r#"{{"name": "{HUB_API}", "versions": ["{HUB_VERSION}"]}}"#
+            )),
+            p if p == format!("/v1/{HUB_VERSION}") => Reply::json(format!(
+                r#"{{"name": "{HUB_VERSION}", "specs": ["{HUB_SPEC}"]}}"#
+            )),
+            p if p == format!("/v1/{HUB_SPEC}:contents") => Reply::json(format!(
+                r#"{{"contents": "{contents}", "mimeType": "application/yaml"}}"#
+            )),
+            _ => Reply::status(404, "not found"),
+        }
+    })
+    .await
+}
+
+fn leaked_b64(text: &str) -> &'static str {
+    Box::leak(b64(text.as_bytes()).into_boxed_str())
+}
+
+#[tokio::test]
+async fn an_api_hub_api_walks_to_its_first_versions_first_spec() {
+    let srv = api_hub_server(leaked_b64(SPEC)).await;
+    let spec = OpenApiSpec::fetch_api_hub_at(srv.url(), HUB_API, gadk_auth::static_token("t"))
+        .await
+        .unwrap();
+    assert_eq!(spec.source_url(), None);
+    assert!(spec.document()["paths"]["/items/{id}"].is_object());
+    let requests = srv.requests();
+    let paths: Vec<&str> = requests.iter().map(|r| r.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            format!("/v1/{HUB_API}"),
+            format!("/v1/{HUB_VERSION}"),
+            format!("/v1/{HUB_SPEC}:contents"),
+        ]
+    );
+    for req in &requests {
+        assert_eq!(req.method, "GET");
+        assert_eq!(req.header("authorization"), Some("Bearer t"));
+    }
+}
+
+#[tokio::test]
+async fn an_api_hub_version_or_spec_skips_the_earlier_lookups() {
+    let srv = api_hub_server(leaked_b64(SPEC)).await;
+    OpenApiSpec::fetch_api_hub_at(srv.url(), HUB_VERSION, gadk_auth::static_token("t"))
+        .await
+        .unwrap();
+    OpenApiSpec::fetch_api_hub_at(srv.url(), HUB_SPEC, gadk_auth::static_token("t"))
+        .await
+        .unwrap();
+    let paths: Vec<String> = srv.requests().into_iter().map(|r| r.path).collect();
+    assert_eq!(
+        paths,
+        [
+            format!("/v1/{HUB_VERSION}"),
+            format!("/v1/{HUB_SPEC}:contents"),
+            format!("/v1/{HUB_SPEC}:contents"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_credentialed_spec_load_does_not_follow_redirects() {
+    let target = TestServer::replying(Reply::json("{}")).await;
+    let srv = TestServer::replying(Reply::redirect(format!("{}/x", target.url()), 302)).await;
+    let (url, message) = api_hub_error(&srv, HUB_SPEC).await;
+    assert_eq!(url, format!("{}/v1/{HUB_SPEC}:contents", srv.url()));
+    assert!(message.starts_with("HTTP status 302 Found"), "{message}");
+    assert_eq!(srv.calls(), 1);
+    assert_eq!(target.calls(), 0);
+}
+
+async fn api_hub_error(srv: &TestServer, resource: &str) -> (String, String) {
+    match OpenApiSpec::fetch_api_hub_at(srv.url(), resource, gadk_auth::static_token("t")).await {
+        Err(Error::Fetch { url, message }) => (url, message),
+        other => panic!("want Fetch, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn an_invalid_api_hub_name_sends_nothing() {
+    let srv = TestServer::replying(Reply::json("{}")).await;
+    let bad = "projects/p/locations/l/apis/a/specs/s";
+    assert_eq!(
+        api_hub_error(&srv, bad).await,
+        (
+            bad.to_string(),
+            "invalid API Hub resource name; expected projects/P/locations/L/apis/A[/versions/V[/specs/S]]"
+                .to_string()
+        )
+    );
+    assert_eq!(srv.calls(), 0);
+}
+
+#[tokio::test]
+async fn an_api_hub_api_without_versions_or_a_version_without_specs_is_an_error() {
+    for body in [
+        r#"{"versions": []}"#,
+        "{}",
+        r#"{"versions": [7]}"#,
+        "not json",
+    ] {
+        let srv = TestServer::replying(Reply::json(body)).await;
+        assert_eq!(
+            api_hub_error(&srv, HUB_API).await,
+            (
+                format!("{}/v1/{HUB_API}", srv.url()),
+                format!("API Hub API {HUB_API} has no versions")
+            ),
+            "{body}"
+        );
+    }
+    let srv = TestServer::replying(Reply::json(r#"{"specs": []}"#)).await;
+    assert_eq!(
+        api_hub_error(&srv, HUB_VERSION).await,
+        (
+            format!("{}/v1/{HUB_VERSION}", srv.url()),
+            format!("API Hub version {HUB_VERSION} has no specs")
+        )
+    );
+}
+
+#[tokio::test]
+async fn bad_api_hub_contents_are_errors() {
+    let contents_url = |srv: &TestServer| format!("{}/v1/{HUB_SPEC}:contents", srv.url());
+    for body in [
+        r#"{"contents": ""}"#,
+        r#"{"mimeType": "application/json"}"#,
+        "[]",
+    ] {
+        let srv = TestServer::replying(Reply::json(body)).await;
+        assert_eq!(
+            api_hub_error(&srv, HUB_SPEC).await,
+            (
+                contents_url(&srv),
+                format!("API Hub spec {HUB_SPEC} has no contents")
+            ),
+            "{body}"
+        );
+    }
+
+    let srv = TestServer::replying(Reply::json(r#"{"contents": "not base64!"}"#)).await;
+    let (url, message) = api_hub_error(&srv, HUB_SPEC).await;
+    assert_eq!(url, contents_url(&srv));
+    assert!(
+        message.starts_with(&format!(
+            "API Hub spec {HUB_SPEC} contents are not base64: "
+        )),
+        "{message}"
+    );
+
+    let srv = TestServer::replying(Reply::json(format!(
+        r#"{{"contents": "{}"}}"#,
+        b64(&[0xff, 0xfe])
+    )))
+    .await;
+    let (url, message) = api_hub_error(&srv, HUB_SPEC).await;
+    assert_eq!(url, contents_url(&srv));
+    assert!(
+        message.starts_with(&format!("API Hub spec {HUB_SPEC} contents are not UTF-8: ")),
+        "{message}"
+    );
+
+    let srv = api_hub_server(leaked_b64(
+        "swagger: \"2.0\"\ninfo: {title: x, version: \"1\"}\npaths: {}\n",
+    ))
+    .await;
+    match OpenApiSpec::fetch_api_hub_at(srv.url(), HUB_SPEC, gadk_auth::static_token("t")).await {
+        Err(Error::UnsupportedVersion { found }) => assert_eq!(found, "swagger 2.0"),
+        other => panic!("want UnsupportedVersion, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn an_api_hub_http_error_or_credential_failure_is_a_fetch_error() {
+    let srv = TestServer::replying(Reply::status(403, r#"{"error": "denied"}"#)).await;
+    assert_eq!(
+        api_hub_error(&srv, HUB_SPEC).await,
+        (
+            format!("{}/v1/{HUB_SPEC}:contents", srv.url()),
+            r#"HTTP status 403 Forbidden: {"error": "denied"}"#.to_string()
+        )
+    );
+
+    let failing = gadk_auth::ProviderFn::new(
+        |_cx: &gadk_auth::AuthContext| -> gadk_auth::CredentialFuture {
+            Box::pin(async { Err(gadk_auth::Error::msg("no credentials here")) })
+        },
+    )
+    .into_provider();
+    let srv = TestServer::replying(Reply::json("{}")).await;
+    match OpenApiSpec::fetch_api_hub_at(srv.url(), HUB_SPEC, failing).await {
+        Err(Error::Fetch { message, .. }) => {
+            assert!(message.contains("no credentials here"), "{message}");
+        }
+        other => panic!("want Fetch, got {other:?}"),
+    }
+    assert_eq!(srv.calls(), 0);
+}
+
+/// A generated spec with one POST operation at the integration's execute path, as
+/// `generateOpenApiSpec` returns it (as a string) in `openApiSpec`.
+const GENERATED: &str = r#"{
+  "openapi": "3.0.1",
+  "info": {"title": "orders", "version": "1"},
+  "servers": [{"url": "https://unused.example.com"}],
+  "paths": {"/v1/projects/p/locations/us-central1/integrations/orders:execute": {"post": {
+    "operationId": "orders_api_1",
+    "requestBody": {"content": {"application/json": {"schema": {"type": "object"}}}},
+    "responses": {"200": {"description": "ok"}}
+  }}}
+}"#;
+
+const TRIGGER: &str = "api_trigger/orders_API_1";
+
+#[tokio::test]
+async fn an_integration_spec_is_generated_for_its_triggers() {
+    let srv = TestServer::start(|req| async move {
+        if req.path == "/v1/projects/p/locations/us-central1:generateOpenApiSpec" {
+            Reply::json(json!({"openApiSpec": GENERATED}).to_string())
+        } else {
+            Reply::json(r#"{"executionId": "e1"}"#)
+        }
+    })
+    .await;
+    let spec = OpenApiSpec::fetch_integration_at(
+        srv.url(),
+        "p",
+        "us-central1",
+        "orders",
+        &[TRIGGER, "api_trigger/orders_API_2"],
+        gadk_auth::static_token("t"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(spec.source_url(), None);
+    let req = &srv.requests()[0];
+    assert_eq!(req.method, "POST");
+    assert_eq!(req.header("authorization"), Some("Bearer t"));
+    assert_eq!(req.header("x-goog-user-project"), Some("p"));
+    assert_eq!(req.header("content-type"), Some("application/json"));
+    assert_eq!(
+        req.json(),
+        json!({
+            "apiTriggerResources": [{
+                "integrationResource": "orders",
+                "triggerId": [TRIGGER, "api_trigger/orders_API_2"]
+            }],
+            "fileFormat": "JSON"
+        })
+    );
+
+    let set = OpenApiToolset::new(
+        &spec,
+        OpenApiConfig::new()
+            .base_url(srv.url())
+            .auth(gadk_auth::static_token("t"))
+            .require_confirmation(RequireConfirmation::Never),
+    )
+    .unwrap();
+    let run = tool(&set, "orders_api_1").await;
+    let result = call(&run, json!({"body": {}})).await.unwrap();
+    assert_eq!(result["status"], 200);
+    let executed = &srv.requests()[1];
+    assert_eq!(
+        (executed.method.as_str(), executed.path.as_str()),
+        (
+            "POST",
+            "/v1/projects/p/locations/us-central1/integrations/orders:execute"
+        )
+    );
+}
+
+async fn integration_error(
+    endpoint: &str,
+    parts: (&str, &str, &str),
+    triggers: &[&str],
+) -> (String, String) {
+    let (project, location, integration) = parts;
+    match OpenApiSpec::fetch_integration_at(
+        endpoint,
+        project,
+        location,
+        integration,
+        triggers,
+        gadk_auth::static_token("t"),
+    )
+    .await
+    {
+        Err(Error::Fetch { url, message }) => (url, message),
+        other => panic!("want Fetch, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn invalid_integration_inputs_send_nothing() {
+    let srv = TestServer::replying(Reply::json("{}")).await;
+    let message = "invalid integration request; project and integration must be non-empty without '/', location must use only a-z, 0-9 and '-', and at least one non-empty trigger is required";
+    for (parts, triggers) in [
+        (("", "l", "i"), &[TRIGGER][..]),
+        (("p", "l/x", "i"), &[TRIGGER][..]),
+        (("p", "l", ""), &[TRIGGER][..]),
+        (("p", "l", "a/b"), &[TRIGGER][..]),
+        (("p", "l", "i"), &[][..]),
+        (("p", "l", "i"), &[TRIGGER, ""][..]),
+        (("p", "", "i"), &[TRIGGER][..]),
+        (("p", "evil.example?", "i"), &[TRIGGER][..]),
+        (("p", "evil.example#", "i"), &[TRIGGER][..]),
+        (("p", "US-CENTRAL1", "i"), &[TRIGGER][..]),
+        (("p", "us central1", "i"), &[TRIGGER][..]),
+    ] {
+        let (project, location, integration) = parts;
+        assert_eq!(
+            integration_error(srv.url(), parts, triggers).await,
+            (
+                format!("projects/{project}/locations/{location}/integrations/{integration}"),
+                message.to_string()
+            ),
+            "{parts:?} {triggers:?}"
+        );
+    }
+    assert_eq!(srv.calls(), 0);
+}
+
+#[tokio::test]
+async fn a_response_without_an_open_api_spec_string_is_an_error() {
+    for body in ["{}", r#"{"openApiSpec": {"openapi": "3.0.1"}}"#, "not json"] {
+        let srv = TestServer::replying(Reply::json(body)).await;
+        assert_eq!(
+            integration_error(srv.url(), ("p", "us-central1", "orders"), &[TRIGGER]).await,
+            (
+                format!(
+                    "{}/v1/projects/p/locations/us-central1:generateOpenApiSpec",
+                    srv.url()
+                ),
+                "the response has no openApiSpec string".to_string()
+            ),
+            "{body}"
+        );
+    }
+    let srv = TestServer::replying(Reply::status(404, r#"{"error": "no such integration"}"#)).await;
+    assert_eq!(
+        integration_error(srv.url(), ("p", "us-central1", "orders"), &[TRIGGER]).await,
+        (
+            format!(
+                "{}/v1/projects/p/locations/us-central1:generateOpenApiSpec",
+                srv.url()
+            ),
+            r#"HTTP status 404 Not Found: {"error": "no such integration"}"#.to_string()
+        )
+    );
 }

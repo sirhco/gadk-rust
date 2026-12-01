@@ -7,6 +7,22 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-openapi`: specs from Google Cloud.
+  - `OpenApiSpec::fetch_api_hub(resource, credentials)` loads a spec registered in API Hub
+    (an API, a version or a spec; an API uses its first version and a version its first
+    spec).
+  - `OpenApiSpec::fetch_integration(project, location, integration, triggers, credentials)`
+    loads the spec that Application Integration generates for an integration's API triggers.
+  - `fetch_api_hub_at` and `fetch_integration_at` take another service endpoint.
+
+### Changed
+
+- `gadk-openapi`: a failed `OpenApiSpec::fetch`, `fetch_discovery` or `fetch_discovery_url`
+  with a non-2xx status now ends its `Error::Fetch` message with up to 512 bytes of the
+  response body (`HTTP status 403 Forbidden: {"error": …}`), so Google's error JSON says why.
+
 ## [0.5.37] - 2026-11-30
 
 ### Added

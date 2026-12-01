@@ -18,8 +18,10 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Duration;
 
+use gadk_auth::{AuthContext, CredentialProvider};
 use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde_json::Value;
@@ -27,6 +29,7 @@ use url::Url;
 
 use crate::discovery;
 use crate::error::Error;
+use crate::google;
 use crate::operation::SkippedOperation;
 
 /// How long [`OpenApiSpec::fetch`] waits for the whole download.
@@ -37,26 +40,79 @@ pub(crate) const FETCH_MAX_BYTES: usize = 10 * 1024 * 1024;
 /// The public Discovery service that [`OpenApiSpec::fetch_discovery`] reads from.
 const DISCOVERY_BASE: &str = "https://www.googleapis.com/discovery/v1/apis";
 
-/// Downloads `url` (30 s timeout, at most 10 MiB) and returns the UTF-8 body and the final
-/// URL. Every failure is [`Error::Fetch`].
-async fn download(url: &str) -> Result<(String, Url), Error> {
+/// How many bytes of a non-2xx response body [`send`] reads into the error message.
+const ERROR_EXCERPT_BYTES: usize = 512;
+
+/// One HTTP request made while loading a document; [`send`] runs it.
+pub(crate) struct Request<'a> {
+    /// The HTTP method.
+    pub(crate) method: reqwest::Method,
+    /// The absolute URL.
+    pub(crate) url: &'a str,
+    /// A JSON request body, sent with `Content-Type: application/json`.
+    pub(crate) json: Option<&'a Value>,
+    /// Extra request headers.
+    pub(crate) headers: &'a [(&'a str, &'a str)],
+    /// The credentials applied to the request through `gadk_auth::client`, if any.
+    pub(crate) credentials: Option<Arc<dyn CredentialProvider>>,
+}
+
+impl<'a> Request<'a> {
+    /// A GET of `url` with no body, no extra headers and no credentials.
+    pub(crate) fn get(url: &'a str) -> Self {
+        Self {
+            method: reqwest::Method::GET,
+            url,
+            json: None,
+            headers: &[],
+            credentials: None,
+        }
+    }
+}
+
+/// Sends `req` (30 s timeout, at most 10 MiB of body) and returns the UTF-8 body and the final
+/// URL after redirects. A request with `credentials` does not follow redirects, since reqwest
+/// only strips `Authorization` on a cross-host redirect and not an API key header of any name
+/// or `x-goog-user-project`; its 3xx is a non-2xx status like any other. Every failure is [`Error::Fetch`] carrying `req.url`. A non-2xx status
+/// is `HTTP status {status}`, followed by `: {excerpt}` when the response body's first 512
+/// bytes, cut to their longest valid UTF-8 prefix and trimmed, are not empty.
+pub(crate) async fn send(req: Request<'_>) -> Result<(String, Url), Error> {
+    let url = req.url;
     let fetch_error = |message: String| Error::Fetch {
         url: url.to_string(),
         message,
     };
     let parsed = Url::parse(url).map_err(|err| fetch_error(format!("invalid URL: {err}")))?;
-    let client = reqwest::Client::builder()
-        .timeout(FETCH_TIMEOUT)
-        .build()
-        .map_err(|err| fetch_error(err.to_string()))?;
-    let mut response = client
-        .get(parsed)
+    let mut base = reqwest::Client::builder().timeout(FETCH_TIMEOUT);
+    if req.credentials.is_some() {
+        base = base.redirect(reqwest::redirect::Policy::none());
+    }
+    let base = base.build().map_err(|err| fetch_error(err.to_string()))?;
+    let client: reqwest_middleware::ClientWithMiddleware = match req.credentials {
+        Some(provider) => gadk_auth::client(base, provider, AuthContext::anonymous()),
+        None => base.into(),
+    };
+    let mut builder = client.request(req.method, parsed);
+    for (name, value) in req.headers {
+        builder = builder.header(*name, *value);
+    }
+    if let Some(body) = req.json {
+        builder = builder
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_string());
+    }
+    let mut response = builder
         .send()
         .await
-        .map_err(|err| fetch_error(err.to_string()))?;
+        .map_err(|err| fetch_error(send_error_text(&err)))?;
     let status = response.status();
     if !status.is_success() {
-        return Err(fetch_error(format!("HTTP status {status}")));
+        let excerpt = error_excerpt(&mut response).await;
+        return Err(fetch_error(if excerpt.is_empty() {
+            format!("HTTP status {status}")
+        } else {
+            format!("HTTP status {status}: {excerpt}")
+        }));
     }
     let final_url = response.url().clone();
     let mut body = Vec::new();
@@ -77,12 +133,41 @@ async fn download(url: &str) -> Result<(String, Url), Error> {
     Ok((text, final_url))
 }
 
+/// The first [`ERROR_EXCERPT_BYTES`] bytes of `response`'s body, cut to their longest valid
+/// UTF-8 prefix and trimmed. A body that cannot be read gives what was read before the failure.
+async fn error_excerpt(response: &mut reqwest::Response) -> String {
+    let mut bytes = Vec::new();
+    while bytes.len() < ERROR_EXCERPT_BYTES {
+        match response.chunk().await {
+            Ok(Some(chunk)) => bytes.extend_from_slice(&chunk),
+            Ok(None) | Err(_) => break,
+        }
+    }
+    bytes.truncate(ERROR_EXCERPT_BYTES);
+    let valid = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(err) => std::str::from_utf8(&bytes[..err.valid_up_to()]).unwrap_or_default(),
+    };
+    valid.trim().to_string()
+}
+
+/// The text of a failed send. A middleware error (such as a credential that could not be
+/// resolved) shows its whole cause chain; a transport error shows as reqwest prints it.
+fn send_error_text(err: &reqwest_middleware::Error) -> String {
+    match err {
+        reqwest_middleware::Error::Middleware(err) => format!("{err:#}"),
+        reqwest_middleware::Error::Reqwest(err) => err.to_string(),
+    }
+}
+
 /// An OpenAPI 3.0 or 3.1 document, parsed from JSON or YAML.
 ///
 /// Build it with [`str::parse`] (through [`FromStr`]), [`from_file`](OpenApiSpec::from_file),
 /// [`fetch`](OpenApiSpec::fetch), [`from_discovery`](OpenApiSpec::from_discovery),
-/// [`fetch_discovery`](OpenApiSpec::fetch_discovery) or
-/// [`fetch_discovery_url`](OpenApiSpec::fetch_discovery_url), then turn it into tools with
+/// [`fetch_discovery`](OpenApiSpec::fetch_discovery),
+/// [`fetch_discovery_url`](OpenApiSpec::fetch_discovery_url),
+/// [`fetch_api_hub`](OpenApiSpec::fetch_api_hub) or
+/// [`fetch_integration`](OpenApiSpec::fetch_integration), then turn it into tools with
 /// `OpenApiToolset::new`.
 #[derive(Debug, Clone)]
 pub struct OpenApiSpec {
@@ -116,9 +201,10 @@ impl OpenApiSpec {
 
     /// Downloads the document at `url` (30 s timeout, at most 10 MiB) and parses it as
     /// [`FromStr`] does. A non-2xx status, a transport failure or a larger body is
-    /// [`Error::Fetch`]. The URL is kept as the base for a relative server URL.
+    /// [`Error::Fetch`]. A non-2xx message ends with up to 512 bytes of the response body.
+    /// The URL is kept as the base for a relative server URL.
     pub async fn fetch(url: &str) -> Result<Self, Error> {
-        let (text, final_url) = download(url).await?;
+        let (text, final_url) = send(Request::get(url)).await?;
         Self::parse(&text, Some(final_url))
     }
 
@@ -127,7 +213,7 @@ impl OpenApiSpec {
     /// [`from_discovery`](OpenApiSpec::from_discovery) does.
     /// [`source_url`](OpenApiSpec::source_url) is the final URL, after redirects.
     pub async fn fetch_discovery_url(url: &str) -> Result<Self, Error> {
-        let (text, final_url) = download(url).await?;
+        let (text, final_url) = send(Request::get(url)).await?;
         Self::discovery(&text, Some(final_url))
     }
 
@@ -151,6 +237,98 @@ impl OpenApiSpec {
             });
         }
         Self::fetch_discovery_url(&format!("{DISCOVERY_BASE}/{api}/{version}/rest")).await
+    }
+
+    /// Loads a spec registered in Google API Hub, from `https://apihub.googleapis.com`.
+    ///
+    /// `resource` is `projects/{p}/locations/{l}/apis/{a}`, optionally followed by
+    /// `/versions/{v}` and then `/specs/{s}`. An API resolves to the first version the service
+    /// lists, and a version to its first spec. The spec's `:contents` are base64-decoded and
+    /// parsed as [`FromStr`] does; their MIME type is ignored. Every request carries
+    /// `credentials` (for example `gadk_auth::adc(&[])`, which needs
+    /// `roles/apihub.viewer`). These credentials only fetch the spec; the tools' own
+    /// credentials go in `OpenApiConfig::auth`.
+    ///
+    /// Any other name, an API with no versions, a version with no specs, empty or undecodable
+    /// contents, and every download failure are [`Error::Fetch`]; the requests do not follow
+    /// redirects, so a 3xx is a download failure too. Contents that do not parse are
+    /// [`Error::Parse`], and an unsupported document is [`Error::UnsupportedVersion`].
+    /// [`source_url`](OpenApiSpec::source_url) is `None`.
+    pub async fn fetch_api_hub(
+        resource: &str,
+        credentials: Arc<dyn CredentialProvider>,
+    ) -> Result<Self, Error> {
+        Self::fetch_api_hub_at(google::API_HUB_ENDPOINT, resource, credentials).await
+    }
+
+    /// [`fetch_api_hub`](OpenApiSpec::fetch_api_hub) against the API Hub service at `endpoint`
+    /// (a base URL such as `https://apihub.googleapis.com`, for a private endpoint or a test
+    /// server).
+    pub async fn fetch_api_hub_at(
+        endpoint: &str,
+        resource: &str,
+        credentials: Arc<dyn CredentialProvider>,
+    ) -> Result<Self, Error> {
+        let text = google::api_hub(endpoint, resource, credentials).await?;
+        Self::parse(&text, None)
+    }
+
+    /// Loads the OpenAPI spec that Google Application Integration generates for the API
+    /// `triggers` (such as `api_trigger/orders_API_1`) of `integration`, from
+    /// `https://{location}-integrations.googleapis.com`.
+    ///
+    /// The request carries `credentials` (for example `gadk_auth::adc(&[])`) and the header
+    /// `x-goog-user-project: {project}`. The tools call the integration's execute endpoint,
+    /// so give the toolset Google credentials too:
+    /// `OpenApiConfig::new().auth(gadk_auth::adc(&[]))`. The operations are POSTs, which need
+    /// confirmation unless the toolset sets `require_confirmation(RequireConfirmation::Never)`.
+    ///
+    /// An empty `project` or `integration`, or one containing `/`, a `location` that is empty
+    /// or uses anything but ASCII `a-z`, `0-9` and `-`, an empty `triggers` or an empty
+    /// trigger, a response without an `openApiSpec` string, and every download failure are
+    /// [`Error::Fetch`]; nothing is sent for invalid inputs, and the request does not follow
+    /// redirects, so a 3xx is a download failure too. Spec text that does not parse is
+    /// [`Error::Parse`], and an unsupported document is [`Error::UnsupportedVersion`].
+    /// [`source_url`](OpenApiSpec::source_url) is `None`.
+    pub async fn fetch_integration(
+        project: &str,
+        location: &str,
+        integration: &str,
+        triggers: &[&str],
+        credentials: Arc<dyn CredentialProvider>,
+    ) -> Result<Self, Error> {
+        let endpoint = google::integrations_endpoint(location);
+        Self::fetch_integration_at(
+            &endpoint,
+            project,
+            location,
+            integration,
+            triggers,
+            credentials,
+        )
+        .await
+    }
+
+    /// [`fetch_integration`](OpenApiSpec::fetch_integration) against the Application
+    /// Integration service at `endpoint` (a base URL, for a private endpoint or a test server).
+    pub async fn fetch_integration_at(
+        endpoint: &str,
+        project: &str,
+        location: &str,
+        integration: &str,
+        triggers: &[&str],
+        credentials: Arc<dyn CredentialProvider>,
+    ) -> Result<Self, Error> {
+        let text = google::integration(
+            endpoint,
+            project,
+            location,
+            integration,
+            triggers,
+            credentials,
+        )
+        .await?;
+        Self::parse(&text, None)
     }
 
     /// The whole document as JSON.
