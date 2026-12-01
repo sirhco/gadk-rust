@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.38] - 2026-12-01
+
 ### Added
 
 - `gadk-openapi`: specs from Google Cloud.
@@ -16,6 +18,8 @@ the public API.
   - `OpenApiSpec::fetch_integration(project, location, integration, triggers, credentials)`
     loads the spec that Application Integration generates for an integration's API triggers.
   - `fetch_api_hub_at` and `fetch_integration_at` take another service endpoint.
+  - These loaders send credentials, so they do not follow redirects, and `fetch_integration`
+    accepts only `a-z`, `0-9` and `-` in `location` (it becomes part of the host name).
 
 ### Changed
 
@@ -1284,7 +1288,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.37...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.38...HEAD
+[0.5.38]: https://github.com/sirhco/gadk-rust/compare/v0.5.37...v0.5.38
 [0.5.37]: https://github.com/sirhco/gadk-rust/compare/v0.5.36...v0.5.37
 [0.5.36]: https://github.com/sirhco/gadk-rust/compare/v0.5.35...v0.5.36
 [0.5.35]: https://github.com/sirhco/gadk-rust/compare/v0.5.34...v0.5.35
