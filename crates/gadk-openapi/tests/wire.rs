@@ -366,7 +366,7 @@ async fn a_failed_or_oversized_fetch_is_an_error() {
     match OpenApiSpec::fetch(&url).await {
         Err(Error::Fetch { url: got, message }) => {
             assert_eq!(got, url);
-            assert_eq!(message, "HTTP status 404 Not Found");
+            assert_eq!(message, "HTTP status 404 Not Found: missing");
         }
         other => panic!("want Fetch, got {other:?}"),
     }
@@ -441,7 +441,7 @@ async fn a_failed_discovery_fetch_or_a_bad_api_name_is_an_error() {
     match OpenApiSpec::fetch_discovery_url(&url).await {
         Err(Error::Fetch { url: got, message }) => {
             assert_eq!(got, url);
-            assert_eq!(message, "HTTP status 404 Not Found");
+            assert_eq!(message, "HTTP status 404 Not Found: missing");
         }
         other => panic!("want Fetch, got {other:?}"),
     }
@@ -453,5 +453,60 @@ async fn a_failed_discovery_fetch_or_a_bad_api_name_is_an_error() {
             }
             other => panic!("want Fetch, got {other:?}"),
         }
+    }
+}
+
+async fn fetch_error(reply: Reply) -> String {
+    let srv = TestServer::replying(reply).await;
+    match OpenApiSpec::fetch(&format!("{}/openapi.yaml", srv.url())).await {
+        Err(Error::Fetch { message, .. }) => message,
+        other => panic!("want Fetch, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_failed_fetch_message_carries_a_trimmed_body_excerpt() {
+    let json = r#"{"error": {"status": "PERMISSION_DENIED"}}"#;
+    assert_eq!(
+        fetch_error(Reply::status(403, format!("  {json}\n"))).await,
+        format!("HTTP status 403 Forbidden: {json}")
+    );
+    assert_eq!(
+        fetch_error(Reply::status(500, " \n\t ")).await,
+        "HTTP status 500 Internal Server Error"
+    );
+    assert_eq!(
+        fetch_error(Reply::status(502, "")).await,
+        "HTTP status 502 Bad Gateway"
+    );
+    // 1 + 2 * 300 = 601 bytes; the first 512 bytes end inside an `é`, so the excerpt is
+    // the 511-byte prefix "a" + 255 × "é".
+    let long = format!("a{}", "é".repeat(300));
+    assert_eq!(
+        fetch_error(Reply::status(400, long)).await,
+        format!("HTTP status 400 Bad Request: a{}", "é".repeat(255))
+    );
+    // Bytes that are not UTF-8 end the excerpt.
+    let mut bytes = b"bad gateway ".to_vec();
+    bytes.extend_from_slice(&[0xff, 0xfe, b'x']);
+    assert_eq!(
+        fetch_error(Reply::status(502, bytes)).await,
+        "HTTP status 502 Bad Gateway: bad gateway"
+    );
+}
+
+#[tokio::test]
+async fn a_plain_fetch_sends_no_authorization_header() {
+    let srv = TestServer::replying(Reply::json(ECHO_3_1)).await;
+    OpenApiSpec::fetch(&format!("{}/openapi.json", srv.url()))
+        .await
+        .unwrap();
+    OpenApiSpec::fetch_discovery_url(&format!("{}/openapi.json", srv.url()))
+        .await
+        .ok();
+    let requests = srv.requests();
+    assert_eq!(requests.len(), 2);
+    for req in &requests {
+        assert_eq!(req.header("authorization"), None);
     }
 }

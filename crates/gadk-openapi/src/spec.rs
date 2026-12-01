@@ -18,8 +18,10 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Duration;
 
+use gadk_auth::{AuthContext, CredentialProvider};
 use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde_json::Value;
@@ -37,26 +39,79 @@ pub(crate) const FETCH_MAX_BYTES: usize = 10 * 1024 * 1024;
 /// The public Discovery service that [`OpenApiSpec::fetch_discovery`] reads from.
 const DISCOVERY_BASE: &str = "https://www.googleapis.com/discovery/v1/apis";
 
-/// Downloads `url` (30 s timeout, at most 10 MiB) and returns the UTF-8 body and the final
-/// URL. Every failure is [`Error::Fetch`].
-async fn download(url: &str) -> Result<(String, Url), Error> {
+/// How many bytes of a non-2xx response body [`send`] reads into the error message.
+const ERROR_EXCERPT_BYTES: usize = 512;
+
+/// One HTTP request made while loading a document; [`send`] runs it.
+pub(crate) struct Request<'a> {
+    /// The HTTP method.
+    pub(crate) method: reqwest::Method,
+    /// The absolute URL.
+    pub(crate) url: &'a str,
+    /// A JSON request body, sent with `Content-Type: application/json`.
+    #[allow(dead_code)] // Used by the API Hub and Application Integration spec sources.
+    pub(crate) json: Option<&'a Value>,
+    /// Extra request headers.
+    #[allow(dead_code)] // Used by the API Hub and Application Integration spec sources.
+    pub(crate) headers: &'a [(&'a str, &'a str)],
+    /// The credentials applied to the request through `gadk_auth::client`, if any.
+    #[allow(dead_code)] // Used by the API Hub and Application Integration spec sources.
+    pub(crate) credentials: Option<Arc<dyn CredentialProvider>>,
+}
+
+impl<'a> Request<'a> {
+    /// A GET of `url` with no body, no extra headers and no credentials.
+    pub(crate) fn get(url: &'a str) -> Self {
+        Self {
+            method: reqwest::Method::GET,
+            url,
+            json: None,
+            headers: &[],
+            credentials: None,
+        }
+    }
+}
+
+/// Sends `req` (30 s timeout, at most 10 MiB of body) and returns the UTF-8 body and the final
+/// URL after redirects. Every failure is [`Error::Fetch`] carrying `req.url`. A non-2xx status
+/// is `HTTP status {status}`, followed by `: {excerpt}` when the response body's first 512
+/// bytes, cut to their longest valid UTF-8 prefix and trimmed, are not empty.
+pub(crate) async fn send(req: Request<'_>) -> Result<(String, Url), Error> {
+    let url = req.url;
     let fetch_error = |message: String| Error::Fetch {
         url: url.to_string(),
         message,
     };
     let parsed = Url::parse(url).map_err(|err| fetch_error(format!("invalid URL: {err}")))?;
-    let client = reqwest::Client::builder()
+    let base = reqwest::Client::builder()
         .timeout(FETCH_TIMEOUT)
         .build()
         .map_err(|err| fetch_error(err.to_string()))?;
-    let mut response = client
-        .get(parsed)
+    let client: reqwest_middleware::ClientWithMiddleware = match req.credentials {
+        Some(provider) => gadk_auth::client(base, provider, AuthContext::anonymous()),
+        None => base.into(),
+    };
+    let mut builder = client.request(req.method, parsed);
+    for (name, value) in req.headers {
+        builder = builder.header(*name, *value);
+    }
+    if let Some(body) = req.json {
+        builder = builder
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_string());
+    }
+    let mut response = builder
         .send()
         .await
-        .map_err(|err| fetch_error(err.to_string()))?;
+        .map_err(|err| fetch_error(send_error_text(&err)))?;
     let status = response.status();
     if !status.is_success() {
-        return Err(fetch_error(format!("HTTP status {status}")));
+        let excerpt = error_excerpt(&mut response).await;
+        return Err(fetch_error(if excerpt.is_empty() {
+            format!("HTTP status {status}")
+        } else {
+            format!("HTTP status {status}: {excerpt}")
+        }));
     }
     let final_url = response.url().clone();
     let mut body = Vec::new();
@@ -75,6 +130,33 @@ async fn download(url: &str) -> Result<(String, Url), Error> {
     let text = String::from_utf8(body)
         .map_err(|err| fetch_error(format!("the document is not UTF-8: {err}")))?;
     Ok((text, final_url))
+}
+
+/// The first [`ERROR_EXCERPT_BYTES`] bytes of `response`'s body, cut to their longest valid
+/// UTF-8 prefix and trimmed. A body that cannot be read gives what was read before the failure.
+async fn error_excerpt(response: &mut reqwest::Response) -> String {
+    let mut bytes = Vec::new();
+    while bytes.len() < ERROR_EXCERPT_BYTES {
+        match response.chunk().await {
+            Ok(Some(chunk)) => bytes.extend_from_slice(&chunk),
+            Ok(None) | Err(_) => break,
+        }
+    }
+    bytes.truncate(ERROR_EXCERPT_BYTES);
+    let valid = match std::str::from_utf8(&bytes) {
+        Ok(text) => text,
+        Err(err) => std::str::from_utf8(&bytes[..err.valid_up_to()]).unwrap_or_default(),
+    };
+    valid.trim().to_string()
+}
+
+/// The text of a failed send. A middleware error (such as a credential that could not be
+/// resolved) shows its whole cause chain; a transport error shows as reqwest prints it.
+fn send_error_text(err: &reqwest_middleware::Error) -> String {
+    match err {
+        reqwest_middleware::Error::Middleware(err) => format!("{err:#}"),
+        reqwest_middleware::Error::Reqwest(err) => err.to_string(),
+    }
 }
 
 /// An OpenAPI 3.0 or 3.1 document, parsed from JSON or YAML.
@@ -116,9 +198,10 @@ impl OpenApiSpec {
 
     /// Downloads the document at `url` (30 s timeout, at most 10 MiB) and parses it as
     /// [`FromStr`] does. A non-2xx status, a transport failure or a larger body is
-    /// [`Error::Fetch`]. The URL is kept as the base for a relative server URL.
+    /// [`Error::Fetch`]. A non-2xx message ends with up to 512 bytes of the response body.
+    /// The URL is kept as the base for a relative server URL.
     pub async fn fetch(url: &str) -> Result<Self, Error> {
-        let (text, final_url) = download(url).await?;
+        let (text, final_url) = send(Request::get(url)).await?;
         Self::parse(&text, Some(final_url))
     }
 
@@ -127,7 +210,7 @@ impl OpenApiSpec {
     /// [`from_discovery`](OpenApiSpec::from_discovery) does.
     /// [`source_url`](OpenApiSpec::source_url) is the final URL, after redirects.
     pub async fn fetch_discovery_url(url: &str) -> Result<Self, Error> {
-        let (text, final_url) = download(url).await?;
+        let (text, final_url) = send(Request::get(url)).await?;
         Self::discovery(&text, Some(final_url))
     }
 

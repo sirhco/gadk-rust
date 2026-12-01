@@ -7,6 +7,12 @@ the public API.
 
 ## [Unreleased]
 
+### Changed
+
+- `gadk-openapi`: a failed `OpenApiSpec::fetch`, `fetch_discovery` or `fetch_discovery_url`
+  with a non-2xx status now ends its `Error::Fetch` message with up to 512 bytes of the
+  response body (`HTTP status 403 Forbidden: {"error": …}`), so Google's error JSON says why.
+
 ## [0.5.37] - 2026-11-30
 
 ### Added
