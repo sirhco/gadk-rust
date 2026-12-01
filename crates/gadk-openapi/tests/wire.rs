@@ -380,3 +380,78 @@ async fn a_failed_or_oversized_fetch_is_an_error() {
         other => panic!("want Fetch, got {other:?}"),
     }
 }
+
+const DISCOVERY: &str = r#"{
+  "kind": "discovery#restDescription", "name": "things", "version": "v1",
+  "rootUrl": "https://unused.example.com/", "servicePath": "things/v1/",
+  "resources": {"projects": {"resources": {"locations": {"resources": {"things": {
+    "methods": {"list": {
+      "id": "things.projects.locations.things.list",
+      "path": "v1/{+parent}/things",
+      "flatPath": "v1/projects/{projectsId}/locations/{locationsId}/things",
+      "httpMethod": "GET",
+      "parameters": {
+        "parent": {"type": "string", "location": "path", "required": true},
+        "pageSize": {"type": "integer", "location": "query"}
+      }
+    }}
+  }}}}}}
+}"#;
+
+#[tokio::test]
+async fn a_fetched_discovery_document_builds_flat_path_requests() {
+    let srv = TestServer::start(|req| async move {
+        if req.path == "/discovery/things/v1/rest" {
+            Reply::json(DISCOVERY)
+        } else {
+            Reply::json(r#"{"things": []}"#)
+        }
+    })
+    .await;
+    let url = format!("{}/discovery/things/v1/rest", srv.url());
+    let spec = OpenApiSpec::fetch_discovery_url(&url).await.unwrap();
+    assert_eq!(spec.source_url(), Some(url.as_str()));
+    let set = OpenApiToolset::new(
+        &spec,
+        OpenApiConfig::new()
+            .base_url(srv.url())
+            .require_confirmation(RequireConfirmation::Never),
+    )
+    .unwrap();
+    let list = tool(&set, "projects_locations_things_list").await;
+    let result = call(
+        &list,
+        json!({"projectsId": "p1", "locationsId": "l1", "pageSize": 5}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["status"], 200);
+    let req = &srv.requests()[1];
+    assert_eq!(
+        (req.method.as_str(), req.path.as_str()),
+        ("GET", "/v1/projects/p1/locations/l1/things")
+    );
+    assert_eq!(req.query.as_deref(), Some("pageSize=5"));
+}
+
+#[tokio::test]
+async fn a_failed_discovery_fetch_or_a_bad_api_name_is_an_error() {
+    let srv = TestServer::replying(Reply::status(404, "missing")).await;
+    let url = format!("{}/discovery/x/v1/rest", srv.url());
+    match OpenApiSpec::fetch_discovery_url(&url).await {
+        Err(Error::Fetch { url: got, message }) => {
+            assert_eq!(got, url);
+            assert_eq!(message, "HTTP status 404 Not Found");
+        }
+        other => panic!("want Fetch, got {other:?}"),
+    }
+    for (api, version) in [("bad/api", "v1"), ("", "v1"), ("bigquery", "v2?x")] {
+        match OpenApiSpec::fetch_discovery(api, version).await {
+            Err(Error::Fetch { url, message }) => {
+                assert_eq!(url, format!("{api}/{version}"));
+                assert_eq!(message, "invalid API name or version");
+            }
+            other => panic!("want Fetch, got {other:?}"),
+        }
+    }
+}

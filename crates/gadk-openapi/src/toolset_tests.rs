@@ -239,3 +239,54 @@ paths:
     );
     assert_eq!(names(&toolset).await, ["forget_me"]);
 }
+
+#[tokio::test]
+async fn a_discovery_spec_becomes_tools_and_lists_both_kinds_of_skip() {
+    let text = crate::discovery::tests::things().to_string();
+    let spec = OpenApiSpec::from_discovery(&text).unwrap();
+    let toolset = OpenApiToolset::new(&spec, OpenApiConfig::new()).unwrap();
+    assert_eq!(
+        names(&toolset).await,
+        [
+            "ping",
+            "projects_get",
+            "projects_things_delete",
+            "projects_things_insert",
+            "projects_things_list",
+            "zones_fetch"
+        ]
+    );
+    assert_eq!(
+        toolset.skipped_operations(),
+        [
+            SkippedOperation::new(
+                "POST",
+                "/zones/{zone}/upload",
+                "parameter data has unsupported location \"form\""
+            ),
+            SkippedOperation::new(
+                "GET",
+                "/zones/{zone}",
+                "same path and method as zones.fetch"
+            ),
+            SkippedOperation::new(
+                "POST",
+                "/v1/{+zone}:move",
+                "reserved expansion path without flatPath"
+            ),
+        ]
+    );
+    let ctx = Context::builder().build();
+    let tools = toolset.tools(&ctx).await.unwrap();
+    let get = tools.iter().find(|t| t.name() == "projects_get").unwrap();
+    let schema = get.declaration().unwrap().parameters_json_schema.unwrap();
+    let mut keys: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["projectsId", "view"]);
+    assert_eq!(schema["required"], json!(["projectsId"]));
+    assert_eq!(
+        schema["properties"]["projectsId"]["description"],
+        "The `{projectsId}` segment of `v1/projects/{projectsId}`."
+    );
+    assert!(petstore().conversion_skipped().is_empty());
+}

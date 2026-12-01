@@ -44,6 +44,7 @@
 //! choosing credentials from `securitySchemes`, response schemas and streaming responses.
 
 mod config;
+mod discovery;
 mod error;
 mod operation;
 mod request;
