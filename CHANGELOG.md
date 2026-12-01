@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.37] - 2026-11-30
+
 ### Added
 
 - `gadk-openapi`: Google Discovery documents. `OpenApiSpec::from_discovery`,
@@ -15,8 +17,7 @@ the public API.
   `id` without the API name, `{+name}` paths use the `flatPath` segments as arguments, and
   API-wide parameters are left out. Methods that cannot be mapped (no or an unsupported
   `httpMethod`, a `{+name}` path without a `flatPath`, or a duplicate path and HTTP method)
-  are listed by
-  `OpenApiSpec::conversion_skipped()` and `OpenApiToolset::skipped_operations()`.
+  are listed by `OpenApiSpec::conversion_skipped()` and `OpenApiToolset::skipped_operations()`.
 
 ## [0.5.36] - 2026-11-30
 
@@ -1267,7 +1268,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.36...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.37...HEAD
+[0.5.37]: https://github.com/sirhco/gadk-rust/compare/v0.5.36...v0.5.37
 [0.5.36]: https://github.com/sirhco/gadk-rust/compare/v0.5.35...v0.5.36
 [0.5.35]: https://github.com/sirhco/gadk-rust/compare/v0.5.34...v0.5.35
 [0.5.34]: https://github.com/sirhco/gadk-rust/compare/v0.5.33...v0.5.34
