@@ -38,6 +38,7 @@ pub mod credential;
 pub mod error;
 #[cfg(feature = "gcp")]
 pub mod gcp;
+pub mod oauth2_user;
 pub mod provider;
 pub mod providers;
 pub mod store;
@@ -56,6 +57,7 @@ pub use credential::{
 };
 pub use error::{ConsentRequiredError, Error, SharedError, find_consent};
 pub use gadk_agent::Identity;
+pub use oauth2_user::{OAuth2UserProvider, OAuth2UserProviderBuilder, UserToken};
 pub use provider::{
     AuthContext, CredentialFuture, CredentialProvider, ProviderFn, RefreshingProvider,
 };

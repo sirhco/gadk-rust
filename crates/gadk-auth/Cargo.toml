@@ -36,6 +36,8 @@ base64 = { workspace = true }
 parking_lot = { workspace = true }
 regex = { workspace = true }
 sha2 = { workspace = true }
+url = { workspace = true }
+rand = { workspace = true }
 google-cloud-auth = { workspace = true, features = ["idtoken"] }
 
 [dev-dependencies]
