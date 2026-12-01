@@ -24,7 +24,7 @@ use crate::resolve;
 use crate::spec::OpenApiSpec;
 
 /// The operation keys of a path item, in the order OpenAPI lists them.
-const METHODS: [&str; 7] = ["get", "put", "post", "delete", "patch", "head", "options"];
+pub(crate) const METHODS: [&str; 7] = ["get", "put", "post", "delete", "patch", "head", "options"];
 
 /// The longest tool name, in bytes.
 pub(crate) const MAX_NAME_BYTES: usize = 64;

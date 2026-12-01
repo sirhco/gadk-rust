@@ -125,6 +125,7 @@ impl OpenApiSpec {
     /// Downloads the Discovery document at `url` with the same limits and errors as
     /// [`fetch`](OpenApiSpec::fetch), then converts it as
     /// [`from_discovery`](OpenApiSpec::from_discovery) does.
+    /// [`source_url`](OpenApiSpec::source_url) is the final URL, after redirects.
     pub async fn fetch_discovery_url(url: &str) -> Result<Self, Error> {
         let (text, final_url) = download(url).await?;
         Self::discovery(&text, Some(final_url))
@@ -216,8 +217,9 @@ impl OpenApiSpec {
     /// (`bigquery.datasets.list` → tool `datasets_list`). A `{+name}` path is replaced by the
     /// method's `flatPath`, so each segment (`projectsId`) is its own argument. The API-wide
     /// parameters (`alt`, `fields`, `key`, …) are left out, and media upload and download
-    /// methods are plain JSON calls. Methods that cannot be mapped are listed by
-    /// [`conversion_skipped`](OpenApiSpec::conversion_skipped).
+    /// methods are plain JSON calls. Methods that cannot be mapped (no or an unsupported
+    /// `httpMethod`, a `{+name}` path without a `flatPath`, or a duplicate path and HTTP
+    /// method) are listed by [`conversion_skipped`](OpenApiSpec::conversion_skipped).
     ///
     /// Text that is not JSON is [`Error::Parse`] (`invalid JSON: …`), and so is JSON that is not
     /// a Discovery REST description (`not a Google Discovery REST description`).
@@ -225,8 +227,10 @@ impl OpenApiSpec {
         Self::discovery(text, None)
     }
 
-    /// The Discovery methods that did not become operations, and why: a `{+name}` path without
-    /// a `flatPath`, or a second method on the same path and HTTP method. Empty for a spec not
+    /// The Discovery methods that did not become operations, and why: no `httpMethod`
+    /// (method `*`), an `httpMethod` other than GET, PUT, POST, DELETE, PATCH, HEAD and
+    /// OPTIONS, a `{+name}` path without a `flatPath`, or a second method on the same path and
+    /// HTTP method. Empty for a spec not
     /// built from a Discovery document. `OpenApiToolset::skipped_operations` includes them.
     pub fn conversion_skipped(&self) -> &[SkippedOperation] {
         &self.conversion_skipped

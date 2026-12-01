@@ -363,3 +363,61 @@ fn schemas_and_bodies_convert() {
         json!({"200": {"description": "OK"}})
     );
 }
+
+#[test]
+fn methods_with_no_or_an_unsupported_http_method_are_skipped() {
+    let mut doc = things();
+    doc["methods"]["ping"]
+        .as_object_mut()
+        .unwrap()
+        .remove("httpMethod");
+    doc["resources"]["zones"]["methods"]["move"]["httpMethod"] = json!("Connect");
+    doc["resources"]["zones"]["methods"]["upload"]["httpMethod"] = json!("trace");
+    doc["resources"]["projects"]["methods"]["get"]["httpMethod"] = json!("get");
+    let c = convert(&doc).unwrap();
+    assert_eq!(
+        c.skipped,
+        vec![
+            SkippedOperation::new("*", "/ping", "no httpMethod"),
+            SkippedOperation::new(
+                "GET",
+                "/zones/{zone}",
+                "same path and method as zones.fetch"
+            ),
+            SkippedOperation::new(
+                "CONNECT",
+                "/v1/{+zone}:move",
+                "unsupported HTTP method \"CONNECT\""
+            ),
+            SkippedOperation::new(
+                "TRACE",
+                "/zones/{zone}/upload",
+                "unsupported HTTP method \"TRACE\""
+            ),
+        ]
+    );
+    assert!(c.doc["paths"].get("/ping").is_none());
+    assert!(c.doc["paths"].get("/zones/{zone}/upload").is_none());
+    assert_eq!(
+        op(&c.doc, "/v1/projects/{projectsId}", "get")["operationId"],
+        "projects.get"
+    );
+}
+
+#[test]
+fn a_duplicate_of_a_method_without_an_id_names_its_method_and_path() {
+    let mut doc = things();
+    doc["resources"]["zones"]["methods"]["fetch"]
+        .as_object_mut()
+        .unwrap()
+        .remove("id");
+    let c = convert(&doc).unwrap();
+    assert_eq!(
+        c.skipped[0],
+        SkippedOperation::new(
+            "GET",
+            "/zones/{zone}",
+            "same path and method as GET /zones/{zone}"
+        )
+    );
+}

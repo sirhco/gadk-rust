@@ -120,13 +120,18 @@ let bigquery = Arc::new(OpenApiToolset::new(
   `flatPath`. Each segment is its own string argument, so BigQuery's `projectId` becomes
   `projectsId` and Resource Manager's `projects.get` takes `projectsId` instead of
   `name = "projects/…"`.
-- **Parameters:** method parameters keep their names; `repeated` ones are arrays. The API-wide
+- **Parameters:** method parameters keep their names; `repeated` ones are arrays. A
+  parameter's `pattern`, `minimum` and `maximum` are dropped, and its `default` is converted
+  to the parameter's type; a `default` that does not convert is dropped. The API-wide
   parameters (`alt`, `fields`, `key`, `prettyPrint`, `quotaUser`, …) are left out.
-- **Schemas:** `schemas` become `components.schemas`. `any` is an unconstrained schema, and
-  string `default`, `minimum` and `maximum` values become typed values.
+- **Schemas:** `schemas` become `components.schemas`. `any` is an unconstrained schema. A
+  schema's `default` is converted to the schema's type and its `minimum` and `maximum` to
+  numbers (Discovery writes them as strings); a value that does not convert is dropped.
 - **Media:** media upload and download methods are plain JSON calls.
-- **Skips:** a `{+name}` method without a `flatPath`, or a second method on the same path
-  and HTTP method, is listed by `OpenApiSpec::conversion_skipped()` and, after the
+- **Skips:** a method with no `httpMethod` (listed with method `*`), a method whose
+  `httpMethod` is not one of GET, PUT, POST, DELETE, PATCH, HEAD and OPTIONS, a `{+name}`
+  method without a `flatPath`, or a second method on the same path and HTTP method, is
+  listed by `OpenApiSpec::conversion_skipped()` and, after the
   toolset's own skips, by `OpenApiToolset::skipped_operations()`.
 
 Large APIs make many tools, so keep only the ones the agent needs with `tool_filter`.
@@ -163,8 +168,7 @@ and `Never` none; a `confirmation_provider` overrides the mode per call.
 ## Limits
 
 Not supported: Swagger 2.0, remote `$ref`s, cookie parameters, form and multipart bodies,
-choosing credentials from `securitySchemes`, interactive per-user OAuth, Google Discovery
-documents, response schemas in the declaration, and streaming responses. Fetched documents are
+choosing credentials from `securitySchemes`, interactive per-user OAuth, response schemas in the declaration, and streaming responses. Fetched documents are
 limited to 10 MiB and 30 s.
 
 ## License

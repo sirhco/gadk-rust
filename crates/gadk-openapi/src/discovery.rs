@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use serde_json::{Map, Value, json};
 
 use crate::error::Error;
-use crate::operation::SkippedOperation;
+use crate::operation::{METHODS, SkippedOperation};
 
 /// The message of every "this is not a Discovery document" [`Error::Parse`].
 const NOT_DISCOVERY: &str = "not a Google Discovery REST description";
@@ -73,11 +73,25 @@ pub(crate) fn convert(doc: &Value) -> Result<Converted, Error> {
     let mut owners: HashMap<(String, String), String> = HashMap::new();
     let mut skipped = Vec::new();
     for method in methods {
-        let http = method
-            .get("httpMethod")
-            .and_then(Value::as_str)
-            .unwrap_or("GET");
         let raw_path = method.get("path").and_then(Value::as_str).unwrap_or("");
+        let Some(http) = method.get("httpMethod").and_then(Value::as_str) else {
+            skipped.push(SkippedOperation::new(
+                "*",
+                format!("/{raw_path}"),
+                "no httpMethod",
+            ));
+            continue;
+        };
+        let key = http.to_lowercase();
+        if !METHODS.contains(&key.as_str()) {
+            let verb = http.to_uppercase();
+            skipped.push(SkippedOperation::new(
+                verb.clone(),
+                format!("/{raw_path}"),
+                format!("unsupported HTTP method \"{verb}\""),
+            ));
+            continue;
+        }
         let id = operation_id(method);
         let (path, flat) = match operation_path(method) {
             Ok(mapped) => mapped,
@@ -90,7 +104,6 @@ pub(crate) fn convert(doc: &Value) -> Result<Converted, Error> {
                 continue;
             }
         };
-        let key = http.to_lowercase();
         if let Some(first) = owners.get(&(path.clone(), key.clone())) {
             skipped.push(SkippedOperation::new(
                 http.to_uppercase(),
@@ -99,7 +112,10 @@ pub(crate) fn convert(doc: &Value) -> Result<Converted, Error> {
             ));
             continue;
         }
-        owners.insert((path.clone(), key.clone()), id.clone().unwrap_or_default());
+        let owner = id
+            .clone()
+            .unwrap_or_else(|| format!("{} /{raw_path}", http.to_uppercase()));
+        owners.insert((path.clone(), key.clone()), owner);
         let operation = operation(method, id.as_deref(), flat.as_ref());
         match items.iter_mut().find(|(p, _, _)| *p == path) {
             Some((_, keys, item)) => {
