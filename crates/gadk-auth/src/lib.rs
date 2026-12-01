@@ -32,6 +32,11 @@
 //! Token exchange and refresh are delegated to `google-cloud-auth` rather than reimplemented
 //! here. The GCP agent-identity integration lives in the `gcp` module (feature `gcp`, on by
 //! default).
+//!
+//! [`OAuth2UserProvider`] calls an API as the end user with the OAuth 2.0 authorization-code
+//! flow and PKCE, and keeps each user's token in a [`CredentialStore`]. A tool drives its
+//! interactive consent through the `adk_request_credential` round trip with
+//! [`consent::handle`].
 
 pub mod consent;
 pub mod credential;
@@ -51,7 +56,7 @@ mod parity_tests;
 #[cfg(test)]
 pub(crate) mod testserver;
 
-pub use consent::ConsentResponse;
+pub use consent::{ConsentResponse, ConsentStep};
 pub use credential::{
     ApiKey, Basic, Bearer, Credential, OAuth2, StaticTokenSource, Token, TokenSource, with_headers,
 };
