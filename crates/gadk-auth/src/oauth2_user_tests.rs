@@ -409,6 +409,75 @@ async fn another_refresh_failure_is_an_error_with_the_status_and_an_excerpt() {
     assert!(f.store.get(&key("alice")).await.unwrap().is_some());
 }
 
+#[tokio::test]
+async fn parallel_refreshes_of_one_token_share_one_request() {
+    // A second refresh POST would be rejected, as a server rotating refresh tokens does.
+    let posts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::clone(&posts);
+    let srv = TestServer::start(move |_req: RecordedRequest| {
+        let n = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            if n == 0 {
+                Reply::json(
+                    r#"{"access_token": "at-2", "expires_in": 3600, "refresh_token": "rt-2"}"#,
+                )
+            } else {
+                Reply::status(400, r#"{"error": "invalid_grant"}"#)
+            }
+        }
+    })
+    .await;
+    let f = fixture(srv.url());
+    seed(
+        &f,
+        "alice",
+        UserToken::new("at-1", "rt-1", t0() + TimeDelta::seconds(30), ""),
+    )
+    .await;
+    let cx = alice();
+    let (a, b) = tokio::join!(f.provider.credential(&cx), f.provider.credential(&cx));
+    assert_eq!(bearer_of(a.unwrap()).await, "Bearer at-2");
+    assert_eq!(bearer_of(b.unwrap()).await, "Bearer at-2");
+    assert_eq!(srv.calls(), 1);
+    assert_eq!(
+        f.provider.stored(&key("alice")).await.unwrap(),
+        Some(UserToken::new(
+            "at-2",
+            "rt-2",
+            t0() + TimeDelta::seconds(3600),
+            ""
+        ))
+    );
+    assert_eq!(f.provider.key_locks_len(), 0);
+}
+
+#[tokio::test]
+async fn a_rejected_refresh_keeps_a_token_stored_meanwhile() {
+    let srv = TestServer::start(|_req: RecordedRequest| async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        Reply::status(400, r#"{"error": "invalid_grant"}"#)
+    })
+    .await;
+    let f = fixture(srv.url());
+    seed(
+        &f,
+        "alice",
+        UserToken::new("at-1", "rt-1", t0() + TimeDelta::seconds(30), ""),
+    )
+    .await;
+    let cx = alice();
+    let newer = UserToken::new("at-new", "rt-new", t0() + TimeDelta::seconds(3600), "");
+    let (cred, ()) = tokio::join!(f.provider.credential(&cx), async {
+        // Another writer (another process, say) stores a new token while the refresh is out.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        seed(&f, "alice", newer.clone()).await;
+    });
+    assert_eq!(bearer_of(cred.unwrap()).await, "Bearer at-new");
+    assert_eq!(srv.calls(), 1);
+    assert_eq!(f.provider.stored(&key("alice")).await.unwrap(), Some(newer));
+}
+
 // ---- R5 -----------------------------------------------------------------------------------
 
 #[tokio::test]

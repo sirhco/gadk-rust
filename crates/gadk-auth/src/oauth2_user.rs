@@ -139,6 +139,15 @@ impl Pending {
 /// its `state` against the pending request, exchanges the code and stores the token in the
 /// [`CredentialStore`] under `(app, user, credential key)`.
 ///
+/// Calls for one user's token that find it about to expire share one refresh request: the
+/// first one refreshes, the others wait and use what it stored. A refresh the server rejects
+/// with 400 or 401 deletes the stored token only when it still holds the refresh token that
+/// was sent, so a token stored meanwhile survives. This protects one provider value in one
+/// process; several processes sharing one store can still refresh one token at the same time.
+///
+/// A token response without `expires_in` gets a one-hour access token. The token is kept in
+/// the store until its refresh token expires (`refresh_token_expires_in`), or for 30 days.
+///
 /// Pending requests (state, PKCE verifier, app and user) live in this value for 10 minutes, so
 /// a consent started in one process cannot complete in another. `Debug` redacts the client
 /// secret. A tool drives the consent through the `adk_request_credential` round trip with
@@ -156,6 +165,36 @@ pub struct OAuth2UserProvider {
     clock: Arc<dyn gadk_platform::TimeProvider>,
     http: reqwest::Client,
     pending: parking_lot::Mutex<HashMap<String, Pending>>,
+    /// One lock per store key, held while that key's token is refreshed or stored.
+    key_locks: KeyLocks,
+}
+
+/// The per-store-key locks of an [`OAuth2UserProvider`].
+type KeyLocks = parking_lot::Mutex<HashMap<CredentialKey, Arc<tokio::sync::Mutex<()>>>>;
+
+/// Holds one store key's lock; dropping it releases the lock and removes the map entry when
+/// no one else holds or waits for it.
+struct KeyGuard<'a> {
+    locks: &'a KeyLocks,
+    key: CredentialKey,
+    lock: Arc<tokio::sync::Mutex<()>>,
+    guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+impl Drop for KeyGuard<'_> {
+    fn drop(&mut self) {
+        drop(self.guard.take());
+        let mut locks = self.locks.lock();
+        // The map's entry and `self.lock` are the only references left: no other holder or
+        // waiter, and new ones clone the entry only under the map lock held here.
+        if Arc::strong_count(&self.lock) == 2
+            && locks
+                .get(&self.key)
+                .is_some_and(|entry| Arc::ptr_eq(entry, &self.lock))
+        {
+            locks.remove(&self.key);
+        }
+    }
 }
 
 /// Builds an [`OAuth2UserProvider`]. The client ID and secret, the authorization and token
@@ -294,6 +333,7 @@ impl OAuth2UserProviderBuilder {
             clock: self.clock.unwrap_or_else(|| Arc::new(Utc::now)),
             http,
             pending: parking_lot::Mutex::new(HashMap::new()),
+            key_locks: parking_lot::Mutex::new(HashMap::new()),
         })
     }
 }
@@ -431,8 +471,39 @@ impl OAuth2UserProvider {
         }
     }
 
-    /// Refreshes `token`. `Ok(None)` when the server rejected the refresh token with 400 or
-    /// 401: the entry is then deleted.
+    /// Takes the lock of store key `key`.
+    async fn lock_key(&self, key: &CredentialKey) -> KeyGuard<'_> {
+        let lock = Arc::clone(self.key_locks.lock().entry(key.clone()).or_default());
+        let mut held = KeyGuard {
+            locks: &self.key_locks,
+            key: key.clone(),
+            lock: Arc::clone(&lock),
+            guard: None,
+        };
+        held.guard = Some(lock.lock_owned().await);
+        held
+    }
+
+    /// The user's token after a refresh, one refresh per key at a time: under the key's lock,
+    /// the stored token is read again and returned when another call already refreshed it.
+    /// `Ok(None)` when there is no usable token and the user has to consent.
+    async fn refresh_once(&self, key: &CredentialKey) -> Result<Option<UserToken>, Error> {
+        let _held = self.lock_key(key).await;
+        let Some(token) = self.stored(key).await? else {
+            return Ok(None);
+        };
+        if self.fresh(&token) {
+            return Ok(Some(token));
+        }
+        if token.refresh_token.is_empty() {
+            return Ok(None);
+        }
+        self.refresh(key, &token).await
+    }
+
+    /// Refreshes `token`. When the server rejects the refresh token with 400 or 401, the
+    /// entry is deleted if it still holds that refresh token and `Ok(None)` is returned;
+    /// a fresh token stored meanwhile is returned instead.
     async fn refresh(
         &self,
         key: &CredentialKey,
@@ -455,8 +526,15 @@ impl OAuth2UserProvider {
             }) if status == reqwest::StatusCode::BAD_REQUEST
                 || status == reqwest::StatusCode::UNAUTHORIZED =>
             {
-                self.store.delete(key).await?;
-                Ok(None)
+                match self.stored(key).await? {
+                    Some(current) if current.refresh_token != token.refresh_token => {
+                        Ok(self.fresh(&current).then_some(current))
+                    }
+                    _ => {
+                        self.store.delete(key).await?;
+                        Ok(None)
+                    }
+                }
             }
             Err(failure) => Err(Error::msg(format!(
                 "token refresh failed: {}",
@@ -558,7 +636,7 @@ impl CredentialProvider for OAuth2UserProvider {
                 return Ok(Arc::new(token));
             }
             if !token.refresh_token.is_empty()
-                && let Some(refreshed) = self.refresh(&key, &token).await?
+                && let Some(refreshed) = self.refresh_once(&key).await?
             {
                 return Ok(Arc::new(refreshed));
             }
@@ -570,8 +648,9 @@ impl CredentialProvider for OAuth2UserProvider {
     ///
     /// The code and state come from `auth_response_uri`'s query when it is set, otherwise from
     /// `auth_code` and `state`. An `error` parameter fails with `user consent failed: <error>`
-    /// and an empty code with `user consent failed: the response has no authorization code`.
-    /// The state must name a pending, unexpired request for the same app and user. Calls with
+    /// and an empty code with `user consent failed: the response has no authorization code`;
+    /// both checks run before the state is looked up and do not use up the pending request,
+    /// so the user can still answer it. The state must name a pending, unexpired request for the same app and user. Calls with
     /// one state run one at a time; the first one uses the request up, whatever its outcome,
     /// and a later one succeeds only when the earlier one left a usable token.
     async fn complete_consent(
@@ -628,6 +707,7 @@ impl CredentialProvider for OAuth2UserProvider {
             .post_token(&form)
             .await
             .map_err(|failure| Error::msg(format!("token exchange failed: {}", failure.message)))?;
+        let _held = self.lock_key(&key).await;
         self.save(&key, token, "").await?;
         Ok(())
     }
@@ -728,6 +808,11 @@ impl OAuth2UserProvider {
     /// The PKCE verifier of the pending request `state`.
     pub(crate) fn pending_verifier(&self, state: &str) -> Option<String> {
         self.pending.lock().get(state).map(|p| p.verifier.clone())
+    }
+
+    /// The number of store-key locks in the map.
+    pub(crate) fn key_locks_len(&self) -> usize {
+        self.key_locks.lock().len()
     }
 }
 
