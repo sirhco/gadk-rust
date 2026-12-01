@@ -19,7 +19,7 @@ use std::sync::Arc;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use gadk_auth::CredentialProvider;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::error::Error;
 use crate::spec::{Request, send};
@@ -152,6 +152,64 @@ async fn get_json(url: &str, credentials: &Arc<dyn CredentialProvider>) -> Resul
     })
     .await?;
     Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
+}
+
+/// The regional Application Integration service for `location`.
+pub(crate) fn integrations_endpoint(location: &str) -> String {
+    format!("https://{location}-integrations.googleapis.com")
+}
+
+/// The message for integration inputs that fail the checks in [`integration`].
+const INVALID_INTEGRATION: &str = "invalid integration request; project, location and integration must be non-empty without '/', and at least one non-empty trigger is required";
+
+/// Asks Application Integration at `endpoint` to generate the OpenAPI spec of `integration`'s
+/// API `triggers`, and returns the spec text.
+pub(crate) async fn integration(
+    endpoint: &str,
+    project: &str,
+    location: &str,
+    integration: &str,
+    triggers: &[&str],
+    credentials: Arc<dyn CredentialProvider>,
+) -> Result<String, Error> {
+    let part = |value: &str| !value.is_empty() && !value.contains('/');
+    if !(part(project) && part(location) && part(integration))
+        || triggers.is_empty()
+        || triggers.iter().any(|trigger| trigger.is_empty())
+    {
+        return Err(Error::Fetch {
+            url: format!("projects/{project}/locations/{location}/integrations/{integration}"),
+            message: INVALID_INTEGRATION.to_string(),
+        });
+    }
+    let url = format!(
+        "{}/v1/projects/{project}/locations/{location}:generateOpenApiSpec",
+        endpoint.trim_end_matches('/')
+    );
+    let body = json!({
+        "apiTriggerResources": [{"integrationResource": integration, "triggerId": triggers}],
+        "fileFormat": "JSON",
+    });
+    let (text, _) = send(Request {
+        method: reqwest::Method::POST,
+        url: &url,
+        json: Some(&body),
+        headers: &[("x-goog-user-project", project)],
+        credentials: Some(credentials),
+    })
+    .await?;
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|response| {
+            response
+                .get("openApiSpec")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .ok_or(Error::Fetch {
+            url,
+            message: "the response has no openApiSpec string".to_string(),
+        })
 }
 
 #[cfg(test)]

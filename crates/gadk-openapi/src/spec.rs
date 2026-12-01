@@ -50,10 +50,8 @@ pub(crate) struct Request<'a> {
     /// The absolute URL.
     pub(crate) url: &'a str,
     /// A JSON request body, sent with `Content-Type: application/json`.
-    #[allow(dead_code)] // Used by the API Hub and Application Integration spec sources.
     pub(crate) json: Option<&'a Value>,
     /// Extra request headers.
-    #[allow(dead_code)] // Used by the API Hub and Application Integration spec sources.
     pub(crate) headers: &'a [(&'a str, &'a str)],
     /// The credentials applied to the request through `gadk_auth::client`, if any.
     pub(crate) credentials: Option<Arc<dyn CredentialProvider>>,
@@ -164,8 +162,9 @@ fn send_error_text(err: &reqwest_middleware::Error) -> String {
 /// Build it with [`str::parse`] (through [`FromStr`]), [`from_file`](OpenApiSpec::from_file),
 /// [`fetch`](OpenApiSpec::fetch), [`from_discovery`](OpenApiSpec::from_discovery),
 /// [`fetch_discovery`](OpenApiSpec::fetch_discovery),
-/// [`fetch_discovery_url`](OpenApiSpec::fetch_discovery_url) or
-/// [`fetch_api_hub`](OpenApiSpec::fetch_api_hub), then turn it into tools with
+/// [`fetch_discovery_url`](OpenApiSpec::fetch_discovery_url),
+/// [`fetch_api_hub`](OpenApiSpec::fetch_api_hub) or
+/// [`fetch_integration`](OpenApiSpec::fetch_integration), then turn it into tools with
 /// `OpenApiToolset::new`.
 #[derive(Debug, Clone)]
 pub struct OpenApiSpec {
@@ -266,6 +265,61 @@ impl OpenApiSpec {
         credentials: Arc<dyn CredentialProvider>,
     ) -> Result<Self, Error> {
         let text = google::api_hub(endpoint, resource, credentials).await?;
+        Self::parse(&text, None)
+    }
+
+    /// Loads the OpenAPI spec that Google Application Integration generates for the API
+    /// `triggers` (such as `api_trigger/orders_API_1`) of `integration`, from
+    /// `https://{location}-integrations.googleapis.com`.
+    ///
+    /// The request carries `credentials` (for example `gadk_auth::adc(&[])`) and the header
+    /// `x-goog-user-project: {project}`. The tools call the integration's execute endpoint,
+    /// so give the toolset Google credentials too:
+    /// `OpenApiConfig::new().auth(gadk_auth::adc(&[]))`. The operations are POSTs, which need
+    /// confirmation unless the toolset sets `require_confirmation(RequireConfirmation::Never)`.
+    ///
+    /// An empty `project`, `location` or `integration`, or one containing `/`, an empty
+    /// `triggers` or an empty trigger, a response without an `openApiSpec` string, and every
+    /// download failure are [`Error::Fetch`]. [`source_url`](OpenApiSpec::source_url) is
+    /// `None`.
+    pub async fn fetch_integration(
+        project: &str,
+        location: &str,
+        integration: &str,
+        triggers: &[&str],
+        credentials: Arc<dyn CredentialProvider>,
+    ) -> Result<Self, Error> {
+        let endpoint = google::integrations_endpoint(location);
+        Self::fetch_integration_at(
+            &endpoint,
+            project,
+            location,
+            integration,
+            triggers,
+            credentials,
+        )
+        .await
+    }
+
+    /// [`fetch_integration`](OpenApiSpec::fetch_integration) against the Application
+    /// Integration service at `endpoint` (a base URL, for a private endpoint or a test server).
+    pub async fn fetch_integration_at(
+        endpoint: &str,
+        project: &str,
+        location: &str,
+        integration: &str,
+        triggers: &[&str],
+        credentials: Arc<dyn CredentialProvider>,
+    ) -> Result<Self, Error> {
+        let text = google::integration(
+            endpoint,
+            project,
+            location,
+            integration,
+            triggers,
+            credentials,
+        )
+        .await?;
         Self::parse(&text, None)
     }
 

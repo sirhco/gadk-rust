@@ -732,3 +732,151 @@ async fn an_api_hub_http_error_or_credential_failure_is_a_fetch_error() {
     }
     assert_eq!(srv.calls(), 0);
 }
+
+/// A generated spec with one POST operation at the integration's execute path, as
+/// `generateOpenApiSpec` returns it (as a string) in `openApiSpec`.
+const GENERATED: &str = r#"{
+  "openapi": "3.0.1",
+  "info": {"title": "orders", "version": "1"},
+  "servers": [{"url": "https://unused.example.com"}],
+  "paths": {"/v1/projects/p/locations/us-central1/integrations/orders:execute": {"post": {
+    "operationId": "orders_api_1",
+    "requestBody": {"content": {"application/json": {"schema": {"type": "object"}}}},
+    "responses": {"200": {"description": "ok"}}
+  }}}
+}"#;
+
+const TRIGGER: &str = "api_trigger/orders_API_1";
+
+#[tokio::test]
+async fn an_integration_spec_is_generated_for_its_triggers() {
+    let srv = TestServer::start(|req| async move {
+        if req.path == "/v1/projects/p/locations/us-central1:generateOpenApiSpec" {
+            Reply::json(json!({"openApiSpec": GENERATED}).to_string())
+        } else {
+            Reply::json(r#"{"executionId": "e1"}"#)
+        }
+    })
+    .await;
+    let spec = OpenApiSpec::fetch_integration_at(
+        srv.url(),
+        "p",
+        "us-central1",
+        "orders",
+        &[TRIGGER, "api_trigger/orders_API_2"],
+        gadk_auth::static_token("t"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(spec.source_url(), None);
+    let req = &srv.requests()[0];
+    assert_eq!(req.method, "POST");
+    assert_eq!(req.header("authorization"), Some("Bearer t"));
+    assert_eq!(req.header("x-goog-user-project"), Some("p"));
+    assert_eq!(req.header("content-type"), Some("application/json"));
+    assert_eq!(
+        req.json(),
+        json!({
+            "apiTriggerResources": [{
+                "integrationResource": "orders",
+                "triggerId": [TRIGGER, "api_trigger/orders_API_2"]
+            }],
+            "fileFormat": "JSON"
+        })
+    );
+
+    let set = OpenApiToolset::new(
+        &spec,
+        OpenApiConfig::new()
+            .base_url(srv.url())
+            .auth(gadk_auth::static_token("t"))
+            .require_confirmation(RequireConfirmation::Never),
+    )
+    .unwrap();
+    let run = tool(&set, "orders_api_1").await;
+    let result = call(&run, json!({"body": {}})).await.unwrap();
+    assert_eq!(result["status"], 200);
+    let executed = &srv.requests()[1];
+    assert_eq!(
+        (executed.method.as_str(), executed.path.as_str()),
+        (
+            "POST",
+            "/v1/projects/p/locations/us-central1/integrations/orders:execute"
+        )
+    );
+}
+
+async fn integration_error(
+    endpoint: &str,
+    parts: (&str, &str, &str),
+    triggers: &[&str],
+) -> (String, String) {
+    let (project, location, integration) = parts;
+    match OpenApiSpec::fetch_integration_at(
+        endpoint,
+        project,
+        location,
+        integration,
+        triggers,
+        gadk_auth::static_token("t"),
+    )
+    .await
+    {
+        Err(Error::Fetch { url, message }) => (url, message),
+        other => panic!("want Fetch, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn invalid_integration_inputs_send_nothing() {
+    let srv = TestServer::replying(Reply::json("{}")).await;
+    let message = "invalid integration request; project, location and integration must be non-empty without '/', and at least one non-empty trigger is required";
+    for (parts, triggers) in [
+        (("", "l", "i"), &[TRIGGER][..]),
+        (("p", "l/x", "i"), &[TRIGGER][..]),
+        (("p", "l", ""), &[TRIGGER][..]),
+        (("p", "l", "a/b"), &[TRIGGER][..]),
+        (("p", "l", "i"), &[][..]),
+        (("p", "l", "i"), &[TRIGGER, ""][..]),
+    ] {
+        let (project, location, integration) = parts;
+        assert_eq!(
+            integration_error(srv.url(), parts, triggers).await,
+            (
+                format!("projects/{project}/locations/{location}/integrations/{integration}"),
+                message.to_string()
+            ),
+            "{parts:?} {triggers:?}"
+        );
+    }
+    assert_eq!(srv.calls(), 0);
+}
+
+#[tokio::test]
+async fn a_response_without_an_open_api_spec_string_is_an_error() {
+    for body in ["{}", r#"{"openApiSpec": {"openapi": "3.0.1"}}"#, "not json"] {
+        let srv = TestServer::replying(Reply::json(body)).await;
+        assert_eq!(
+            integration_error(srv.url(), ("p", "us-central1", "orders"), &[TRIGGER]).await,
+            (
+                format!(
+                    "{}/v1/projects/p/locations/us-central1:generateOpenApiSpec",
+                    srv.url()
+                ),
+                "the response has no openApiSpec string".to_string()
+            ),
+            "{body}"
+        );
+    }
+    let srv = TestServer::replying(Reply::status(404, r#"{"error": "no such integration"}"#)).await;
+    assert_eq!(
+        integration_error(srv.url(), ("p", "us-central1", "orders"), &[TRIGGER]).await,
+        (
+            format!(
+                "{}/v1/projects/p/locations/us-central1:generateOpenApiSpec",
+                srv.url()
+            ),
+            r#"HTTP status 404 Not Found: {"error": "no such integration"}"#.to_string()
+        )
+    );
+}

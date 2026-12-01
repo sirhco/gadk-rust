@@ -14,7 +14,7 @@
 
 //! Unit tests of the Google spec sources.
 
-use super::{API_HUB_ENDPOINT, ApiHubName, api_hub_name};
+use super::{API_HUB_ENDPOINT, ApiHubName, api_hub_name, integrations_endpoint};
 
 #[test]
 fn the_api_hub_endpoint_is_the_global_host() {
@@ -52,4 +52,12 @@ fn other_api_hub_names_are_rejected() {
     ] {
         assert_eq!(api_hub_name(bad), None, "{bad:?}");
     }
+}
+
+#[test]
+fn the_integrations_endpoint_is_regional() {
+    assert_eq!(
+        integrations_endpoint("us-central1"),
+        "https://us-central1-integrations.googleapis.com"
+    );
 }
