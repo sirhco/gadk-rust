@@ -13,7 +13,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! No-op processors for features the engine does not implement: auth, NL-planning and
+//! No-op processors for features the engine does not implement: NL-planning and
 //! code-execution request processors, NL-planning and code-execution response processors.
 
 use futures::future::BoxFuture;
@@ -22,15 +22,6 @@ use gadk_model::{LlmRequest, LlmResponse};
 use gadk_session::Event;
 
 use crate::llm::flow::Flow;
-
-/// No-op; kept so the chain order stays visible.
-pub(crate) fn auth_preprocessor<'a>(
-    _ctx: &'a InvocationContext,
-    _req: &'a mut LlmRequest,
-    _f: &'a Flow,
-) -> BoxFuture<'a, Result<Vec<Event>, AgentError>> {
-    Box::pin(async { Ok(Vec::new()) })
-}
 
 /// No-op; kept so the chain order stays visible.
 pub(crate) fn nl_planning_request_processor<'a>(
