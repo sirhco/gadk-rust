@@ -106,7 +106,8 @@ pub(crate) fn auth_preprocessor<'a>(
 
 /// The credential answers in the newest user event, each with the calls it completes. Answers
 /// with no matching `adk_request_credential` call by `agent_name`, answers that do not decode,
-/// and answers whose calls were all answered after the user's response are skipped.
+/// and answers whose calls were all answered after the user's response are skipped. Only the first
+/// answer for a state key is kept.
 pub(crate) fn collect_auth_batches(agent_name: &str, events: &[Event]) -> Vec<AuthBatch> {
     let Some(k) = events.iter().rposition(|e| e.author == "user") else {
         return Vec::new();
@@ -127,6 +128,7 @@ pub(crate) fn collect_auth_batches(agent_name: &str, events: &[Event]) -> Vec<Au
     }
     let earlier = &events[..k];
     let mut batches = Vec::new();
+    let mut seen_keys: HashSet<String> = HashSet::new();
     for answer in answers {
         let Some(args) = request_arguments(agent_name, earlier, &answer.id) else {
             continue;
@@ -135,6 +137,10 @@ pub(crate) fn collect_auth_batches(agent_name: &str, events: &[Event]) -> Vec<Au
             continue;
         };
         let key = args.auth_config.key();
+        // One batch per key: a second answer for it would run the same calls twice.
+        if !seen_keys.insert(key.clone()) {
+            continue;
+        }
         // The tool response event that asked; parallel calls sharing the key asked there too.
         let Some((asked_at, asked)) = earlier.iter().enumerate().rev().find(|(_, e)| {
             e.actions
@@ -388,6 +394,36 @@ mod tests {
         let mut ids: Vec<String> = batch.call_ids.iter().cloned().collect();
         ids.sort();
         ids
+    }
+
+    #[test]
+    fn two_answers_for_one_key_make_one_batch() {
+        let body = reply_body("k", "k");
+        let mut events = vec![
+            calls_event(&[("a", "cal"), ("b", "cal")]),
+            asked_event(&[("a", "cal", "k"), ("b", "cal", "k")]),
+            request_event(AGENT, "req-1", "a", "k"),
+            request_event(AGENT, "req-2", "b", "k"),
+        ];
+        events.push(event(
+            "user",
+            "user",
+            vec![
+                response_part(
+                    "req-1",
+                    toolauth::REQUEST_CREDENTIAL_FUNCTION_CALL_NAME,
+                    body.clone(),
+                ),
+                response_part(
+                    "req-2",
+                    toolauth::REQUEST_CREDENTIAL_FUNCTION_CALL_NAME,
+                    body,
+                ),
+            ],
+        ));
+        let batches = collect_auth_batches(AGENT, &events);
+        assert_eq!(batches.len(), 1);
+        assert_eq!(ids(&batches[0]), ["a", "b"]);
     }
 
     #[test]

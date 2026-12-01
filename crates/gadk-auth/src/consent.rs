@@ -63,7 +63,7 @@ impl ConsentResponse {
 }
 
 impl fmt::Debug for ConsentResponse {
-    /// The state only: the redirect address and the code carry the authorization code.
+    /// Hides the redirect address and the code; shows the state.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ConsentResponse")
             .field("auth_response_uri", &redacted(&self.auth_response_uri))

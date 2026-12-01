@@ -191,13 +191,13 @@ fn render_credential_prompt(out: &mut dyn Write, name: &str, args: &Map<String, 
     let _ = writeln!(out, "{auth_uri}");
     let _ = writeln!(
         out,
-        "  Then paste the address your browser was sent to (an empty line declines)."
+        "  Then paste the address your browser was sent to (an empty line cancels; the tool then reports that no authorization code was given)."
     );
 }
 
 /// The call's `authConfig`, at the top level, with
 /// `exchangedAuthCredential.oauth2.authResponseUri` set to the trimmed line; an empty line
-/// leaves it empty, which the provider treats as declined. Args that do not decode get the
+/// leaves it empty: the tool then reports that no authorization code was given. Args that do not decode get the
 /// generic reply.
 fn credential_response_from_user_input(
     args: &Map<String, Value>,
@@ -507,7 +507,7 @@ mod tests {
         assert_eq!(
             String::from_utf8(out).unwrap(),
             format!(
-                "Agent -> Open this URL to grant access:\n{CONSENT_URL}\n  Then paste the address your browser was sent to (an empty line declines).\nUser -> "
+                "Agent -> Open this URL to grant access:\n{CONSENT_URL}\n  Then paste the address your browser was sent to (an empty line cancels; the tool then reports that no authorization code was given).\nUser -> "
             )
         );
     }

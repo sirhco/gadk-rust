@@ -80,7 +80,10 @@ let calendar_user = Arc::new(
   `exchangedAuthCredential.oauth2.authResponseUri` set to the address the browser was
   redirected to (or `authCode` and `state` set). The console launcher does this: it prints the
   consent URL and reads the pasted address; an empty line sends an answer with no code, and the
-  provider fails with "user consent failed: the response has no authorization code".
+  provider fails with "user consent failed: the response has no authorization code". The
+  client's answer, the redirect URL that carries the one-time authorization code, is stored in
+  the session's events as the function response, as in the ADK protocol; the code is
+  single-use and bound to the PKCE verifier.
 - **Redirect URI:** register it on the OAuth client. Nothing needs to listen on it: after
   consent the browser shows an error page, and its address bar holds the code. For local use, a
   Desktop client with `http://localhost:8085/callback` works.
