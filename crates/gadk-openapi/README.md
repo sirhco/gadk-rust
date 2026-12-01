@@ -88,8 +88,32 @@ let config = OpenApiConfig::new()
 - `query_api_key(name, value)` puts an API key in the query string, for APIs that want it there.
 - Both may be set. With neither, requests carry no credential.
 
-Credentials are static per toolset: they are not chosen from the document's `securitySchemes`
-(or a Discovery document's `auth`), and there is no interactive per-user OAuth consent.
+Credentials are not chosen from the document's `securitySchemes` (or a Discovery document's
+`auth`): the toolset uses the provider you set.
+
+## Per-user OAuth consent
+
+With a per-user provider such as `gadk_auth::OAuth2UserProvider`, a tool asks the end user for
+consent the first time it needs their token:
+
+```rust,ignore
+let calendar = Arc::new(OpenApiToolset::new(
+    &OpenApiSpec::fetch_discovery("calendar", "v3").await?,
+    OpenApiConfig::new()
+        .auth(calendar_user) // an Arc<OAuth2UserProvider>
+        .tool_filter(allowed_tools_predicate(&["events_list"])),
+)?);
+```
+
+- The first call returns `{"status": "pending", "message": "waiting for the user to grant
+  access"}` (no URL) and asks the client, through `adk_request_credential`, to show the
+  consent URL.
+- When the user answers, the engine runs the call again: the tool completes the consent and
+  repeats the request once, inside its timeout. Later calls use the stored token.
+- A second consent error after that repeat, or a failed consent, is a tool error.
+
+See `crates/gadk/examples/oauth_calendar.rs` for a console agent over Google Calendar, and the
+gadk-auth README for the provider.
 
 ## Google APIs (Discovery)
 
@@ -235,7 +259,7 @@ and `Never` none; a `confirmation_provider` overrides the mode per call.
 ## Limits
 
 Not supported: Swagger 2.0, remote `$ref`s, cookie parameters, form and multipart bodies,
-choosing credentials from `securitySchemes`, interactive per-user OAuth, response schemas in the declaration, and streaming responses. Fetched documents are
+choosing credentials from `securitySchemes`, response schemas in the declaration, and streaming responses. Fetched documents are
 limited to 10 MiB and 30 s.
 
 ## License
