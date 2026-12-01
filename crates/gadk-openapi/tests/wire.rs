@@ -605,6 +605,17 @@ async fn an_api_hub_version_or_spec_skips_the_earlier_lookups() {
     );
 }
 
+#[tokio::test]
+async fn a_credentialed_spec_load_does_not_follow_redirects() {
+    let target = TestServer::replying(Reply::json("{}")).await;
+    let srv = TestServer::replying(Reply::redirect(format!("{}/x", target.url()), 302)).await;
+    let (url, message) = api_hub_error(&srv, HUB_SPEC).await;
+    assert_eq!(url, format!("{}/v1/{HUB_SPEC}:contents", srv.url()));
+    assert!(message.starts_with("HTTP status 302 Found"), "{message}");
+    assert_eq!(srv.calls(), 1);
+    assert_eq!(target.calls(), 0);
+}
+
 async fn api_hub_error(srv: &TestServer, resource: &str) -> (String, String) {
     match OpenApiSpec::fetch_api_hub_at(srv.url(), resource, gadk_auth::static_token("t")).await {
         Err(Error::Fetch { url, message }) => (url, message),
@@ -830,7 +841,7 @@ async fn integration_error(
 #[tokio::test]
 async fn invalid_integration_inputs_send_nothing() {
     let srv = TestServer::replying(Reply::json("{}")).await;
-    let message = "invalid integration request; project, location and integration must be non-empty without '/', and at least one non-empty trigger is required";
+    let message = "invalid integration request; project and integration must be non-empty without '/', location must use only a-z, 0-9 and '-', and at least one non-empty trigger is required";
     for (parts, triggers) in [
         (("", "l", "i"), &[TRIGGER][..]),
         (("p", "l/x", "i"), &[TRIGGER][..]),
@@ -838,6 +849,11 @@ async fn invalid_integration_inputs_send_nothing() {
         (("p", "l", "a/b"), &[TRIGGER][..]),
         (("p", "l", "i"), &[][..]),
         (("p", "l", "i"), &[TRIGGER, ""][..]),
+        (("p", "", "i"), &[TRIGGER][..]),
+        (("p", "evil.example?", "i"), &[TRIGGER][..]),
+        (("p", "evil.example#", "i"), &[TRIGGER][..]),
+        (("p", "US-CENTRAL1", "i"), &[TRIGGER][..]),
+        (("p", "us central1", "i"), &[TRIGGER][..]),
     ] {
         let (project, location, integration) = parts;
         assert_eq!(

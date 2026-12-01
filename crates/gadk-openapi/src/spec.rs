@@ -71,7 +71,9 @@ impl<'a> Request<'a> {
 }
 
 /// Sends `req` (30 s timeout, at most 10 MiB of body) and returns the UTF-8 body and the final
-/// URL after redirects. Every failure is [`Error::Fetch`] carrying `req.url`. A non-2xx status
+/// URL after redirects. A request with `credentials` does not follow redirects, since reqwest
+/// only strips `Authorization` on a cross-host redirect and not an API key header of any name
+/// or `x-goog-user-project`; its 3xx is a non-2xx status like any other. Every failure is [`Error::Fetch`] carrying `req.url`. A non-2xx status
 /// is `HTTP status {status}`, followed by `: {excerpt}` when the response body's first 512
 /// bytes, cut to their longest valid UTF-8 prefix and trimmed, are not empty.
 pub(crate) async fn send(req: Request<'_>) -> Result<(String, Url), Error> {
@@ -81,10 +83,11 @@ pub(crate) async fn send(req: Request<'_>) -> Result<(String, Url), Error> {
         message,
     };
     let parsed = Url::parse(url).map_err(|err| fetch_error(format!("invalid URL: {err}")))?;
-    let base = reqwest::Client::builder()
-        .timeout(FETCH_TIMEOUT)
-        .build()
-        .map_err(|err| fetch_error(err.to_string()))?;
+    let mut base = reqwest::Client::builder().timeout(FETCH_TIMEOUT);
+    if req.credentials.is_some() {
+        base = base.redirect(reqwest::redirect::Policy::none());
+    }
+    let base = base.build().map_err(|err| fetch_error(err.to_string()))?;
     let client: reqwest_middleware::ClientWithMiddleware = match req.credentials {
         Some(provider) => gadk_auth::client(base, provider, AuthContext::anonymous()),
         None => base.into(),
@@ -247,8 +250,10 @@ impl OpenApiSpec {
     /// credentials go in `OpenApiConfig::auth`.
     ///
     /// Any other name, an API with no versions, a version with no specs, empty or undecodable
-    /// contents, and every download failure are [`Error::Fetch`]. An unsupported document is
-    /// [`Error::UnsupportedVersion`]. [`source_url`](OpenApiSpec::source_url) is `None`.
+    /// contents, and every download failure are [`Error::Fetch`]; the requests do not follow
+    /// redirects, so a 3xx is a download failure too. Contents that do not parse are
+    /// [`Error::Parse`], and an unsupported document is [`Error::UnsupportedVersion`].
+    /// [`source_url`](OpenApiSpec::source_url) is `None`.
     pub async fn fetch_api_hub(
         resource: &str,
         credentials: Arc<dyn CredentialProvider>,
@@ -278,10 +283,13 @@ impl OpenApiSpec {
     /// `OpenApiConfig::new().auth(gadk_auth::adc(&[]))`. The operations are POSTs, which need
     /// confirmation unless the toolset sets `require_confirmation(RequireConfirmation::Never)`.
     ///
-    /// An empty `project`, `location` or `integration`, or one containing `/`, an empty
-    /// `triggers` or an empty trigger, a response without an `openApiSpec` string, and every
-    /// download failure are [`Error::Fetch`]. [`source_url`](OpenApiSpec::source_url) is
-    /// `None`.
+    /// An empty `project` or `integration`, or one containing `/`, a `location` that is empty
+    /// or uses anything but ASCII `a-z`, `0-9` and `-`, an empty `triggers` or an empty
+    /// trigger, a response without an `openApiSpec` string, and every download failure are
+    /// [`Error::Fetch`]; nothing is sent for invalid inputs, and the request does not follow
+    /// redirects, so a 3xx is a download failure too. Spec text that does not parse is
+    /// [`Error::Parse`], and an unsupported document is [`Error::UnsupportedVersion`].
+    /// [`source_url`](OpenApiSpec::source_url) is `None`.
     pub async fn fetch_integration(
         project: &str,
         location: &str,

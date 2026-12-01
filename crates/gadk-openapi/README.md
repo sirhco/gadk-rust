@@ -151,6 +151,7 @@ let spec = OpenApiSpec::fetch_api_hub(
     adc(&[]),
 )
 .await?;
+// petstore_auth: the API's own credentials (for example gadk::auth::static_token(…)).
 let petstore = Arc::new(OpenApiToolset::new(&spec, OpenApiConfig::new().auth(petstore_auth))?);
 
 // The API triggers of an Application Integration integration.
@@ -190,8 +191,15 @@ let orders = Arc::new(OpenApiToolset::new(
   - `roles/integrations.integrationInvoker` to call it.
 - **Other endpoints:** `fetch_api_hub_at(endpoint, …)` and `fetch_integration_at(endpoint, …)`
   take the service base URL, for a private endpoint or a test server.
+- **Inputs:** `project` and `integration` must be non-empty without `/`, and `location` may
+  only use ASCII `a-z`, `0-9` and `-`, since it becomes part of the default host name.
+  Invalid inputs send nothing.
 - **Errors:** a bad name or input, a missing version, spec or contents, and every HTTP failure
-  are `Error::Fetch`. The message ends with up to 512 bytes of Google's error body.
+  are `Error::Fetch`. The message ends with up to 512 bytes of Google's error body. The
+  Google loaders do not follow redirects, so they never send your credentials to another
+  host; a 3xx reply is an `Error::Fetch` like any other non-2xx status. Contents or spec text
+  that does not parse is `Error::Parse`, and an unsupported version is
+  `Error::UnsupportedVersion`.
 
 Integration Connectors (a connection's entities and actions) are not supported yet.
 

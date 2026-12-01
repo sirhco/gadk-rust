@@ -154,13 +154,14 @@ async fn get_json(url: &str, credentials: &Arc<dyn CredentialProvider>) -> Resul
     Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
 }
 
-/// The regional Application Integration service for `location`.
+/// The regional Application Integration service for `location`. Only [`integration`]'s
+/// location check makes the result safe to send to, so nothing is sent before that check.
 pub(crate) fn integrations_endpoint(location: &str) -> String {
     format!("https://{location}-integrations.googleapis.com")
 }
 
 /// The message for integration inputs that fail the checks in [`integration`].
-const INVALID_INTEGRATION: &str = "invalid integration request; project, location and integration must be non-empty without '/', and at least one non-empty trigger is required";
+const INVALID_INTEGRATION: &str = "invalid integration request; project and integration must be non-empty without '/', location must use only a-z, 0-9 and '-', and at least one non-empty trigger is required";
 
 /// Asks Application Integration at `endpoint` to generate the OpenAPI spec of `integration`'s
 /// API `triggers`, and returns the spec text.
@@ -173,7 +174,13 @@ pub(crate) async fn integration(
     credentials: Arc<dyn CredentialProvider>,
 ) -> Result<String, Error> {
     let part = |value: &str| !value.is_empty() && !value.contains('/');
-    if !(part(project) && part(location) && part(integration))
+    // The location becomes part of the default endpoint's host name, so it may only hold the
+    // characters of a region name; anything else could move the credentials to another host.
+    let region = !location.is_empty()
+        && location
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !(part(project) && region && part(integration))
         || triggers.is_empty()
         || triggers.iter().any(|trigger| trigger.is_empty())
     {
