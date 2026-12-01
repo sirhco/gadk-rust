@@ -33,6 +33,7 @@
 //! here. The GCP agent-identity integration lives in the `gcp` module (feature `gcp`, on by
 //! default).
 
+pub mod consent;
 pub mod credential;
 pub mod error;
 #[cfg(feature = "gcp")]
@@ -49,6 +50,7 @@ mod parity_tests;
 #[cfg(test)]
 pub(crate) mod testserver;
 
+pub use consent::ConsentResponse;
 pub use credential::{
     ApiKey, Basic, Bearer, Credential, OAuth2, StaticTokenSource, Token, TokenSource, with_headers,
 };

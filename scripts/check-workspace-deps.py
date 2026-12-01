@@ -13,9 +13,10 @@
   `gadk-configurable` and `gadk-prompts` may depend on `gadk-engine`, and only `gadk` may dev-depend on
   `gadk-tools` (2a: gadk-tools builds on the engine's public API; its tests use the engine's
   `testutil` feature; 6c-2: `gadk-configurable` has a normal `gadk-tools` edge).
-- 2b: `gadk-auth` depends on exactly `gadk-agent` and `gadk-platform` (never `gadk-engine` or
-  `gadk-tools`), and only the façade (and, from 2c, `gadk-mcp`) depends on it; `gadk-tools` stays
-  free of `gadk-auth` because `toolauth` is a pure data model.
+- 2b: `gadk-auth` depends on exactly `gadk-agent`, `gadk-platform` and (for the `toolauth`
+  consent types) `gadk-session` (never `gadk-engine` or `gadk-tools`), and only the façade (and,
+  from 2c, `gadk-mcp`) depends on it; `gadk-tools` stays free of `gadk-auth` because `toolauth`
+  is a pure data model.
 - 2c: `gadk-mcp` depends on exactly `gadk-agent`, `gadk-auth`, `gadk-genai` and `gadk-platform`
   (never `gadk-engine` or `gadk-tools`), and only the façade (and, from 5c, `gadk-agentregistry`;
   from 6c-2, `gadk-configurable`) depends on it; `gadk-gemini`
@@ -146,7 +147,7 @@ ALLOWED = {
                     "gadk-artifact", "gadk-memory", "gadk-gemini", "gadk-httprr"},
     "gadk-tools": {"gadk-agent", "gadk-engine", "gadk-genai", "gadk-model", "gadk-platform",
                    "gadk-session", "gadk-memory", "gadk-artifact"},
-    "gadk-auth": {"gadk-agent", "gadk-platform"},
+    "gadk-auth": {"gadk-agent", "gadk-platform", "gadk-session"},
     "gadk-mcp": {"gadk-agent", "gadk-auth", "gadk-genai", "gadk-platform"},
     "gadk-anthropic": {"gadk-genai", "gadk-model", "gadk-platform"},
     "gadk-openai": {"gadk-genai", "gadk-model", "gadk-platform"},

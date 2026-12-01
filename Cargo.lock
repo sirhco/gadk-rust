@@ -1540,6 +1540,7 @@ dependencies = [
  "futures",
  "gadk-agent",
  "gadk-platform",
+ "gadk-session",
  "google-cloud-auth",
  "http",
  "parking_lot 0.13.0",

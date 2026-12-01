@@ -20,7 +20,9 @@ use std::sync::Arc;
 
 use futures::future::BoxFuture;
 use gadk_agent::{Context, Identity, InvocationContext, ReadonlyContext};
+use gadk_session::toolauth::Scheme;
 
+use crate::consent::ConsentResponse;
 use crate::credential::Credential;
 use crate::error::Error;
 
@@ -83,6 +85,27 @@ pub trait CredentialProvider: Send + Sync {
     fn as_refreshing(&self) -> Option<&dyn RefreshingProvider> {
         None
     }
+
+    /// Completes an interactive consent this provider asked for with a
+    /// [`ConsentRequiredError`](crate::ConsentRequiredError), using the end user's `response`,
+    /// for the end user in `cx`. Afterwards [`credential`](Self::credential) succeeds for that
+    /// user. The default fails: the provider does not support interactive consent.
+    async fn complete_consent(
+        &self,
+        _cx: &AuthContext,
+        _response: &ConsentResponse,
+    ) -> Result<(), Error> {
+        Err(Error::msg(
+            "this credential provider does not support interactive consent",
+        ))
+    }
+
+    /// The security scheme shown to the client when this provider asks for consent: for OAuth
+    /// 2.0, an `oauth2` scheme whose authorization-code flow names the authorization and token
+    /// URLs. `None` (the default) sends an `oauth2` scheme with no flows.
+    fn consent_scheme(&self) -> Option<Scheme> {
+        None
+    }
 }
 
 /// A provider that can replace a rejected credential: after a credential is rejected downstream
@@ -138,6 +161,26 @@ mod tests {
 
     use super::*;
     use crate::credential::Bearer;
+
+    #[tokio::test]
+    async fn the_default_consent_methods_refuse_and_name_no_scheme() {
+        let p = ProviderFn::new(|_cx: &AuthContext| {
+            async { Err::<Arc<dyn Credential>, _>(Error::msg("unused")) }.boxed()
+        })
+        .into_provider();
+        let err = p
+            .complete_consent(
+                &AuthContext::anonymous(),
+                &ConsentResponse::new("", "code", "state"),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "this credential provider does not support interactive consent"
+        );
+        assert!(p.consent_scheme().is_none());
+    }
 
     #[tokio::test]
     async fn provider_fn_sees_the_auth_context() {

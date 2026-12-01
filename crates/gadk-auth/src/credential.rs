@@ -48,7 +48,7 @@ impl dyn Credential {
 }
 
 /// `"<redacted>"` for a non-empty secret, the (empty) value otherwise.
-fn redacted(secret: &str) -> &str {
+pub(crate) fn redacted(secret: &str) -> &str {
     if secret.is_empty() { "" } else { "<redacted>" }
 }
 
