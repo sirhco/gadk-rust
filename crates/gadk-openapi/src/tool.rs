@@ -20,7 +20,10 @@ use std::time::Duration;
 
 use gadk_agent::tool::{ConfirmationProvider, RunnableTool, Tool};
 use gadk_agent::{Context, ToolError};
-use gadk_auth::{AuthContext, CredentialProvider};
+use gadk_auth::{
+    AuthContext, ConsentRequiredError, ConsentStep, CredentialProvider, find_consent,
+    find_consent_in,
+};
 use gadk_genai::FunctionDeclaration;
 use serde_json::{Map, Value};
 
@@ -155,6 +158,40 @@ impl RestApiTool {
         Ok(result)
     }
 
+    /// Sends `parts`. On a consent error from the credential provider it asks
+    /// `gadk_auth::consent::handle`: on `Retry` it builds the request again from `args` and sends
+    /// it once more; on `Requested` (or any later step) it returns the pending result.
+    async fn call(
+        &self,
+        ctx: &Context,
+        args: &Value,
+        parts: Parts,
+    ) -> Result<Map<String, Value>, ToolError> {
+        let err = match self.exchange(ctx, parts).await {
+            Ok(result) => return Ok(result),
+            Err(err) => err,
+        };
+        let (Some(consent), Some(provider)) = (consent_error(&err), self.shared.auth.as_ref())
+        else {
+            return Err(ToolError::Execution(Box::new(err)));
+        };
+        match gadk_auth::consent::handle(ctx, provider.as_ref(), &consent).await {
+            Ok(ConsentStep::Retry) => {
+                let parts = request::build(
+                    &self.operation,
+                    &self.shared.base_url,
+                    self.shared.query_api_key.as_ref(),
+                    args,
+                )?;
+                self.exchange(ctx, parts)
+                    .await
+                    .map_err(|err| ToolError::Execution(Box::new(err)))
+            }
+            Ok(_) => Ok(pending_result()),
+            Err(err) => Err(ToolError::Execution(Box::new(err))),
+        }
+    }
+
     fn request_error(&self, source: Box<dyn std::error::Error + Send + Sync>) -> Error {
         Error::Request {
             tool: self.name.clone(),
@@ -191,7 +228,11 @@ impl Tool for RestApiTool {
 #[async_trait::async_trait]
 impl RunnableTool for RestApiTool {
     /// Checks confirmation, builds the request from `args`, sends it (racing the timeout and
-    /// the invocation's cancellation) and returns `{status, body[, truncated]}`.
+    /// the invocation's cancellation) and returns `{status, body[, truncated]}`. When the
+    /// credential provider needs the user's consent, the call returns
+    /// `{"status": "pending", "message": "waiting for the user to grant access"}` and records an
+    /// `adk_request_credential` request; once the user has answered, it completes the consent
+    /// and repeats the request once, inside the same timeout.
     async fn run(&self, ctx: Context, args: Value) -> Result<Map<String, Value>, ToolError> {
         match ctx.tool_confirmation() {
             Some(confirmation) => {
@@ -221,13 +262,45 @@ impl RunnableTool for RestApiTool {
             &args,
         )?;
         let token = ctx.cancellation_token().clone();
-        let outcome = tokio::select! {
+        tokio::select! {
             biased;
-            () = token.cancelled() => Err(Error::Cancelled { tool: self.name.clone() }),
-            result = tokio::time::timeout(self.shared.timeout, self.exchange(&ctx, parts)) => {
-                result.unwrap_or_else(|_| Err(Error::Timeout { tool: self.name.clone() }))
+            () = token.cancelled() => Err(ToolError::Execution(Box::new(Error::Cancelled {
+                tool: self.name.clone(),
+            }))),
+            result = tokio::time::timeout(self.shared.timeout, self.call(&ctx, &args, parts)) => {
+                result.unwrap_or_else(|_| {
+                    Err(ToolError::Execution(Box::new(Error::Timeout {
+                        tool: self.name.clone(),
+                    })))
+                })
             }
-        };
-        outcome.map_err(|err| ToolError::Execution(Box::new(err)))
+        }
+    }
+}
+
+/// The result of a call that waits for the user's consent. It carries no URL: the consent URL
+/// goes to the client in the `adk_request_credential` request only.
+fn pending_result() -> Map<String, Value> {
+    Map::from_iter([
+        ("status".to_owned(), Value::from("pending")),
+        (
+            "message".to_owned(),
+            Value::from("waiting for the user to grant access"),
+        ),
+    ])
+}
+
+/// The consent error behind a failed call, if any: `find_consent` over the error chain, then
+/// `find_consent_in` on the transport error inside `Error::Request`.
+fn consent_error(err: &Error) -> Option<ConsentRequiredError> {
+    if let Some(consent) = find_consent(err) {
+        return Some(consent.clone());
+    }
+    match err {
+        Error::Request { source, .. } => source
+            .downcast_ref::<reqwest_middleware::Error>()
+            .and_then(find_consent_in)
+            .cloned(),
+        _ => None,
     }
 }
