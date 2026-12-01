@@ -510,3 +510,225 @@ async fn a_plain_fetch_sends_no_authorization_header() {
         assert_eq!(req.header("authorization"), None);
     }
 }
+
+/// Standard base64 with padding (tests only; avoids a dev-dependency).
+fn b64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+const HUB_API: &str = "projects/p/locations/us-central1/apis/items";
+const HUB_VERSION: &str = "projects/p/locations/us-central1/apis/items/versions/v1";
+const HUB_SPEC: &str = "projects/p/locations/us-central1/apis/items/versions/v1/specs/oas";
+
+/// An API Hub server: the API lists `HUB_VERSION`, the version lists `HUB_SPEC`, and the
+/// spec's contents are `contents` (already base64).
+async fn api_hub_server(contents: &'static str) -> TestServer {
+    TestServer::start(move |req| async move {
+        match req.path.as_str() {
+            p if p == format!("/v1/{HUB_API}") => Reply::json(format!(
+                r#"{{"name": "{HUB_API}", "versions": ["{HUB_VERSION}"]}}"#
+            )),
+            p if p == format!("/v1/{HUB_VERSION}") => Reply::json(format!(
+                r#"{{"name": "{HUB_VERSION}", "specs": ["{HUB_SPEC}"]}}"#
+            )),
+            p if p == format!("/v1/{HUB_SPEC}:contents") => Reply::json(format!(
+                r#"{{"contents": "{contents}", "mimeType": "application/yaml"}}"#
+            )),
+            _ => Reply::status(404, "not found"),
+        }
+    })
+    .await
+}
+
+fn leaked_b64(text: &str) -> &'static str {
+    Box::leak(b64(text.as_bytes()).into_boxed_str())
+}
+
+#[tokio::test]
+async fn an_api_hub_api_walks_to_its_first_versions_first_spec() {
+    let srv = api_hub_server(leaked_b64(SPEC)).await;
+    let spec = OpenApiSpec::fetch_api_hub_at(srv.url(), HUB_API, gadk_auth::static_token("t"))
+        .await
+        .unwrap();
+    assert_eq!(spec.source_url(), None);
+    assert!(spec.document()["paths"]["/items/{id}"].is_object());
+    let requests = srv.requests();
+    let paths: Vec<&str> = requests.iter().map(|r| r.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            format!("/v1/{HUB_API}"),
+            format!("/v1/{HUB_VERSION}"),
+            format!("/v1/{HUB_SPEC}:contents"),
+        ]
+    );
+    for req in &requests {
+        assert_eq!(req.method, "GET");
+        assert_eq!(req.header("authorization"), Some("Bearer t"));
+    }
+}
+
+#[tokio::test]
+async fn an_api_hub_version_or_spec_skips_the_earlier_lookups() {
+    let srv = api_hub_server(leaked_b64(SPEC)).await;
+    OpenApiSpec::fetch_api_hub_at(srv.url(), HUB_VERSION, gadk_auth::static_token("t"))
+        .await
+        .unwrap();
+    OpenApiSpec::fetch_api_hub_at(srv.url(), HUB_SPEC, gadk_auth::static_token("t"))
+        .await
+        .unwrap();
+    let paths: Vec<String> = srv.requests().into_iter().map(|r| r.path).collect();
+    assert_eq!(
+        paths,
+        [
+            format!("/v1/{HUB_VERSION}"),
+            format!("/v1/{HUB_SPEC}:contents"),
+            format!("/v1/{HUB_SPEC}:contents"),
+        ]
+    );
+}
+
+async fn api_hub_error(srv: &TestServer, resource: &str) -> (String, String) {
+    match OpenApiSpec::fetch_api_hub_at(srv.url(), resource, gadk_auth::static_token("t")).await {
+        Err(Error::Fetch { url, message }) => (url, message),
+        other => panic!("want Fetch, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn an_invalid_api_hub_name_sends_nothing() {
+    let srv = TestServer::replying(Reply::json("{}")).await;
+    let bad = "projects/p/locations/l/apis/a/specs/s";
+    assert_eq!(
+        api_hub_error(&srv, bad).await,
+        (
+            bad.to_string(),
+            "invalid API Hub resource name; expected projects/P/locations/L/apis/A[/versions/V[/specs/S]]"
+                .to_string()
+        )
+    );
+    assert_eq!(srv.calls(), 0);
+}
+
+#[tokio::test]
+async fn an_api_hub_api_without_versions_or_a_version_without_specs_is_an_error() {
+    for body in [
+        r#"{"versions": []}"#,
+        "{}",
+        r#"{"versions": [7]}"#,
+        "not json",
+    ] {
+        let srv = TestServer::replying(Reply::json(body)).await;
+        assert_eq!(
+            api_hub_error(&srv, HUB_API).await,
+            (
+                format!("{}/v1/{HUB_API}", srv.url()),
+                format!("API Hub API {HUB_API} has no versions")
+            ),
+            "{body}"
+        );
+    }
+    let srv = TestServer::replying(Reply::json(r#"{"specs": []}"#)).await;
+    assert_eq!(
+        api_hub_error(&srv, HUB_VERSION).await,
+        (
+            format!("{}/v1/{HUB_VERSION}", srv.url()),
+            format!("API Hub version {HUB_VERSION} has no specs")
+        )
+    );
+}
+
+#[tokio::test]
+async fn bad_api_hub_contents_are_errors() {
+    let contents_url = |srv: &TestServer| format!("{}/v1/{HUB_SPEC}:contents", srv.url());
+    for body in [
+        r#"{"contents": ""}"#,
+        r#"{"mimeType": "application/json"}"#,
+        "[]",
+    ] {
+        let srv = TestServer::replying(Reply::json(body)).await;
+        assert_eq!(
+            api_hub_error(&srv, HUB_SPEC).await,
+            (
+                contents_url(&srv),
+                format!("API Hub spec {HUB_SPEC} has no contents")
+            ),
+            "{body}"
+        );
+    }
+
+    let srv = TestServer::replying(Reply::json(r#"{"contents": "not base64!"}"#)).await;
+    let (url, message) = api_hub_error(&srv, HUB_SPEC).await;
+    assert_eq!(url, contents_url(&srv));
+    assert!(
+        message.starts_with(&format!(
+            "API Hub spec {HUB_SPEC} contents are not base64: "
+        )),
+        "{message}"
+    );
+
+    let srv = TestServer::replying(Reply::json(format!(
+        r#"{{"contents": "{}"}}"#,
+        b64(&[0xff, 0xfe])
+    )))
+    .await;
+    let (url, message) = api_hub_error(&srv, HUB_SPEC).await;
+    assert_eq!(url, contents_url(&srv));
+    assert!(
+        message.starts_with(&format!("API Hub spec {HUB_SPEC} contents are not UTF-8: ")),
+        "{message}"
+    );
+
+    let srv = api_hub_server(leaked_b64(
+        "swagger: \"2.0\"\ninfo: {title: x, version: \"1\"}\npaths: {}\n",
+    ))
+    .await;
+    match OpenApiSpec::fetch_api_hub_at(srv.url(), HUB_SPEC, gadk_auth::static_token("t")).await {
+        Err(Error::UnsupportedVersion { found }) => assert_eq!(found, "swagger 2.0"),
+        other => panic!("want UnsupportedVersion, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn an_api_hub_http_error_or_credential_failure_is_a_fetch_error() {
+    let srv = TestServer::replying(Reply::status(403, r#"{"error": "denied"}"#)).await;
+    assert_eq!(
+        api_hub_error(&srv, HUB_SPEC).await,
+        (
+            format!("{}/v1/{HUB_SPEC}:contents", srv.url()),
+            r#"HTTP status 403 Forbidden: {"error": "denied"}"#.to_string()
+        )
+    );
+
+    let failing = gadk_auth::ProviderFn::new(
+        |_cx: &gadk_auth::AuthContext| -> gadk_auth::CredentialFuture {
+            Box::pin(async { Err(gadk_auth::Error::msg("no credentials here")) })
+        },
+    )
+    .into_provider();
+    let srv = TestServer::replying(Reply::json("{}")).await;
+    match OpenApiSpec::fetch_api_hub_at(srv.url(), HUB_SPEC, failing).await {
+        Err(Error::Fetch { message, .. }) => {
+            assert!(message.contains("no credentials here"), "{message}");
+        }
+        other => panic!("want Fetch, got {other:?}"),
+    }
+    assert_eq!(srv.calls(), 0);
+}

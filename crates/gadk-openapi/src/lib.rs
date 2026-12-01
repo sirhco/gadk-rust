@@ -46,6 +46,7 @@
 mod config;
 mod discovery;
 mod error;
+mod google;
 mod operation;
 mod request;
 mod resolve;

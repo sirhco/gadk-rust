@@ -29,6 +29,7 @@ use url::Url;
 
 use crate::discovery;
 use crate::error::Error;
+use crate::google;
 use crate::operation::SkippedOperation;
 
 /// How long [`OpenApiSpec::fetch`] waits for the whole download.
@@ -55,7 +56,6 @@ pub(crate) struct Request<'a> {
     #[allow(dead_code)] // Used by the API Hub and Application Integration spec sources.
     pub(crate) headers: &'a [(&'a str, &'a str)],
     /// The credentials applied to the request through `gadk_auth::client`, if any.
-    #[allow(dead_code)] // Used by the API Hub and Application Integration spec sources.
     pub(crate) credentials: Option<Arc<dyn CredentialProvider>>,
 }
 
@@ -163,8 +163,9 @@ fn send_error_text(err: &reqwest_middleware::Error) -> String {
 ///
 /// Build it with [`str::parse`] (through [`FromStr`]), [`from_file`](OpenApiSpec::from_file),
 /// [`fetch`](OpenApiSpec::fetch), [`from_discovery`](OpenApiSpec::from_discovery),
-/// [`fetch_discovery`](OpenApiSpec::fetch_discovery) or
-/// [`fetch_discovery_url`](OpenApiSpec::fetch_discovery_url), then turn it into tools with
+/// [`fetch_discovery`](OpenApiSpec::fetch_discovery),
+/// [`fetch_discovery_url`](OpenApiSpec::fetch_discovery_url) or
+/// [`fetch_api_hub`](OpenApiSpec::fetch_api_hub), then turn it into tools with
 /// `OpenApiToolset::new`.
 #[derive(Debug, Clone)]
 pub struct OpenApiSpec {
@@ -234,6 +235,38 @@ impl OpenApiSpec {
             });
         }
         Self::fetch_discovery_url(&format!("{DISCOVERY_BASE}/{api}/{version}/rest")).await
+    }
+
+    /// Loads a spec registered in Google API Hub, from `https://apihub.googleapis.com`.
+    ///
+    /// `resource` is `projects/{p}/locations/{l}/apis/{a}`, optionally followed by
+    /// `/versions/{v}` and then `/specs/{s}`. An API resolves to the first version the service
+    /// lists, and a version to its first spec. The spec's `:contents` are base64-decoded and
+    /// parsed as [`FromStr`] does; their MIME type is ignored. Every request carries
+    /// `credentials` (for example `gadk_auth::adc(&[])`, which needs
+    /// `roles/apihub.viewer`). These credentials only fetch the spec; the tools' own
+    /// credentials go in `OpenApiConfig::auth`.
+    ///
+    /// Any other name, an API with no versions, a version with no specs, empty or undecodable
+    /// contents, and every download failure are [`Error::Fetch`]. An unsupported document is
+    /// [`Error::UnsupportedVersion`]. [`source_url`](OpenApiSpec::source_url) is `None`.
+    pub async fn fetch_api_hub(
+        resource: &str,
+        credentials: Arc<dyn CredentialProvider>,
+    ) -> Result<Self, Error> {
+        Self::fetch_api_hub_at(google::API_HUB_ENDPOINT, resource, credentials).await
+    }
+
+    /// [`fetch_api_hub`](OpenApiSpec::fetch_api_hub) against the API Hub service at `endpoint`
+    /// (a base URL such as `https://apihub.googleapis.com`, for a private endpoint or a test
+    /// server).
+    pub async fn fetch_api_hub_at(
+        endpoint: &str,
+        resource: &str,
+        credentials: Arc<dyn CredentialProvider>,
+    ) -> Result<Self, Error> {
+        let text = google::api_hub(endpoint, resource, credentials).await?;
+        Self::parse(&text, None)
     }
 
     /// The whole document as JSON.
