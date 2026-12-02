@@ -223,6 +223,7 @@ pub fn build_run(header: RunHeader, rows: &[EventRow]) -> ProductionRun {
                 })
                 .collect(),
             error,
+            simulation_end: None,
         },
         content_complete: notes.is_empty(),
         tools_complete,

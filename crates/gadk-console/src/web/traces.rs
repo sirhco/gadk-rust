@@ -1925,6 +1925,7 @@ mod tests {
                     calls: Vec::new(),
                 }],
                 error: None,
+                simulation_end: None,
             },
             content_complete: true,
             tools_complete: true,

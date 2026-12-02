@@ -125,6 +125,7 @@ async fn score_transcript_with_grades_through_the_backend() {
             calls: Vec::new(),
         }],
         error: None,
+        simulation_end: None,
     };
     let fake = Fake::default();
     let scores = score_transcript_with(&fake, &set.cases[0].expect, &t).await;

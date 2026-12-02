@@ -2328,14 +2328,24 @@ async fn run_spec(
     };
     // The Gemini judge is the run-timeout-bounded model of `Evaluator::new`, as before; the
     // evaluation service needs no judge model.
+    let mut judge_model: Option<Arc<dyn Llm>> = None;
     let evaluator = match (&batch, judge_flags.backend) {
         (Some((_, recorder)), _) => Evaluator::with_backend(recorder.clone()),
-        (None, JudgeBackendChoice::Gemini) => Evaluator::new(backends.judge(&spec.judge).await?),
+        (None, JudgeBackendChoice::Gemini) => {
+            let model = backends.judge(&spec.judge).await?;
+            judge_model = Some(model.clone());
+            Evaluator::new(model)
+        }
         (None, JudgeBackendChoice::EvalService) => Evaluator::with_backend(
             backends
                 .judge_backend(&spec.judge, judge_flags.backend, &judge_flags.location)
                 .await?,
         ),
+    };
+    // Only a set with a simulated case needs (and builds) the user simulator.
+    let evaluator = match simulator_model(spec, set, judge_model.as_ref(), backends).await? {
+        Some(model) => evaluator.user_simulator(model),
+        None => evaluator,
     };
     let pairwise = if pairwise {
         let judge = backends
@@ -2378,6 +2388,35 @@ async fn run_spec(
         writeln!(stdout, "stored report {name}")?;
     }
     Ok(0)
+}
+
+/// The user simulator of an experiment whose set has a simulated case, `None` otherwise:
+/// `judge_model` (the live Gemini judge, when it was built) if `spec.simulator` names the same
+/// model, project and location as `spec.judge`, else [`Backends::judge`] for `spec.simulator`,
+/// whose build error reads `judge: simulator: <detail>`.
+async fn simulator_model(
+    spec: &ExperimentSpec,
+    set: &EvalSet,
+    judge_model: Option<&Arc<dyn Llm>>,
+    backends: &dyn Backends,
+) -> Result<Option<Arc<dyn Llm>>, MonitorError> {
+    if !set.cases.iter().any(|c| c.simulation.is_some()) {
+        return Ok(None);
+    }
+    let (sim, judge) = (&spec.simulator, &spec.judge);
+    if let Some(model) = judge_model
+        && (&sim.model, &sim.project, &sim.location)
+            == (&judge.model, &judge.project, &judge.location)
+    {
+        return Ok(Some(model.clone()));
+    }
+    match backends.judge(sim).await {
+        Ok(model) => Ok(Some(model)),
+        Err(MonitorError::Judge(detail)) => {
+            Err(MonitorError::Judge(format!("simulator: {detail}")))
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// The LLM agent of `spec` for variant `v`: the variant's model and the agent's instruction
@@ -3654,11 +3693,14 @@ mod tests {
         }
 
         /// Backends for `experiment`: [`Echo`] models (or the error `fail_model`) and a judge
-        /// that always passes, recording each judge and model built.
+        /// that always passes, recording each judge and model built. A judge spec for the
+        /// model `m-sim` is a user simulator that always replies `</finished>` (or fails to
+        /// build with `fail_simulator`).
         #[derive(Default)]
         struct Lab {
             calls: Mutex<Vec<String>>,
             fail_model: Option<String>,
+            fail_simulator: Option<String>,
         }
 
         impl Lab {
@@ -3681,7 +3723,16 @@ mod tests {
                     "judge {} {}/{}",
                     spec.model, spec.project, spec.location
                 ));
-                Ok(FakeJudge::new(&[VERDICT; 10]))
+                if spec.model == "m-sim" {
+                    return match &self.fail_simulator {
+                        Some(e) => Err(MonitorError::Judge(format!(
+                            "building {} on Vertex AI: {e}",
+                            spec.model
+                        ))),
+                        None => Ok(FakeJudge::new(&["</finished>"; 10])),
+                    };
+                }
+                Ok(FakeJudge::new(&[VERDICT; 12]))
             }
 
             async fn model(
@@ -4218,6 +4269,111 @@ mod tests {
             let name = last.strip_prefix("stored report ").unwrap();
             let json = std::fs::read_to_string(out.join("experiments").join(name)).unwrap();
             assert!(!json.contains("pairwise"), "{json}");
+        }
+
+        /// One simulated case: the reply must contain `concise` and the simulated user must
+        /// finish within 3 turns.
+        const SIMULATED: &str = "name: smoke\ncases:\n  - id: chat\n    simulate: { starting_prompt: \"Say something.\", conversation_plan: \"Ask once, then finish.\", max_turns: 3 }\n    expect: [finished: {}, contains: concise]\n";
+
+        /// [`experiment_file`] with `body` and the [`SIMULATED`] set.
+        fn simulated_experiment(dir: &Path, body: &str) -> String {
+            let spec = experiment_file(dir, body);
+            std::fs::write(dir.join("sets/smoke.yaml"), SIMULATED).unwrap();
+            spec
+        }
+
+        #[tokio::test]
+        async fn a_simulated_case_builds_the_simulator_model() {
+            let dir = tempfile::tempdir().unwrap();
+            let spec = simulated_experiment(
+                dir.path(),
+                &format!("{TEXT_AGENT}simulator: {{ model: m-sim }}\n"),
+            );
+            let lab = Lab::default();
+            let (code, stdout, stderr) = cli_run(&["experiment", &spec], &lab).await;
+            assert_eq!(code, 0, "{stdout}{stderr}");
+            // The m-sim simulator finishes after the first turn: every run passes.
+            assert_eq!(stdout.matches("2/2 (100%)").count(), 2, "{stdout}");
+            assert_eq!(
+                lab.calls(),
+                [
+                    "judge m-judge p/us",
+                    "judge m-sim p/us",
+                    "model p/us/m-flash"
+                ]
+            );
+        }
+
+        #[tokio::test]
+        async fn a_simulated_case_reuses_a_matching_judge_model() {
+            for body in [
+                TEXT_AGENT.to_owned(),
+                format!("{TEXT_AGENT}simulator: {{ model: m-judge }}\n"),
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let spec = simulated_experiment(dir.path(), &body);
+                let lab = Lab::default();
+                let (code, stdout, stderr) = cli_run(&["experiment", &spec], &lab).await;
+                assert_eq!(code, 0, "{stdout}{stderr}");
+                assert_eq!(lab.calls(), ["judge m-judge p/us", "model p/us/m-flash"]);
+                // The judge model replies with verdict JSON, never `</finished>`.
+                assert_eq!(stdout.matches("0/2 (0%)").count(), 2, "{stdout}");
+            }
+        }
+
+        #[tokio::test]
+        async fn a_simulated_case_under_the_eval_service_builds_the_simulator() {
+            let dir = tempfile::tempdir().unwrap();
+            let spec = simulated_experiment(
+                dir.path(),
+                &format!("{TEXT_AGENT}simulator: {{ model: m-sim }}\n"),
+            );
+            let backends = Serviced {
+                backend: Some(crate::testutil::FakeBackend::new(4)),
+                ..Serviced::default()
+            };
+            let (code, stdout, stderr) = cli_run(
+                &[
+                    "experiment",
+                    &spec,
+                    "--judge-backend",
+                    "eval-service",
+                    "--eval-location",
+                    "us-central1",
+                ],
+                &backends,
+            )
+            .await;
+            assert_eq!(code, 0, "{stdout}{stderr}");
+            assert_eq!(
+                backends.lab.calls(),
+                [
+                    "judge_backend EvalService m-judge p/us-central1",
+                    "judge m-sim p/us",
+                    "model p/us/m-flash"
+                ]
+            );
+            assert_eq!(stdout.matches("2/2 (100%)").count(), 2, "{stdout}");
+        }
+
+        #[tokio::test]
+        async fn simulator_build_errors_name_the_simulator() {
+            let dir = tempfile::tempdir().unwrap();
+            let spec = simulated_experiment(
+                dir.path(),
+                &format!("{TEXT_AGENT}simulator: {{ model: m-sim }}\n"),
+            );
+            let lab = Lab {
+                fail_simulator: Some("no Application Default Credentials".into()),
+                ..Default::default()
+            };
+            let (code, stdout, stderr) = cli_run(&["experiment", &spec], &lab).await;
+            assert_eq!((code, stdout.as_str()), (2, ""));
+            assert_eq!(
+                stderr,
+                "gadk-eval: judge: simulator: building m-sim on Vertex AI: no Application Default Credentials\n"
+            );
+            assert_eq!(lab.calls(), ["judge m-judge p/us", "judge m-sim p/us"]);
         }
     }
 

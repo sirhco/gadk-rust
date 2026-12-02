@@ -21,7 +21,7 @@ use chrono::{DateTime, Utc};
 use gadk_agent::Agent;
 use gadk_eval::{
     CaseRun, EvalReport, EvalSet, Evaluator, JudgeBackend, MeasuredReport, Outcome, RunMetrics,
-    TokenCounts, Variant, score_transcript_with,
+    TokenCounts, Variant, finished_result, score_transcript_with,
 };
 use serde::{Deserialize, Serialize};
 
@@ -197,8 +197,9 @@ impl ExperimentReport {
     /// This report with every run scored again by `judge` grading the `llm_judge` and
     /// `reference` scorers: each run's scores become
     /// [`score_transcript_with`]`(judge, &case.expect, &run.transcript)` for the case of `set`
-    /// whose id is the run's case, one run at a time. A run whose case is not in `set` keeps its
-    /// scores; transcripts, metrics, variants and pairwise results are unchanged.
+    /// whose id is the run's case, followed by its [`finished_result`] when the case requires
+    /// `finished`, one run at a time. A run whose case is not in `set` keeps its scores;
+    /// transcripts, metrics, variants and pairwise results are unchanged.
     ///
     /// Batch judging uses it with the [`ReplayJudge`](crate::ReplayJudge) of
     /// [`judge_in_batch`](crate::judge_in_batch).
@@ -207,6 +208,7 @@ impl ExperimentReport {
             for run in &mut variant.runs {
                 if let Some(case) = set.cases.iter().find(|c| c.id == run.case) {
                     run.scores = score_transcript_with(judge, &case.expect, &run.transcript).await;
+                    run.scores.extend(finished_result(case, &run.transcript));
                 }
             }
         }
@@ -524,6 +526,7 @@ mod tests {
                     calls: vec![],
                 }],
                 error: error.map(str::to_owned),
+                simulation_end: None,
             },
             scores,
         }
@@ -1182,5 +1185,57 @@ cases:
         let old = ExperimentReport::from_json(REPORT_0_5_1).unwrap();
         assert!(old.pairwise.is_empty());
         assert!(!report().to_json().unwrap().contains("pairwise"));
+    }
+
+    #[tokio::test]
+    async fn rescore_appends_the_finished_check_of_simulated_cases() {
+        use crate::testutil::FakeBackend;
+        use gadk_eval::SimulationEnd;
+
+        let set = EvalSet::from_yaml(
+            "name: support\ncases:\n\
+             \x20 - id: a\n    simulate: { starting_prompt: hi, conversation_plan: Ask for a refund., max_turns: 2 }\n    expect: [finished: {}, contains: hello]\n",
+        )
+        .unwrap();
+        let mut original = report();
+        original.report.variants[0].runs[0]
+            .transcript
+            .simulation_end = Some(SimulationEnd::TurnCap);
+        original.report.variants[0].runs[1]
+            .transcript
+            .simulation_end = Some(SimulationEnd::Finished);
+        let judge = FakeBackend::new(4);
+        let rescored = original.rescore(&set, judge.as_ref()).await;
+        let scores = |i: usize| -> Vec<(String, Outcome, String)> {
+            rescored.report.variants[0].runs[i]
+                .scores
+                .iter()
+                .map(|s| (s.kind.clone(), s.outcome, s.rationale.clone()))
+                .collect()
+        };
+        assert_eq!(
+            scores(0),
+            [
+                (
+                    "contains".to_owned(),
+                    Outcome::Pass,
+                    "reply contains \"hello\"".to_owned()
+                ),
+                (
+                    "finished".to_owned(),
+                    Outcome::Fail,
+                    "reached max_turns (2) before the plan was finished".to_owned()
+                ),
+            ]
+        );
+        assert_eq!(
+            scores(1)[1],
+            (
+                "finished".to_owned(),
+                Outcome::Pass,
+                "the simulated user finished".to_owned()
+            )
+        );
+        assert_eq!(judge.calls(), 0);
     }
 }

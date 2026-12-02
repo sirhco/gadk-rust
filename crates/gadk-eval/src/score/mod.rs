@@ -25,8 +25,8 @@ use std::time::Duration;
 
 use gadk_model::Llm;
 
-use crate::result::{RunTranscript, ScoreResult};
-use crate::spec::ScorerSpec;
+use crate::result::{RunTranscript, ScoreResult, SimulationEnd};
+use crate::spec::{EvalCase, ScorerSpec};
 use backend::{JudgeBackend, JudgeKind, JudgeRequest, score_outcome};
 use judge::{GeminiJudge, render_conversation};
 
@@ -53,6 +53,30 @@ pub async fn score_transcript_with(
     t: &RunTranscript,
 ) -> Vec<ScoreResult> {
     score_scorers(backend, scorers, t).await
+}
+
+/// The `finished` check of `case` for the run `t`, or `None` when the case does not require it
+/// (a scripted case, or a simulated case without `finished: {}`). It passes when the simulated
+/// user ended the conversation (`simulation_end` is [`SimulationEnd::Finished`]), fails when
+/// the agent had `max_turns` turns without it, and is an [`crate::Outcome::Error`] carrying the run
+/// error when the run failed. [`crate::Evaluator`] appends it after the case's scorer results;
+/// [`score_transcript`] and [`score_transcript_with`] grade only the given scorers.
+pub fn finished_result(case: &EvalCase, t: &RunTranscript) -> Option<ScoreResult> {
+    let sim = case.simulation.as_ref().filter(|s| s.require_finished)?;
+    Some(match (&t.error, t.simulation_end) {
+        (Some(e), _) => ScoreResult::error("finished", e.clone()),
+        (None, Some(SimulationEnd::Finished)) => {
+            ScoreResult::check("finished", true, "the simulated user finished")
+        }
+        (None, _) => ScoreResult::check(
+            "finished",
+            false,
+            format!(
+                "reached max_turns ({}) before the plan was finished",
+                sim.max_turns
+            ),
+        ),
+    })
 }
 
 /// Scores one transcript: every scorer errors when the run failed; otherwise each scorer grades
@@ -168,6 +192,7 @@ mod tests {
                 },
             ],
             error: None,
+            simulation_end: None,
         }
     }
 
@@ -255,5 +280,54 @@ mod tests {
             (Outcome::Error, "boom")
         );
         assert!(judge.seen.lock().unwrap().is_empty());
+    }
+
+    fn simulated_case(require_finished: bool) -> EvalCase {
+        EvalCase {
+            id: "s".into(),
+            state: Default::default(),
+            turns: vec![],
+            simulation: Some(
+                crate::spec::UserSimulation::new("hi", "plan")
+                    .max_turns(4)
+                    .require_finished(require_finished),
+            ),
+            expect: vec![],
+        }
+    }
+
+    #[test]
+    fn finished_result_grades_how_the_simulation_ended() {
+        let case = simulated_case(true);
+        let capped = Some(ScoreResult::check(
+            "finished",
+            false,
+            "reached max_turns (4) before the plan was finished",
+        ));
+        let mut t = transcript();
+        assert_eq!(finished_result(&case, &t), capped);
+        t.simulation_end = Some(SimulationEnd::TurnCap);
+        assert_eq!(finished_result(&case, &t), capped);
+        t.simulation_end = Some(SimulationEnd::Finished);
+        assert_eq!(
+            finished_result(&case, &t),
+            Some(ScoreResult::check(
+                "finished",
+                true,
+                "the simulated user finished"
+            ))
+        );
+        t.error = Some("turn 2: boom".into());
+        assert_eq!(
+            finished_result(&case, &t),
+            Some(ScoreResult::error("finished", "turn 2: boom"))
+        );
+        assert_eq!(finished_result(&simulated_case(false), &t), None);
+        let scripted = EvalCase {
+            simulation: None,
+            turns: vec!["hi".into()],
+            ..simulated_case(true)
+        };
+        assert_eq!(finished_result(&scripted, &t), None);
     }
 }

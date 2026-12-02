@@ -35,10 +35,67 @@ pub struct EvalCase {
     pub id: String,
     /// The initial session state.
     pub state: Map<String, Value>,
-    /// The user turns, sent in order in one session (at least one).
+    /// The user turns, sent in order in one session (at least one); empty when `simulation` is
+    /// set.
     pub turns: Vec<String>,
-    /// The scorers (at least one).
+    /// The simulated user of a `simulate` case: the first message is fixed and an LLM writes the
+    /// later ones. `turns` is empty when `simulation` is set.
+    pub simulation: Option<UserSimulation>,
+    /// The scorers (at least one, except in a simulated case that requires `finished`, which
+    /// may have none).
     pub expect: Vec<ScorerSpec>,
+}
+
+/// The default [`UserSimulation::max_turns`].
+pub const DEFAULT_MAX_TURNS: u32 = 10;
+
+/// The largest [`UserSimulation::max_turns`].
+pub const MAX_MAX_TURNS: u32 = 50;
+
+/// A simulated user (a case's `simulate:` block): the first user message is fixed, and an LLM
+/// playing the user writes the later ones, following the plan, until it ends the conversation
+/// or the agent has had `max_turns` turns.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct UserSimulation {
+    /// The first user message, sent as is.
+    pub starting_prompt: String,
+    /// What the simulated user is after, in free text.
+    pub conversation_plan: String,
+    /// The most turns the agent gets, the first included (1 to [`MAX_MAX_TURNS`], default
+    /// [`DEFAULT_MAX_TURNS`]). After the last allowed turn the simulator is asked once more
+    /// whether the plan is finished; any other reply ends the run at the turn cap and is not
+    /// sent to the agent.
+    pub max_turns: u32,
+    /// Whether the case has the `finished` check: a run passes only when the simulated user
+    /// ended the conversation within `max_turns` agent turns, the ask after the last allowed
+    /// turn included.
+    pub require_finished: bool,
+}
+
+impl UserSimulation {
+    /// A simulation that starts with `starting_prompt` and follows `conversation_plan`, with at
+    /// most [`DEFAULT_MAX_TURNS`] turns and no `finished` check.
+    pub fn new(starting_prompt: impl Into<String>, conversation_plan: impl Into<String>) -> Self {
+        UserSimulation {
+            starting_prompt: starting_prompt.into(),
+            conversation_plan: conversation_plan.into(),
+            max_turns: DEFAULT_MAX_TURNS,
+            require_finished: false,
+        }
+    }
+
+    /// This simulation with at most `n` turns, clamped to 1..=[`MAX_MAX_TURNS`].
+    pub fn max_turns(mut self, n: u32) -> Self {
+        self.max_turns = n.clamp(1, MAX_MAX_TURNS);
+        self
+    }
+
+    /// This simulation with the `finished` check on or off.
+    pub fn require_finished(mut self, on: bool) -> Self {
+        self.require_finished = on;
+        self
+    }
 }
 
 /// One scorer of a case. `turn` is 1-based; `None` grades the last turn.
@@ -126,4 +183,24 @@ pub struct ToolExpect {
     pub name: String,
     /// Keys the call's args must contain with equal JSON values.
     pub args: Option<Map<String, Value>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_simulation_defaults_and_builders() {
+        let s = UserSimulation::new("I want a refund", "Ask about order 123.");
+        assert_eq!(s.starting_prompt, "I want a refund");
+        assert_eq!(s.conversation_plan, "Ask about order 123.");
+        assert_eq!(s.max_turns, DEFAULT_MAX_TURNS);
+        assert_eq!(s.max_turns, 10);
+        assert!(!s.require_finished);
+        assert_eq!(s.clone().max_turns(0).max_turns, 1);
+        assert_eq!(s.clone().max_turns(99).max_turns, MAX_MAX_TURNS);
+        assert_eq!(s.clone().max_turns(99).max_turns, 50);
+        assert_eq!(s.clone().max_turns(7).max_turns, 7);
+        assert!(s.require_finished(true).require_finished);
+    }
 }

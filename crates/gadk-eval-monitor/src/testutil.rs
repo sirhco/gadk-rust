@@ -400,6 +400,7 @@ pub(crate) fn run(id: &str, started: i64, turns: &[(&str, &str, &[&str])]) -> Pr
                 })
                 .collect(),
             error: None,
+            simulation_end: None,
         },
         content_complete: true,
         tools_complete: true,

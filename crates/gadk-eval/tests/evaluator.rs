@@ -21,11 +21,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt as _;
+use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use gadk_agent::Agent;
 use gadk_engine::llm::{LlmAgentConfig, agent as llm_agent};
 use gadk_engine::testutil::MockModel;
-use gadk_eval::{EvalError, EvalSet, Evaluator, Outcome, Variant};
+use gadk_eval::{
+    EvalError, EvalSet, Evaluator, JudgeBackend, JudgeOutcome, JudgeRequest, Outcome,
+    SimulationEnd, Variant,
+};
 use gadk_genai::{Content, ROLE_MODEL};
 use gadk_model::{Llm, LlmRequest, LlmResponse, ModelError};
 
@@ -424,4 +428,122 @@ async fn run_measured_rejects_invalid_variants_before_build() {
         })
         .await;
     assert!(matches!(r, Err(EvalError::Variant(_))));
+}
+
+/// One simulated case that requires `finished`, with at most 3 turns.
+const SIMULATED: &str = r#"
+name: simulated
+cases:
+  - id: refund
+    simulate:
+      starting_prompt: "I want a refund"
+      conversation_plan: "Ask for a refund for order 123."
+      max_turns: 3
+    expect: [finished: {}]
+"#;
+
+/// A judge backend that is never expected to grade (the simulated set has no judge scorer).
+struct Unused;
+
+impl JudgeBackend for Unused {
+    fn grade<'a>(&'a self, _req: &'a JudgeRequest) -> BoxFuture<'a, JudgeOutcome> {
+        Box::pin(async { JudgeOutcome::Error("unused".into()) })
+    }
+}
+
+async fn run_simulated(evaluator: Evaluator, agent_replies: usize) -> gadk_eval::CaseRun {
+    let set = EvalSet::from_yaml(SIMULATED).unwrap();
+    let report = evaluator
+        .run(&set, &[Variant::new("v")], |_| {
+            Ok::<_, String>(agent(always("Which order?", agent_replies)))
+        })
+        .await
+        .unwrap();
+    report.variants[0].runs[0].clone()
+}
+
+#[tokio::test]
+async fn simulated_runs_use_the_judge_model_without_a_simulator() {
+    let judge = always("</finished>", 1);
+    let run = run_simulated(Evaluator::new(judge.clone()), 1).await;
+    assert_eq!(run.transcript.error, None);
+    assert_eq!(run.transcript.turns.len(), 1);
+    assert_eq!(run.transcript.simulation_end, Some(SimulationEnd::Finished));
+    let scores: Vec<_> = run
+        .scores
+        .iter()
+        .map(|s| (s.kind.as_str(), s.outcome, s.rationale.as_str()))
+        .collect();
+    assert_eq!(
+        scores,
+        [("finished", Outcome::Pass, "the simulated user finished")]
+    );
+    assert_eq!(judge.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn simulated_runs_keep_the_judge_model_after_with_judge_backend() {
+    let judge = always("</finished>", 1);
+    let run = run_simulated(
+        Evaluator::new(judge.clone()).with_judge_backend(Arc::new(Unused)),
+        1,
+    )
+    .await;
+    assert_eq!(run.transcript.simulation_end, Some(SimulationEnd::Finished));
+    assert_eq!(judge.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn simulated_runs_use_the_user_simulator_when_set() {
+    let judge = always("</finished>", 1);
+    let simulator = MockModel::from_contents(vec![
+        Content::from_text("Order 123", ROLE_MODEL),
+        Content::from_text("</finished>", ROLE_MODEL),
+    ]);
+    let run = run_simulated(
+        Evaluator::new(judge.clone()).user_simulator(simulator.clone()),
+        2,
+    )
+    .await;
+    assert_eq!(run.transcript.error, None);
+    assert_eq!(run.transcript.turns[1].user, "Order 123");
+    assert_eq!(run.transcript.simulation_end, Some(SimulationEnd::Finished));
+    assert_eq!(simulator.requests().len(), 2);
+    assert!(judge.requests().is_empty());
+}
+
+#[tokio::test]
+async fn simulated_runs_without_a_simulator_model_are_errors() {
+    let run = run_simulated(Evaluator::with_backend(Arc::new(Unused)), 1).await;
+    let e = "simulated case needs a user simulator model (Evaluator::user_simulator)";
+    assert_eq!(run.transcript.error.as_deref(), Some(e));
+    assert!(run.transcript.turns.is_empty());
+    assert_eq!(
+        (
+            run.scores[0].kind.as_str(),
+            run.scores[0].outcome,
+            run.scores[0].rationale.as_str()
+        ),
+        ("finished", Outcome::Error, e)
+    );
+}
+
+#[tokio::test]
+async fn a_simulated_run_at_the_turn_cap_fails_finished() {
+    let set = EvalSet::from_yaml(SIMULATED).unwrap();
+    let report = Evaluator::new(always("Tell me more.", 3))
+        .run(&set, &[Variant::new("v")], |_| {
+            Ok::<_, String>(agent(always("Which order?", 3)))
+        })
+        .await
+        .unwrap();
+    let run = &report.variants[0].runs[0];
+    assert_eq!(run.transcript.turns.len(), 3);
+    assert_eq!(run.transcript.simulation_end, Some(SimulationEnd::TurnCap));
+    assert_eq!(run.scores[0].outcome, Outcome::Fail);
+    assert_eq!(
+        run.scores[0].rationale,
+        "reached max_turns (3) before the plan was finished"
+    );
+    assert!(!report.all_passed());
 }

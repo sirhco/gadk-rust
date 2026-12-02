@@ -352,7 +352,7 @@ fn parse(doc: &Value) -> Result<GuardSpec, String> {
         (Some(_), false) => {
             return Err("`judge` is set but no `eval` check has an `llm_judge` scorer".into());
         }
-        (Some(v), true) => Some(parse_judge(v, spec.source.project())?),
+        (Some(v), true) => Some(parse_judge(v, "judge", spec.source.project())?),
     };
     Ok(spec)
 }

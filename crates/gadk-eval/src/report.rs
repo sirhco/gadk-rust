@@ -190,6 +190,7 @@ mod tests {
                     calls: vec![],
                 }],
                 error: None,
+                simulation_end: None,
             },
             scores,
         }

@@ -30,6 +30,9 @@
 //!   model: gemini-3.8-flash          #   project defaults to `project`, location to
 //!                                    #   `location`; without `judge`, the judge is the
 //!                                    #   first variant's model
+//! simulator:                         # optional; the user simulator of the set's `simulate`
+//!   model: gemini-3.8-flash          #   cases; keys and defaults as for `judge`; without
+//!                                    #   `simulator`, the judge spec is used
 //! agent:
 //!   name: assistant                  # [A-Za-z_][A-Za-z0-9_]{0,63}, not `user`
 //!   description: Answers questions.  # optional, default ""
@@ -52,7 +55,7 @@ use std::path::{Path, PathBuf};
 
 use gadk_eval::Variant;
 use gadk_prompts::{Label, Selector, validate_name};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::error::MonitorError;
 use crate::spec::{
@@ -90,6 +93,9 @@ pub struct ExperimentSpec {
     pub prompts: Option<String>,
     /// The judge model, with its project and location defaults filled in.
     pub judge: JudgeSpec,
+    /// The model that plays the user in the set's simulated cases, with its project and
+    /// location defaults filled in; a copy of `judge` when the spec has no `simulator` block.
+    pub simulator: JudgeSpec,
     /// The agent every variant runs.
     pub agent: ExperimentAgent,
     /// The variants in spec order, each with its model set ([`Variant::model`]); under
@@ -176,7 +182,16 @@ fn parse(doc: &Value) -> Result<ExperimentSpec, String> {
         top,
         "",
         &[
-            "name", "set", "project", "location", "runs", "prompts", "model", "judge", "agent",
+            "name",
+            "set",
+            "project",
+            "location",
+            "runs",
+            "prompts",
+            "model",
+            "judge",
+            "simulator",
+            "agent",
             "variants",
         ],
     )?;
@@ -233,23 +248,14 @@ fn parse(doc: &Value) -> Result<ExperimentSpec, String> {
         _ => {}
     }
     let variants = parse_variants(top.get("variants"), model.as_deref(), prompt)?;
-    let judge = match top.get("judge") {
-        None | Some(Value::Null) => JudgeSpec {
-            model: variants[0].model().unwrap_or_default().to_owned(),
-            project: project.clone(),
-            location: location.clone(),
-            timeout: DEFAULT_JUDGE_TIMEOUT,
-        },
-        Some(v) => {
-            let m = v.as_object().ok_or("`judge` must be a mapping")?;
-            check_keys(m, "`judge`: ", &["model", "project", "location"])?;
-            let mut judge = parse_judge(v, &project)?;
-            if matches!(m.get("location"), None | Some(Value::Null)) {
-                judge.location = location.clone();
-            }
-            judge
-        }
-    };
+    let judge = parse_model_spec(top, "judge", &project, &location)?.unwrap_or_else(|| JudgeSpec {
+        model: variants[0].model().unwrap_or_default().to_owned(),
+        project: project.clone(),
+        location: location.clone(),
+        timeout: DEFAULT_JUDGE_TIMEOUT,
+    });
+    let simulator =
+        parse_model_spec(top, "simulator", &project, &location)?.unwrap_or_else(|| judge.clone());
     Ok(ExperimentSpec {
         name,
         set: PathBuf::from(set),
@@ -258,9 +264,32 @@ fn parse(doc: &Value) -> Result<ExperimentSpec, String> {
         runs,
         prompts,
         judge,
+        simulator,
         agent,
         variants,
     })
+}
+
+/// The optional `key` mapping (`judge` or `simulator`): keys `model`, `project` and `location`
+/// only, with `project` and `location` defaulting to the experiment's. `None` when absent.
+fn parse_model_spec(
+    top: &Map<String, Value>,
+    key: &str,
+    project: &str,
+    location: &str,
+) -> Result<Option<JudgeSpec>, String> {
+    let Some(v) = top.get(key).filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let m = v
+        .as_object()
+        .ok_or_else(|| format!("`{key}` must be a mapping"))?;
+    check_keys(m, &format!("`{key}`: "), &["model", "project", "location"])?;
+    let mut spec = parse_judge(v, key, project)?;
+    if matches!(m.get("location"), None | Some(Value::Null)) {
+        spec.location = location.to_owned();
+    }
+    Ok(Some(spec))
 }
 
 fn parse_agent(v: Option<&Value>) -> Result<ExperimentAgent, String> {
@@ -826,5 +855,72 @@ variants:
             ExperimentSpec::load(&missing),
             Err(MonitorError::Spec(m)) if m.starts_with("experiment spec: reading ")
         ));
+    }
+
+    #[test]
+    fn the_simulator_defaults_to_the_judge() {
+        for yaml in [FULL.to_owned(), TEXT.to_owned()] {
+            let s = ExperimentSpec::from_yaml(&yaml).unwrap();
+            assert_eq!(s.simulator, s.judge, "{yaml}");
+        }
+    }
+
+    #[test]
+    fn parses_the_simulator_block() {
+        let base = with(TEXT, "location", "europe-west4");
+        let s = ExperimentSpec::from_yaml(&with(&base, "simulator", "{ model: sim }")).unwrap();
+        assert_eq!(
+            s.simulator,
+            JudgeSpec {
+                model: "sim".into(),
+                project: "p".into(),
+                location: "europe-west4".into(),
+                timeout: DEFAULT_JUDGE_TIMEOUT,
+            }
+        );
+        let s = ExperimentSpec::from_yaml(&with(
+            &base,
+            "simulator",
+            "{ model: sim, project: q, location: us-east1 }",
+        ))
+        .unwrap();
+        assert_eq!(
+            (
+                s.simulator.model.as_str(),
+                s.simulator.project.as_str(),
+                s.simulator.location.as_str()
+            ),
+            ("sim", "q", "us-east1")
+        );
+        // The judge is unaffected.
+        assert_eq!(s.judge.model, "m1");
+    }
+
+    #[test]
+    fn simulator_errors_name_the_simulator() {
+        for (yaml, want) in [
+            (
+                with(TEXT, "simulator", "{ model: s, timeout: 30s }"),
+                "experiment spec: `simulator`: unknown key `timeout` (expected one of: model, project, location)",
+            ),
+            (
+                with(TEXT, "simulator", "gemini"),
+                "experiment spec: `simulator` must be a mapping",
+            ),
+            (
+                with(TEXT, "simulator", "{ project: q }"),
+                "experiment spec: `simulator.model` must be a non-empty string",
+            ),
+            (
+                with(TEXT, "simulator", "{ model: s, location: \"us/x\" }"),
+                "experiment spec: `simulator.location` must match [A-Za-z0-9-]+",
+            ),
+            (
+                with(TEXT, "simulator", "{ model: s, project: \"a b\" }"),
+                "experiment spec: `simulator.project` must match [A-Za-z0-9_-]+",
+            ),
+        ] {
+            assert_eq!(spec_err(&yaml), want, "{yaml}");
+        }
     }
 }

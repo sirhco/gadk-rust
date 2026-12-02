@@ -299,6 +299,7 @@ mod tests {
                 },
             ],
             error: None,
+            simulation_end: None,
         }
     }
 

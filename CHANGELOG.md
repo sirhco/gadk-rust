@@ -7,6 +7,20 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- Simulated users in eval sets.
+  - `gadk-eval`: a case can set `simulate` (`starting_prompt`, `conversation_plan`,
+    `max_turns`) instead of `turns`; an LLM plays the user after the first message, following
+    the plan, and ends the conversation with `</finished>`. New check `finished: {}`. New
+    `UserSimulation`, `EvalCase::simulation`, `SimulationEnd` and
+    `RunTranscript::simulation_end`, `Evaluator::user_simulator`, `finished_result` and
+    `simulator_prompt`. Code that builds `EvalCase` or `RunTranscript` with a full struct
+    literal needs the new field.
+  - `gadk-eval-monitor`: experiment specs take an optional `simulator:` block (`model`,
+    `project`, `location`; by default the judge's), built only when the set has a simulated
+    case; `ExperimentReport::rescore` keeps the `finished` check.
+
 ## [0.5.43] - 2026-12-02
 
 ### Added
