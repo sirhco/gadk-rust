@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.40] - 2026-12-01
+
 ### Added
 
 - Per-user consent for MCP toolsets.
@@ -1319,7 +1321,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.39...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.40...HEAD
+[0.5.40]: https://github.com/sirhco/gadk-rust/compare/v0.5.39...v0.5.40
 [0.5.39]: https://github.com/sirhco/gadk-rust/compare/v0.5.38...v0.5.39
 [0.5.38]: https://github.com/sirhco/gadk-rust/compare/v0.5.37...v0.5.38
 [0.5.37]: https://github.com/sirhco/gadk-rust/compare/v0.5.36...v0.5.37
