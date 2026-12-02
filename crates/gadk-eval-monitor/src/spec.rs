@@ -305,7 +305,7 @@ fn parse(doc: &Value) -> Result<MonitorSpec, String> {
             return Err("`judge` is required when a scorer is `llm_judge`".into());
         }
         (Some(_), false) => return Err("`judge` is set but no scorer is `llm_judge`".into()),
-        (Some(v), true) => Some(parse_judge(v, source.project())?),
+        (Some(v), true) => Some(parse_judge(v, "judge", source.project())?),
     };
     Ok(MonitorSpec {
         name,
@@ -377,36 +377,43 @@ fn parse_cloud_trace(v: &Value) -> Result<SourceSpec, String> {
     Ok(SourceSpec::CloudTrace { project })
 }
 
-/// The `judge` mapping `v`, with `project` defaulting to `source_project`.
-pub(crate) fn parse_judge(v: &Value, source_project: &str) -> Result<JudgeSpec, String> {
-    let m = v.as_object().ok_or("`judge` must be a mapping")?;
-    check_keys(m, "`judge`: ", &["model", "project", "location", "timeout"])?;
+/// The `key` mapping `v` (`judge`, or an experiment's `simulator`), with `project` defaulting to
+/// `source_project`; errors name `key` (`` `simulator.model` must be a non-empty string ``).
+pub(crate) fn parse_judge(v: &Value, key: &str, source_project: &str) -> Result<JudgeSpec, String> {
+    let m = v
+        .as_object()
+        .ok_or_else(|| format!("`{key}` must be a mapping"))?;
+    check_keys(
+        m,
+        &format!("`{key}`: "),
+        &["model", "project", "location", "timeout"],
+    )?;
     let model = required(
         m,
         "model",
         |s| !s.trim().is_empty(),
-        "`judge.model` must be a non-empty string",
+        &format!("`{key}.model` must be a non-empty string"),
     )?;
     let project = string_field(
         m,
         "project",
         is_project_id,
-        "`judge.project` must match [A-Za-z0-9_-]+",
+        &format!("`{key}.project` must match [A-Za-z0-9_-]+"),
     )?
     .unwrap_or_else(|| source_project.to_owned());
     let location = string_field(
         m,
         "location",
         is_location,
-        "`judge.location` must match [A-Za-z0-9-]+",
+        &format!("`{key}.location` must match [A-Za-z0-9-]+"),
     )?
     .unwrap_or_else(|| DEFAULT_JUDGE_LOCATION.to_owned());
     let timeout = match m.get("timeout") {
         None | Some(Value::Null) => DEFAULT_JUDGE_TIMEOUT,
-        Some(v) => v
+        Some(t) => t
             .as_str()
             .and_then(parse_timeout)
-            .ok_or("`judge.timeout` must be <n>s or <n>m with n >= 1")?,
+            .ok_or_else(|| format!("`{key}.timeout` must be <n>s or <n>m with n >= 1"))?,
     };
     Ok(JudgeSpec {
         model,

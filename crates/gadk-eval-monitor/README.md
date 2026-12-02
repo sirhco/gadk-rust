@@ -554,6 +554,9 @@ prompts: file://prompts            # prompt store: file://<dir> (a relative dir 
 model: gemini-3.8-flash            # default model of variants without one
 judge:                             # optional; keys model, project, location only
   model: gemini-3.8-flash          #   project and location default to the ones above
+simulator:                         # optional; the user simulator of the set's `simulate`
+  model: gemini-3.8-flash          #   cases; keys and defaults as for judge; without it the
+                                   #   judge's model, project and location are used
 agent:
   name: assistant                  # [A-Za-z_][A-Za-z0-9_]{0,63}, not `user`
   description: Answers questions.  # optional
@@ -571,6 +574,14 @@ variants:                          # 2-10, unique names [A-Za-z0-9_-]{1,64}
 Without `judge`, the first variant's model judges, in `project` and `location`. Every
 variant records its model (and, with `agent.prompt`, its prompt selector) in the report, so
 `summary()` and the console show a model column.
+
+An eval set with `simulate` cases (see the `gadk-eval` README) needs a user simulator model:
+the `simulator` block, or else the judge's model, project and location. It is built only when
+the set has a simulated case, under every `--judge-backend` and `--judge-mode`; when it names
+the same model, project and location as a Gemini judge model the command built, that model is
+reused. Its build errors read `gadk-eval: judge: simulator: building <model> on Vertex AI:
+<detail>`. With `--judge-mode batch` the `finished` check is kept when the runs are scored
+again.
 
 The command loads the spec and the eval set, opens the prompt store and checks that every
 variant's prompt version exists, opens the `--out` store, builds the judge and one model per

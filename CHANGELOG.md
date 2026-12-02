@@ -17,6 +17,9 @@ the public API.
     `RunTranscript::simulation_end`, `Evaluator::user_simulator`, `finished_result` and
     `simulator_prompt`. Code that builds `EvalCase` or `RunTranscript` with a full struct
     literal needs the new field.
+  - `gadk-eval-monitor`: experiment specs take an optional `simulator:` block (`model`,
+    `project`, `location`; by default the judge's), built only when the set has a simulated
+    case; `ExperimentReport::rescore` keeps the `finished` check.
 
 ## [0.5.43] - 2026-12-02
 

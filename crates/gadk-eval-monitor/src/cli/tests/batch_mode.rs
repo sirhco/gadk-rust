@@ -476,3 +476,59 @@ async fn a_failed_experiment_batch_exits_2_and_stores_nothing() {
     assert_eq!(backends.predictor.calls().len(), 1);
     assert!(!out.exists() || std::fs::read_dir(&out).unwrap().count() == 0);
 }
+
+#[tokio::test]
+async fn a_simulated_experiment_in_batch_mode_keeps_finished() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = experiment_spec(dir.path(), true);
+    std::fs::write(
+        dir.path().join("sets/smoke.yaml"),
+        "name: smoke\ncases:\n  - id: chat\n    simulate: { starting_prompt: \"Say something.\", conversation_plan: \"Keep chatting.\", max_turns: 2 }\n    expect: [finished: {}, llm_judge: Polite]\n",
+    )
+    .unwrap();
+    let out = dir.path().join("reports");
+    let backends = Batched::new(Vec::new(), FakePredictor::new(VERDICT));
+    let (code, stdout, stderr) = cli_run(
+        &batch_args(&["experiment", &spec, "--out", &out.display().to_string()]),
+        &backends,
+    )
+    .await;
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    // No `simulator` block: the simulator is the judge spec, built although batch mode builds
+    // no judge model.
+    assert_eq!(
+        backends.calls(),
+        [
+            "batch_predictor m-judge p/us gs://bkt/stage 21600s",
+            "judge m-judge",
+            "model p/us/m-flash"
+        ]
+    );
+    let name = stdout
+        .lines()
+        .last()
+        .unwrap()
+        .strip_prefix("stored report ")
+        .unwrap();
+    let json = std::fs::read_to_string(out.join("experiments").join(name)).unwrap();
+    let report = ExperimentReport::from_json(&json).unwrap();
+    for run in report.report.variants.iter().flat_map(|v| &v.runs) {
+        assert_eq!(run.transcript.turns.len(), 2);
+        let scores: Vec<(&str, gadk_eval::Outcome, &str)> = run
+            .scores
+            .iter()
+            .map(|s| (s.kind.as_str(), s.outcome, s.rationale.as_str()))
+            .collect();
+        assert_eq!(
+            scores,
+            [
+                ("llm_judge", gadk_eval::Outcome::Pass, "ok"),
+                (
+                    "finished",
+                    gadk_eval::Outcome::Fail,
+                    "reached max_turns (2) before the plan was finished"
+                ),
+            ]
+        );
+    }
+}
