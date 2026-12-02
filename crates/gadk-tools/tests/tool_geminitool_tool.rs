@@ -17,7 +17,10 @@
 //! Port of Go tool/geminitool/tool_test.go.
 
 use gadk_agent::Context;
-use gadk_genai::{GenerateContentConfig, GoogleMaps, GoogleSearch, Tool as GenaiTool};
+use gadk_agent::tool::Tool;
+use gadk_genai::{
+    GenerateContentConfig, GoogleMaps, GoogleSearch, Tool as GenaiTool, ToolCodeExecution,
+};
 use gadk_model::LlmRequest;
 use gadk_tools::gemini;
 
@@ -78,4 +81,50 @@ async fn test_gemini_tool_process_request() {
             c.name
         );
     }
+}
+
+fn code_execution() -> GenaiTool {
+    GenaiTool {
+        code_execution: Some(ToolCodeExecution {}),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn code_execution_adds_one_tool_for_gemini() {
+    let mut req = LlmRequest {
+        model: "gemini-3.8-flash".into(),
+        ..Default::default()
+    };
+    gemini::CodeExecution
+        .process_request(&Context::builder().build(), &mut req)
+        .await
+        .unwrap();
+    assert_eq!(req.config.unwrap().tools, vec![code_execution()]);
+}
+
+#[tokio::test]
+async fn code_execution_rejects_non_gemini_models() {
+    let mut req = LlmRequest {
+        model: "claude-sonnet".into(),
+        ..Default::default()
+    };
+    let err = gemini::CodeExecution
+        .process_request(&Context::builder().build(), &mut req)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "cannot process: Code execution tool is not supported for model claude-sonnet"
+    );
+    assert!(req.config.is_none());
+}
+
+#[test]
+fn code_execution_name_and_description() {
+    assert_eq!(gemini::CodeExecution.name(), "code_execution");
+    assert_eq!(
+        gemini::CodeExecution.description(),
+        "Runs Python code the model writes, inside the model, to compute answers."
+    );
 }

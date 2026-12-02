@@ -13,8 +13,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! No-op processors for features the engine does not implement: NL-planning and
-//! code-execution request processors, NL-planning and code-execution response processors.
+//! No-op processors for features the engine does not implement: the NL-planning request and
+//! response processors.
 
 use futures::future::BoxFuture;
 use gadk_agent::{AgentError, InvocationContext};
@@ -33,25 +33,7 @@ pub(crate) fn nl_planning_request_processor<'a>(
 }
 
 /// No-op; kept so the chain order stays visible.
-pub(crate) fn code_execution_request_processor<'a>(
-    _ctx: &'a InvocationContext,
-    _req: &'a mut LlmRequest,
-    _f: &'a Flow,
-) -> BoxFuture<'a, Result<Vec<Event>, AgentError>> {
-    Box::pin(async { Ok(Vec::new()) })
-}
-
-/// No-op; kept so the chain order stays visible.
 pub(crate) fn nl_planning_response_processor(
-    _ctx: &InvocationContext,
-    _req: &LlmRequest,
-    _resp: &mut LlmResponse,
-) -> Result<(), AgentError> {
-    Ok(())
-}
-
-/// No-op; kept so the chain order stays visible.
-pub(crate) fn code_execution_response_processor(
     _ctx: &InvocationContext,
     _req: &LlmRequest,
     _resp: &mut LlmResponse,

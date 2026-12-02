@@ -7,6 +7,17 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- Gemini's built-in code execution.
+  - `gadk-tools`: `gemini::CodeExecution`, a built-in tool that lets the model write and run
+    Python inside Gemini.
+  - `gadk-engine`: when a request uses code execution and the runner has an artifact service,
+    files in the model's response (charts, CSVs) are saved as artifacts named
+    `code_execution_<event id>_<n>.<ext>`, listed in the event's `artifact_delta`, and replaced
+    by the note `Saved as artifact: <name>.`.
+  - New example `code_execution`: an agent that answers with code execution in the console.
+
 ## [0.5.41] - 2026-12-01
 
 ### Fixed

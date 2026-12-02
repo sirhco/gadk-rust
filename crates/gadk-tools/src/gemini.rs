@@ -16,10 +16,10 @@
 //! Gemini native tools.
 //!
 //! [`new`] wraps any [`gadk_genai::Tool`] (for example a retrieval tool). The unit structs
-//! [`GoogleSearch`], [`GoogleMaps`], [`UrlContext`] and [`EnterpriseWebSearch`] are the default
-//! built-ins. None of them declares a function, so the flow never packs them into
-//! `LlmRequest::tools`. Each one adds its `genai::Tool` to `req.config.tools` in
-//! `process_request`, after its model checks.
+//! [`GoogleSearch`], [`GoogleMaps`], [`UrlContext`], [`EnterpriseWebSearch`] and
+//! [`CodeExecution`] are the default built-ins. None of them declares a function, so the flow
+//! never packs them into `LlmRequest::tools`. Each one adds its `genai::Tool` to
+//! `req.config.tools` in `process_request`, after its model checks.
 
 use std::any::Any;
 use std::sync::Arc;
@@ -196,6 +196,42 @@ impl Tool for UrlContext {
             req,
             gadk_genai::Tool {
                 url_context: Some(gadk_genai::URLContext::default()),
+                ..Default::default()
+            },
+        );
+        Ok(())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// A built-in tool that lets Gemini models write and run Python code inside the model to compute
+/// answers. It executes nothing locally. Files the code produces come back as `inline_data` parts;
+/// with an artifact service, the engine saves them as artifacts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CodeExecution;
+
+#[async_trait]
+impl Tool for CodeExecution {
+    fn name(&self) -> &str {
+        "code_execution"
+    }
+
+    fn description(&self) -> &str {
+        "Runs Python code the model writes, inside the model, to compute answers."
+    }
+
+    /// Adds code execution to the request; any non-Gemini model is rejected.
+    async fn process_request(&self, _ctx: &Context, req: &mut LlmRequest) -> Result<(), ToolError> {
+        if !is_gemini_model(&req.model) {
+            return Err(unsupported("Code execution", &req.model));
+        }
+        set_tool(
+            req,
+            gadk_genai::Tool {
+                code_execution: Some(gadk_genai::ToolCodeExecution {}),
                 ..Default::default()
             },
         );
