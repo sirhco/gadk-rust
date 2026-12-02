@@ -15,6 +15,7 @@
 
 //! The request/response processor chain run around each model call.
 
+pub(crate) mod auth;
 pub(crate) mod basic;
 pub(crate) mod compaction;
 pub(crate) mod confirmation;
@@ -40,7 +41,7 @@ pub(crate) fn default_request_processors() -> Vec<RequestProcessor> {
     vec![
         basic::basic_request_processor as RequestProcessor,
         tools::tools_processor,
-        stubs::auth_preprocessor,
+        auth::auth_preprocessor,
         confirmation::request_confirmation_processor,
         instructions::instructions_request_processor,
         identity::identity_request_processor,

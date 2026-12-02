@@ -56,8 +56,8 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-tools -> gadk-platform is missing" in e for e in errs), errs)
 
-    def test_auth_edges_are_exactly_agent_and_platform(self):
-        self.assertEqual(cwd.ALLOWED["gadk-auth"], {"gadk-agent", "gadk-platform"})
+    def test_auth_edges_are_exactly_agent_platform_and_session(self):
+        self.assertEqual(cwd.ALLOWED["gadk-auth"], {"gadk-agent", "gadk-platform", "gadk-session"})
         self.assertIn("gadk-auth", cwd.ALLOWED["gadk"])
         # 2c: gadk-mcp applies credentials to MCP requests; 5b: gadk-a2a applies them to A2A calls;
         # 5c: gadk-agentregistry authenticates registry calls with ADC; openapi: gadk-openapi

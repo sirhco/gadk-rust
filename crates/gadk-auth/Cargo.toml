@@ -18,6 +18,7 @@ gcp = []
 [dependencies]
 gadk-agent = { workspace = true }
 gadk-platform = { workspace = true }
+gadk-session = { workspace = true }
 async-trait = { workspace = true }
 futures = { workspace = true }
 tokio = { workspace = true }
@@ -35,6 +36,8 @@ base64 = { workspace = true }
 parking_lot = { workspace = true }
 regex = { workspace = true }
 sha2 = { workspace = true }
+url = { workspace = true }
+rand = { workspace = true }
 google-cloud-auth = { workspace = true, features = ["idtoken"] }
 
 [dev-dependencies]

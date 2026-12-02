@@ -44,6 +44,64 @@ tool, `AuthContext::from(&ctx)` takes the identity from the tool's context.
 For callers that build requests themselves, `apply_credential`, `refresh_credential` and
 `is_auth_rejected` are the same steps the transport runs.
 
+## Per-user OAuth consent
+
+`OAuth2UserProvider` calls an API as the end user, with the OAuth 2.0 authorization-code flow
+and PKCE (S256):
+
+```rust,ignore
+use std::sync::Arc;
+use gadk_auth::OAuth2UserProvider;
+
+let calendar_user = Arc::new(
+    OAuth2UserProvider::builder()
+        .client_id(client_id)
+        .client_secret(client_secret)
+        .auth_url("https://accounts.google.com/o/oauth2/v2/auth")
+        .token_url("https://oauth2.googleapis.com/token")
+        .scopes(["https://www.googleapis.com/auth/calendar.readonly"])
+        .redirect_uri("http://localhost:8085/callback")
+        .build()?,
+);
+```
+
+- **The round trip:** a call for a user without a token fails with a `ConsentRequiredError`.
+  A tool hands it to `gadk_auth::consent::handle(ctx, provider, consent)`:
+  - the first time, `handle` records an `adk_request_credential` request for the call and
+    returns `ConsentStep::Requested`, and the tool returns a pending result; the engine sends
+    the request to the client;
+  - when the user answers, the engine writes the answer to the session state as
+    `temp:<credential key>` and runs the call again; `handle` then calls
+    `CredentialProvider::complete_consent`, which exchanges the code and stores the token, and
+    returns `ConsentStep::Retry`, and the tool repeats its request.
+
+  The OpenAPI toolset does this for you. MCP toolsets do not support it yet.
+- **Answers:** a client answers with the config it was sent, its
+  `exchangedAuthCredential.oauth2.authResponseUri` set to the address the browser was
+  redirected to (or `authCode` and `state` set). The console launcher does this: it prints the
+  consent URL and reads the pasted address; an empty line sends an answer with no code, and the
+  provider fails with "user consent failed: the response has no authorization code". The
+  client's answer, the redirect URL that carries the one-time authorization code, is stored in
+  the session's events as the function response, as in the ADK protocol; the code is
+  single-use and bound to the PKCE verifier.
+- **Redirect URI:** register it on the OAuth client. Nothing needs to listen on it: after
+  consent the browser shows an error page, and its address bar holds the code. For local use, a
+  Desktop client with `http://localhost:8085/callback` works.
+- **Tokens:** each user's token is kept in the provider's `CredentialStore` (an
+  `InMemoryCredentialStore` unless you set `store(...)`) under the app, the user and the
+  credential key. It is used while it has more than 60 seconds left, then refreshed with the
+  refresh token; a refresh the server rejects with 400 or 401 asks for consent again. The
+  entry is kept until the refresh token expires, or for 30 days.
+- **Credential key:** `oauth2_` plus 16 hex digits of a SHA-256 of the client ID and the sorted
+  scopes, unless set with `credential_key(...)`.
+- **One process:** pending requests (their `state` and PKCE verifier) live in the provider for
+  10 minutes, so a consent started on one replica cannot finish on another; use sticky
+  sessions until a shared store exists. Refreshes are single-flight per user within a process.
+- **Secrets:** the request sent to the client carries the consent URL and `state` only; the
+  client secret, the verifier, the code and the tokens never reach events or tool results, and
+  `Debug` redacts them.
+- **Clock:** `time_provider(...)` sets the clock behind the expiry checks (tests).
+
 ## Features
 
 | Feature | Default | Adds |

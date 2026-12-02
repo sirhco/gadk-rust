@@ -1265,6 +1265,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "axum",
+ "chrono",
  "futures",
  "gadk-a2a",
  "gadk-agent",
@@ -1540,10 +1541,12 @@ dependencies = [
  "futures",
  "gadk-agent",
  "gadk-platform",
+ "gadk-session",
  "google-cloud-auth",
  "http",
  "parking_lot 0.13.0",
  "pretty_assertions",
+ "rand 0.10.3",
  "regex",
  "reqwest",
  "reqwest-middleware",
@@ -1554,6 +1557,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "url",
  "uuid",
 ]
 

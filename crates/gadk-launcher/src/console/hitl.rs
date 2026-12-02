@@ -14,8 +14,8 @@
 // limitations under the License.
 
 //! Human-in-the-loop prompting: prompting for pending interrupts (tool confirmations,
-//! workflow input requests and other long-running calls) and answering them with function
-//! responses.
+//! credential requests, workflow input requests and other long-running calls) and answering
+//! them with function responses.
 
 use std::collections::HashSet;
 use std::io::Write;
@@ -24,6 +24,7 @@ use gadk_agent::{REQUEST_CONFIRMATION_FUNCTION_CALL_NAME, original_call_from};
 use gadk_engine::workflow::WORKFLOW_INPUT_FUNCTION_CALL_NAME;
 use gadk_genai::{FunctionCall, FunctionResponse, Part};
 use gadk_session::Event;
+use gadk_session::toolauth::{self, REQUEST_CREDENTIAL_FUNCTION_CALL_NAME};
 use serde_json::{Map, Value};
 
 /// One HITL prompt the agent emitted on the previous turn that still needs
@@ -77,6 +78,7 @@ pub(crate) fn render_interrupt_prompt(out: &mut dyn Write, p: &PendingInterrupt)
     match p.name.as_str() {
         WORKFLOW_INPUT_FUNCTION_CALL_NAME => render_workflow_input_prompt(out, &p.args),
         REQUEST_CONFIRMATION_FUNCTION_CALL_NAME => render_tool_confirmation_prompt(out, &p.args),
+        REQUEST_CREDENTIAL_FUNCTION_CALL_NAME => render_credential_prompt(out, &p.name, &p.args),
         _ => render_generic_interrupt_prompt(out, &p.name, &p.args),
     }
     let _ = out.write_all(b"User -> ");
@@ -90,6 +92,7 @@ pub(crate) fn build_interrupt_response(p: &PendingInterrupt, user_input: &str) -
     let response = match p.name.as_str() {
         WORKFLOW_INPUT_FUNCTION_CALL_NAME => workflow_input_response_from_user_input(line),
         REQUEST_CONFIRMATION_FUNCTION_CALL_NAME => tool_confirmation_response_from_user_input(line),
+        REQUEST_CREDENTIAL_FUNCTION_CALL_NAME => credential_response_from_user_input(&p.args, line),
         _ => generic_response_from_user_input(line),
     };
     Part {
@@ -163,6 +166,60 @@ fn tool_confirmation_response_from_user_input(line: &str) -> Map<String, Value> 
     let lower = line.to_lowercase();
     let confirmed = matches!(lower.trim(), "y" | "yes" | "true" | "confirm");
     Map::from_iter([("confirmed".to_owned(), Value::Bool(confirmed))])
+}
+
+/// The `authConfig` of an `adk_request_credential` call's args, when they decode.
+fn requested_config(args: &Map<String, Value>) -> Option<toolauth::Config> {
+    serde_json::from_str::<toolauth::ToolArguments>(&Value::Object(args.clone()).to_string())
+        .ok()
+        .map(|a| a.auth_config)
+}
+
+/// `Agent -> Open this URL to grant access:`, the consent URL on a line of its own (so it can
+/// be copied whole) and how to answer. Args without a consent URL get the generic prompt.
+fn render_credential_prompt(out: &mut dyn Write, name: &str, args: &Map<String, Value>) {
+    let auth_uri = requested_config(args)
+        .and_then(|c| c.exchanged_auth_credential)
+        .and_then(|c| c.oauth2)
+        .map(|o| o.auth_uri)
+        .filter(|uri| !uri.is_empty());
+    let Some(auth_uri) = auth_uri else {
+        render_generic_interrupt_prompt(out, name, args);
+        return;
+    };
+    let _ = writeln!(out, "Agent -> Open this URL to grant access:");
+    let _ = writeln!(out, "{auth_uri}");
+    let _ = writeln!(
+        out,
+        "  Then paste the address your browser was sent to (an empty line cancels; the tool then reports that no authorization code was given)."
+    );
+}
+
+/// The call's `authConfig`, at the top level, with
+/// `exchangedAuthCredential.oauth2.authResponseUri` set to the trimmed line; an empty line
+/// leaves it empty: the tool then reports that no authorization code was given. Args that do not decode get the
+/// generic reply.
+fn credential_response_from_user_input(
+    args: &Map<String, Value>,
+    line: &str,
+) -> Map<String, Value> {
+    let Some(mut config) = requested_config(args) else {
+        return generic_response_from_user_input(line);
+    };
+    let credential = config
+        .exchanged_auth_credential
+        .get_or_insert_with(|| toolauth::Credential {
+            auth_type: toolauth::CredentialType::OAUTH2,
+            ..Default::default()
+        });
+    credential
+        .oauth2
+        .get_or_insert_with(Default::default)
+        .auth_response_uri = line.trim().to_owned();
+    match serde_json::to_value(&config) {
+        Ok(Value::Object(map)) => map,
+        _ => generic_response_from_user_input(line),
+    }
 }
 
 /// The fallback for kinds the launcher does not recognize; the
@@ -362,5 +419,138 @@ mod tests {
             String::from_utf8(out).unwrap(),
             "Agent -> Input requested\n  Expected response schema: {\"type\":\"string\"}\n"
         );
+    }
+
+    const CONSENT_URL: &str = "https://accounts.example/authorize?client_id=c&state=st-1";
+
+    /// The `adk_request_credential` interrupt as the console finds it in a turn's events.
+    fn credential_interrupt() -> PendingInterrupt {
+        let config = toolauth::Config {
+            auth_scheme: toolauth::Scheme {
+                r#type: toolauth::SchemeType::OAUTH2,
+                flows: Some(toolauth::OAuthFlows {
+                    authorization_code: Some(toolauth::OAuthFlow {
+                        authorization_url: "https://accounts.example/authorize".into(),
+                        token_url: "https://accounts.example/token".into(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            exchanged_auth_credential: Some(toolauth::Credential {
+                auth_type: toolauth::CredentialType::OAUTH2,
+                oauth2: Some(toolauth::OAuth2Auth {
+                    auth_uri: CONSENT_URL.into(),
+                    state: "st-1".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            credential_key: "calendar".into(),
+            ..Default::default()
+        };
+        let args = serde_json::to_value(toolauth::ToolArguments {
+            function_call_id: "fc-1".into(),
+            auth_config: config,
+            extra: toolauth::Extra::new(),
+        })
+        .unwrap();
+        let event = Event {
+            long_running_tool_ids: vec!["req-1".into()],
+            response: gadk_model::LlmResponse {
+                content: Some(gadk_genai::Content::from_parts(
+                    vec![Part {
+                        function_call: Some(FunctionCall {
+                            id: "req-1".into(),
+                            name: REQUEST_CREDENTIAL_FUNCTION_CALL_NAME.into(),
+                            args: args.as_object().cloned().unwrap(),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }],
+                    "user",
+                )),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut pending = collect_pending_interrupts(&[event]);
+        assert_eq!(pending.len(), 1);
+        pending.remove(0)
+    }
+
+    fn expected_reply(auth_response_uri: Option<&str>) -> Value {
+        let mut oauth2 = json!({
+            "authUri": CONSENT_URL,
+            "state": "st-1",
+            "tokenEndpointAuthMethod": "client_secret_basic"
+        });
+        if let Some(uri) = auth_response_uri {
+            oauth2["authResponseUri"] = json!(uri);
+        }
+        json!({
+            "authScheme": {"type": "oauth2", "flows": {"authorizationCode": {
+                "authorizationUrl": "https://accounts.example/authorize",
+                "tokenUrl": "https://accounts.example/token",
+                "scopes": {}
+            }}},
+            "exchangedAuthCredential": {"authType": "oauth2", "oauth2": oauth2},
+            "credentialKey": "calendar"
+        })
+    }
+
+    #[test]
+    fn a_credential_request_prints_its_consent_url() {
+        let mut out = Vec::new();
+        render_interrupt_prompt(&mut out, &credential_interrupt());
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!(
+                "Agent -> Open this URL to grant access:\n{CONSENT_URL}\n  Then paste the address your browser was sent to (an empty line cancels; the tool then reports that no authorization code was given).\nUser -> "
+            )
+        );
+    }
+
+    #[test]
+    fn the_reply_is_the_auth_config_with_the_pasted_address() {
+        let p = credential_interrupt();
+        let part = build_interrupt_response(
+            &p,
+            " http://localhost:8085/callback?code=c-1&state=st-1\r\n",
+        );
+        let fr = part.function_response.unwrap();
+        assert_eq!(fr.id, "req-1");
+        assert_eq!(fr.name, REQUEST_CREDENTIAL_FUNCTION_CALL_NAME);
+        assert_eq!(
+            Value::Object(fr.response),
+            expected_reply(Some("http://localhost:8085/callback?code=c-1&state=st-1"))
+        );
+    }
+
+    #[test]
+    fn an_empty_line_replies_with_no_address() {
+        let part = build_interrupt_response(&credential_interrupt(), "\n");
+        let fr = part.function_response.unwrap();
+        assert_eq!(Value::Object(fr.response), expected_reply(None));
+    }
+
+    #[test]
+    fn a_credential_request_without_a_consent_url_gets_the_generic_prompt() {
+        let p = PendingInterrupt {
+            id: "req-2".into(),
+            name: REQUEST_CREDENTIAL_FUNCTION_CALL_NAME.into(),
+            args: json!({"x": 1}).as_object().unwrap().clone(),
+        };
+        let mut out = Vec::new();
+        render_interrupt_prompt(&mut out, &p);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "Agent -> waiting for response (kind: adk_request_credential)\n  Args: {\"x\":1}\nUser -> "
+        );
+        let fr = build_interrupt_response(&p, "ok")
+            .function_response
+            .unwrap();
+        assert_eq!(Value::Object(fr.response), json!({"result": "ok"}));
     }
 }

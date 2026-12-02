@@ -7,6 +7,25 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- Per-user OAuth consent for tools.
+  - `gadk-auth`: `OAuth2UserProvider` (with `OAuth2UserProviderBuilder` and `UserToken`) calls
+    an API as the end user with the OAuth 2.0 authorization-code flow and PKCE, keeps each
+    user's token in a `CredentialStore` and refreshes it.
+  - `gadk-auth`: `CredentialProvider` gains `complete_consent` and `consent_scheme`, both with
+    default bodies, and `gadk_auth::consent::handle` (with `ConsentResponse` and `ConsentStep`)
+    turns a `ConsentRequiredError` inside a tool call into an `adk_request_credential` request,
+    then completes it from the user's answer.
+  - `gadk-engine`: a user's answer to `adk_request_credential` now runs the waiting tool calls
+    again, every call that shared the request included.
+  - `gadk-openapi`: a tool whose provider needs consent returns a pending result, and after the
+    user's answer completes the consent and repeats its request once.
+  - `gadk-launcher`: the console prints the consent URL and sends back the pasted redirect
+    address.
+  - New example `oauth_calendar`: an agent over Google Calendar (through Discovery) in the
+    console.
+
 ## [0.5.38] - 2026-12-01
 
 ### Added

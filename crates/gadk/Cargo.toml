@@ -136,6 +136,8 @@ opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+# The oauth_calendar example puts today's date in its instruction.
+chrono = { workspace = true }
 
 [[example]]
 name = "quickstart"
@@ -199,6 +201,10 @@ required-features = ["gemini", "launcher", "bigquery"]
 [[example]]
 name = "openapi_agent"
 required-features = ["gemini", "openapi"]
+
+[[example]]
+name = "oauth_calendar"
+required-features = ["gemini", "openapi", "launcher"]
 
 [[example]]
 name = "toolsearch"
