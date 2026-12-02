@@ -126,6 +126,10 @@ impl Toolset for McpToolset {
             }
         };
         let client: Arc<dyn McpClient> = self.client.clone();
+        let authorize = self
+            .auth
+            .as_ref()
+            .map(|_| authorize_tool_name(&self.prefix));
         let mut adk_tools: Vec<Arc<dyn Tool>> = Vec::with_capacity(mcp_tools.len());
         for mcp_tool in mcp_tools {
             let mut tool = McpTool::new(
@@ -134,6 +138,7 @@ impl Toolset for McpToolset {
                 self.require_confirmation,
                 self.require_confirmation_provider.clone(),
                 self.metadata_provider.clone(),
+                authorize.clone(),
             );
             // The filter sees the converted tool, under its server name (the prefix is applied
             // after the filter).

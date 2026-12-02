@@ -44,6 +44,9 @@ pub struct McpTool {
     require_confirmation: bool,
     provider: Option<ConfirmationProvider>,
     metadata: Option<MetadataProvider>,
+    /// The authorize tool's name when the toolset has `auth`: a call that needs consent points the
+    /// model to it.
+    authorize: Option<String>,
 }
 
 impl McpTool {
@@ -54,6 +57,7 @@ impl McpTool {
         require_confirmation: bool,
         provider: Option<ConfirmationProvider>,
         metadata: Option<MetadataProvider>,
+        authorize: Option<String>,
     ) -> Self {
         let name = tool.name.to_string();
         let description = tool
@@ -82,6 +86,7 @@ impl McpTool {
             require_confirmation,
             provider,
             metadata,
+            authorize,
         }
     }
 
@@ -204,12 +209,20 @@ impl RunnableTool for McpTool {
         params.meta = self.request_meta(&ctx).map_err(Self::execution)?;
 
         let cx = CallContext::from(&ctx);
-        let res = self.client.call_tool(&cx, params).await.map_err(|err| {
-            Self::execution(Error::CallTool {
-                name: self.name.clone(),
-                source: Box::new(err),
-            })
-        })?;
+        let res = match self.client.call_tool(&cx, params).await {
+            Ok(res) => res,
+            Err(err) => {
+                if let Some(name) = &self.authorize
+                    && gadk_auth::find_consent(&err).is_some()
+                {
+                    return Ok(authorization_required(name));
+                }
+                return Err(Self::execution(Error::CallTool {
+                    name: self.name.clone(),
+                    source: Box::new(err),
+                }));
+            }
+        };
 
         if res.is_error == Some(true) {
             let details = format_mcp_content(&res.content);
@@ -230,6 +243,21 @@ impl RunnableTool for McpTool {
         result.insert("output".to_string(), output);
         Ok(result)
     }
+}
+
+/// The result of a call that needs the user's consent: the model is pointed to the authorize
+/// tool, which asks the user. The call itself records no credential request, because the engine
+/// could not run it again (the user's next listing holds only the authorize tool).
+fn authorization_required(name: &str) -> Map<String, Value> {
+    Map::from_iter([
+        ("status".to_owned(), Value::from("authorization_required")),
+        (
+            "message".to_owned(),
+            Value::from(format!(
+                "Access to this server is needed again. Call {name} to ask the user, then retry."
+            )),
+        ),
+    ])
 }
 
 #[cfg(test)]
