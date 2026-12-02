@@ -27,6 +27,7 @@ mod result;
 mod run;
 mod score;
 mod set;
+mod simulate;
 mod spec;
 mod variant;
 mod write;
@@ -39,6 +40,7 @@ pub use result::{Outcome, RunTranscript, ScoreResult, SimulationEnd, ToolCall, T
 pub use score::backend::{JudgeBackend, JudgeKind, JudgeOutcome, JudgeRequest};
 pub use score::judge::{GeminiJudge, judge_prompt, parse_judge_reply, render_conversation};
 pub use score::{score_transcript, score_transcript_with};
+pub use simulate::simulator_prompt;
 pub use spec::{
     DEFAULT_MAX_TURNS, EvalCase, EvalSet, MAX_MAX_TURNS, ScorerSpec, ToolExpect, UserSimulation,
 };

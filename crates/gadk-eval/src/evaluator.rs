@@ -196,7 +196,7 @@ impl Evaluator {
             .map(|(vi, ci, run)| async move {
                 let case = &set.cases[ci];
                 let (transcript, metrics) = match &agents[vi] {
-                    Ok(agent) => run_case_measured(agent.clone(), case, timeout).await,
+                    Ok(agent) => run_case_measured(agent.clone(), case, timeout, None).await,
                     Err(e) => (
                         RunTranscript {
                             turns: Vec::new(),

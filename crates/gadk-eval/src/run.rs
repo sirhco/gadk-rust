@@ -22,11 +22,13 @@ use futures::StreamExt as _;
 use gadk_agent::{Agent, RunConfig};
 use gadk_engine::runner::{PluginConfig, RunOptions, Runner, RunnerConfig};
 use gadk_genai::{Content, ROLE_USER};
+use gadk_model::Llm;
 use gadk_platform::Platform;
 use gadk_session::{CreateRequest, InMemorySessionService, SessionService};
 
 use crate::metrics::{RunMetrics, TokenCounts, UNKNOWN_MODEL};
-use crate::result::{RunTranscript, ToolCall, TurnRecord};
+use crate::result::{RunTranscript, SimulationEnd, ToolCall, TurnRecord};
+use crate::simulate::{NextMessage, next_user_message};
 use crate::spec::EvalCase;
 
 /// The app name of every eval session.
@@ -34,22 +36,29 @@ pub(crate) const APP_NAME: &str = "gadk-eval";
 /// The user id of every eval session.
 pub(crate) const USER_ID: &str = "eval";
 
+/// The run error of a simulated case run without a simulator model.
+pub(crate) const NO_SIMULATOR: &str =
+    "simulated case needs a user simulator model (Evaluator::user_simulator)";
+
 /// Runs `case` against `agent` in a fresh in-memory session, bounded by `timeout`, and measures
-/// the run.
+/// the run. A simulated case asks `simulator` for each user message after the first; without a
+/// simulator it is the run error [`NO_SIMULATOR`], with no turns.
 ///
 /// The transcript keeps the turns completed (or started) before an error or the timeout, and
 /// `error` says why the run stopped early. The metrics hold the run's duration, from just before
-/// the runner and session are created until the run completes, fails or times out, and the
-/// token counts of every non-partial event, per model version.
+/// the runner and session are created until the run completes, fails or times out (simulator
+/// calls included), and the token counts of every non-partial agent event, per model version;
+/// the simulator's tokens are not counted.
 pub(crate) async fn run_case_measured(
     agent: Arc<dyn Agent>,
     case: &EvalCase,
     timeout: Duration,
+    simulator: Option<Arc<dyn Llm>>,
 ) -> (RunTranscript, RunMetrics) {
     let mut t = RunTranscript::default();
     let mut models = BTreeMap::new();
     let start = tokio::time::Instant::now();
-    match tokio::time::timeout(timeout, drive(agent, case, &mut t, &mut models)).await {
+    match tokio::time::timeout(timeout, drive(agent, case, simulator, &mut t, &mut models)).await {
         Ok(Ok(())) => {}
         Ok(Err(e)) => t.error = Some(e),
         Err(_) => t.error = Some(format!("run timed out after {timeout:?}")),
@@ -61,9 +70,15 @@ pub(crate) async fn run_case_measured(
 async fn drive(
     agent: Arc<dyn Agent>,
     case: &EvalCase,
+    simulator: Option<Arc<dyn Llm>>,
     t: &mut RunTranscript,
     models: &mut BTreeMap<String, TokenCounts>,
 ) -> Result<(), String> {
+    let simulation = match (&case.simulation, simulator) {
+        (None, _) => None,
+        (Some(sim), Some(model)) => Some((sim, model)),
+        (Some(_), None) => return Err(NO_SIMULATOR.to_owned()),
+    };
     let sessions: Arc<dyn SessionService> = Arc::new(InMemorySessionService::new());
     let runner = Runner::new(RunnerConfig {
         app_name: APP_NAME.into(),
@@ -87,61 +102,94 @@ async fn drive(
         .await
         .map_err(|e| format!("creating the session: {e}"))?;
     let session_id = session.id().to_owned();
-    for (i, user) in case.turns.iter().enumerate() {
-        let n = i + 1;
-        t.turns.push(TurnRecord {
-            user: user.clone(),
-            reply: String::new(),
-            calls: Vec::new(),
-        });
-        let mut events = runner.run(
-            USER_ID,
-            &session_id,
-            Some(Content::from_text(user.clone(), ROLE_USER)),
-            RunConfig::default(),
-            RunOptions::default(),
-        );
-        while let Some(ev) = events.next().await {
-            let ev = ev.map_err(|e| format!("turn {n}: {e}"))?;
-            let resp = &ev.response;
-            // Usage counts before the error check and the content check: a response without
-            // content, or one reporting an error, may still have used tokens.
-            if !resp.partial
-                && let Some(u) = &resp.usage_metadata
-            {
-                let model = if resp.model_version.is_empty() {
-                    UNKNOWN_MODEL
-                } else {
-                    resp.model_version.as_str()
-                };
-                *models.entry(model.to_owned()).or_default() += TokenCounts::from_usage(u);
+    let Some((sim, model)) = simulation else {
+        for (i, user) in case.turns.iter().enumerate() {
+            run_turn(&runner, &session_id, i + 1, user, t, models).await?;
+        }
+        return Ok(());
+    };
+    let max_turns = usize::try_from(sim.max_turns).unwrap_or(usize::MAX);
+    let mut user = sim.starting_prompt.clone();
+    for n in 1.. {
+        run_turn(&runner, &session_id, n, &user, t, models).await?;
+        if n >= max_turns {
+            t.simulation_end = Some(SimulationEnd::TurnCap);
+            break;
+        }
+        match next_user_message(model.as_ref(), &sim.conversation_plan, t).await? {
+            NextMessage::Finished => {
+                t.simulation_end = Some(SimulationEnd::Finished);
+                break;
             }
-            if !resp.error_code.is_empty() || !resp.error_message.is_empty() {
-                return Err(format!(
-                    "turn {n}: model error {}: {}",
-                    resp.error_code, resp.error_message
-                ));
-            }
-            if resp.partial {
-                continue;
-            }
-            let Some(content) = &resp.content else {
-                continue;
+            NextMessage::Next(text) => user = text,
+        }
+    }
+    Ok(())
+}
+
+/// Sends `user` as turn `n` (1-based) of the session `session_id` and records it in `t`: the
+/// non-thought text of final responses as the reply, every function call, and the token usage
+/// of every non-partial event per model version in `models`.
+async fn run_turn(
+    runner: &Runner,
+    session_id: &str,
+    n: usize,
+    user: &str,
+    t: &mut RunTranscript,
+    models: &mut BTreeMap<String, TokenCounts>,
+) -> Result<(), String> {
+    t.turns.push(TurnRecord {
+        user: user.to_owned(),
+        reply: String::new(),
+        calls: Vec::new(),
+    });
+    let mut events = runner.run(
+        USER_ID,
+        session_id,
+        Some(Content::from_text(user, ROLE_USER)),
+        RunConfig::default(),
+        RunOptions::default(),
+    );
+    while let Some(ev) = events.next().await {
+        let ev = ev.map_err(|e| format!("turn {n}: {e}"))?;
+        let resp = &ev.response;
+        // Usage counts before the error check and the content check: a response without
+        // content, or one reporting an error, may still have used tokens.
+        if !resp.partial
+            && let Some(u) = &resp.usage_metadata
+        {
+            let model = if resp.model_version.is_empty() {
+                UNKNOWN_MODEL
+            } else {
+                resp.model_version.as_str()
             };
-            let final_response = ev.is_final_response();
-            let Some(rec) = t.turns.last_mut() else {
-                continue;
-            };
-            for p in &content.parts {
-                if let Some(fc) = &p.function_call {
-                    rec.calls.push(ToolCall {
-                        name: fc.name.clone(),
-                        args: fc.args.clone(),
-                    });
-                }
-                if final_response && !p.thought {
-                    rec.reply.push_str(&p.text);
-                }
+            *models.entry(model.to_owned()).or_default() += TokenCounts::from_usage(u);
+        }
+        if !resp.error_code.is_empty() || !resp.error_message.is_empty() {
+            return Err(format!(
+                "turn {n}: model error {}: {}",
+                resp.error_code, resp.error_message
+            ));
+        }
+        if resp.partial {
+            continue;
+        }
+        let Some(content) = &resp.content else {
+            continue;
+        };
+        let final_response = ev.is_final_response();
+        let Some(rec) = t.turns.last_mut() else {
+            continue;
+        };
+        for p in &content.parts {
+            if let Some(fc) = &p.function_call {
+                rec.calls.push(ToolCall {
+                    name: fc.name.clone(),
+                    args: fc.args.clone(),
+                });
+            }
+            if final_response && !p.thought {
+                rec.reply.push_str(&p.text);
             }
         }
     }
@@ -160,6 +208,9 @@ mod tests {
     use gadk_genai::{FunctionCall, GenerateContentResponseUsageMetadata, ROLE_MODEL};
     use gadk_model::{Llm, LlmRequest, LlmResponse, ModelError};
     use serde_json::{Map, Value, json};
+
+    use crate::simulate::simulator_prompt;
+    use crate::spec::UserSimulation;
 
     fn case(turns: &[&str], state: Value) -> EvalCase {
         EvalCase {
@@ -198,7 +249,7 @@ mod tests {
 
     /// The transcript of [`run_case_measured`].
     async fn run_case(agent: Arc<dyn Agent>, case: &EvalCase, timeout: Duration) -> RunTranscript {
-        run_case_measured(agent, case, timeout).await.0
+        run_case_measured(agent, case, timeout, None).await.0
     }
 
     #[tokio::test]
@@ -363,6 +414,7 @@ mod tests {
             agent(Arc::new(Sleepy(Duration::from_millis(300))), "", vec![]),
             &case(&["hi", "again"], json!({})),
             T,
+            None,
         )
         .await;
         assert_eq!(t.error, None);
@@ -376,6 +428,7 @@ mod tests {
             agent(Arc::new(Hang), "", vec![]),
             &case(&["hi"], json!({})),
             Duration::from_millis(50),
+            None,
         )
         .await;
         assert_eq!(t.error.as_deref(), Some("run timed out after 50ms"));
@@ -426,6 +479,7 @@ mod tests {
             agent(model, "", vec![]),
             &case(&["1", "2", "3", "4", "5"], json!({})),
             T,
+            None,
         )
         .await;
         assert_eq!(t.error, None);
@@ -454,7 +508,7 @@ mod tests {
             ..Default::default()
         })]);
         let (t, m) =
-            run_case_measured(agent(model, "", vec![]), &case(&["hi"], json!({})), T).await;
+            run_case_measured(agent(model, "", vec![]), &case(&["hi"], json!({})), T, None).await;
         assert_eq!(
             t.error.as_deref(),
             Some("turn 1: model error SAFETY: blocked")
@@ -463,5 +517,139 @@ mod tests {
             m.models,
             BTreeMap::from([("m-a".to_owned(), TokenCounts::new(9, 0, 0, 0))])
         );
+    }
+
+    const PLAN: &str = "Ask for a refund for order 123, bought 40 days ago.";
+
+    fn simulated(max_turns: u32) -> EvalCase {
+        EvalCase {
+            id: "s".into(),
+            state: Map::new(),
+            turns: vec![],
+            simulation: Some(UserSimulation::new("I want a refund", PLAN).max_turns(max_turns)),
+            expect: vec![],
+        }
+    }
+
+    fn texts(items: &[&str]) -> Arc<MockModel> {
+        MockModel::from_contents(
+            items
+                .iter()
+                .map(|t| Content::from_text(*t, ROLE_MODEL))
+                .collect(),
+        )
+    }
+
+    async fn run_simulated(
+        agent_replies: &[&str],
+        simulator: Arc<MockModel>,
+        max_turns: u32,
+    ) -> RunTranscript {
+        run_case_measured(
+            agent(texts(agent_replies), "", vec![]),
+            &simulated(max_turns),
+            T,
+            Some(simulator),
+        )
+        .await
+        .0
+    }
+
+    fn users(t: &RunTranscript) -> Vec<&str> {
+        t.turns.iter().map(|r| r.user.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_simulated_run_ends_when_the_user_finishes() {
+        let simulator = texts(&["Order 123, bought 40 days ago", "</finished>"]);
+        let t = run_simulated(
+            &["Which order?", "Refunds close after 30 days."],
+            simulator.clone(),
+            5,
+        )
+        .await;
+        assert_eq!(t.error, None);
+        assert_eq!(
+            users(&t),
+            ["I want a refund", "Order 123, bought 40 days ago"]
+        );
+        assert_eq!(t.turns[1].reply, "Refunds close after 30 days.");
+        assert_eq!(t.simulation_end, Some(SimulationEnd::Finished));
+        let reqs = simulator.requests();
+        assert_eq!(reqs.len(), 2);
+        // The first request saw only the first turn.
+        let first = RunTranscript {
+            turns: vec![t.turns[0].clone()],
+            ..Default::default()
+        };
+        assert_eq!(reqs[0].contents.len(), 1);
+        assert_eq!(reqs[0].contents[0].role, ROLE_USER);
+        assert_eq!(
+            reqs[0].contents[0].parts[0].text,
+            simulator_prompt(PLAN, &first)
+        );
+        assert!(reqs[0].config.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_simulated_run_stops_at_max_turns() {
+        let simulator = texts(&["Order 123"]);
+        let t = run_simulated(&["Which order?", "Let me check."], simulator.clone(), 2).await;
+        assert_eq!(t.error, None);
+        assert_eq!(users(&t), ["I want a refund", "Order 123"]);
+        assert_eq!(t.simulation_end, Some(SimulationEnd::TurnCap));
+        // Not asked after the last turn.
+        assert_eq!(simulator.requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn one_empty_simulator_reply_is_asked_again() {
+        let simulator = texts(&["  ", "Order 123", "</finished>"]);
+        let t = run_simulated(&["Which order?", "Too late."], simulator.clone(), 5).await;
+        assert_eq!(t.error, None);
+        assert_eq!(users(&t), ["I want a refund", "Order 123"]);
+        assert_eq!(t.simulation_end, Some(SimulationEnd::Finished));
+        assert_eq!(simulator.requests().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn two_empty_simulator_replies_fail_the_run() {
+        let t = run_simulated(&["Which order?"], texts(&["", " \n"]), 5).await;
+        assert_eq!(t.error.as_deref(), Some("user simulator: empty reply"));
+        assert_eq!(t.turns.len(), 1);
+        assert_eq!(t.simulation_end, None);
+    }
+
+    #[tokio::test]
+    async fn a_simulator_model_error_fails_the_run_and_keeps_earlier_turns() {
+        let t = run_simulated(&["Which order?"], texts(&[]), 5).await;
+        assert_eq!(t.error.as_deref(), Some("user simulator: no data"));
+        assert_eq!(t.turns[0].reply, "Which order?");
+        assert_eq!(t.simulation_end, None);
+    }
+
+    #[tokio::test]
+    async fn a_simulated_case_without_a_simulator_is_an_error_with_no_turns() {
+        let t = run_case(
+            agent(texts(&["Which order?"]), "", vec![]),
+            &simulated(5),
+            T,
+        )
+        .await;
+        assert_eq!(t.error.as_deref(), Some(NO_SIMULATOR));
+        assert!(t.turns.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_timeout_covers_the_simulator() {
+        let (t, _) = run_case_measured(
+            agent(texts(&["Which order?"]), "", vec![]),
+            &simulated(5),
+            Duration::from_millis(50),
+            Some(Arc::new(Hang)),
+        )
+        .await;
+        assert_eq!(t.error.as_deref(), Some("run timed out after 50ms"));
+        assert_eq!(t.turns.len(), 1);
     }
 }
