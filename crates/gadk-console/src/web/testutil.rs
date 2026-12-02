@@ -262,6 +262,7 @@ pub(crate) fn report(spec: &str, secs: i64, runs: &[&[Outcome]]) -> MonitorRepor
                             calls: Vec::new(),
                         }],
                         error: None,
+                        simulation_end: None,
                     },
                     content_complete: true,
                     tools_complete: true,
@@ -330,6 +331,7 @@ pub(crate) fn experiment(name: &str, secs: i64, variants: &[ExpVariant<'_>]) -> 
                         calls: Vec::new(),
                     }],
                     error: None,
+                    simulation_end: None,
                 },
                 scores: outcomes
                     .iter()

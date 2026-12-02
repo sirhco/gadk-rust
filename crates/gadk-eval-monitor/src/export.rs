@@ -477,6 +477,7 @@ pub fn run_to_case(
         id: format!("inv-{}", run.invocation_id),
         state: Map::new(),
         turns,
+        simulation: None,
         expect,
     };
     Ok(ExportedCase::new(case, comments, positive))

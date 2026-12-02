@@ -37,6 +37,17 @@ pub struct TurnRecord {
     pub calls: Vec<ToolCall>,
 }
 
+/// How a simulated run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SimulationEnd {
+    /// The simulated user ended the conversation (it replied `</finished>`).
+    Finished,
+    /// The run reached the case's `max_turns`.
+    TurnCap,
+}
+
 /// One run of a case: the turns completed and the run error, if any.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct RunTranscript {
@@ -44,6 +55,10 @@ pub struct RunTranscript {
     pub turns: Vec<TurnRecord>,
     /// Why the run failed (build error, agent error, timeout); `None` when it completed.
     pub error: Option<String>,
+    /// How a simulated run ended; `None` for scripted cases and for runs that stopped on an
+    /// error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub simulation_end: Option<SimulationEnd>,
 }
 
 impl RunTranscript {
@@ -149,6 +164,7 @@ mod tests {
         let t = RunTranscript {
             turns: vec![turn("one", &["a"]), turn("two", &["b", "c"])],
             error: None,
+            simulation_end: None,
         };
         assert_eq!(t.reply(None), "two");
         assert_eq!(t.reply(Some(1)), "one");
@@ -170,5 +186,25 @@ mod tests {
         let v = serde_json::to_value(&r).unwrap();
         assert_eq!(v["outcome"], "pass");
         assert_eq!(v["score"], 4);
+    }
+
+    #[test]
+    fn simulation_end_is_snake_case_and_left_out_when_none() {
+        let mut t = RunTranscript::default();
+        let v = serde_json::to_value(&t).unwrap();
+        assert!(v.get("simulation_end").is_none(), "{v}");
+        t.simulation_end = Some(SimulationEnd::Finished);
+        assert_eq!(
+            serde_json::to_value(&t).unwrap()["simulation_end"],
+            "finished"
+        );
+        t.simulation_end = Some(SimulationEnd::TurnCap);
+        let v = serde_json::to_value(&t).unwrap();
+        assert_eq!(v["simulation_end"], "turn_cap");
+        let back: RunTranscript = serde_json::from_value(v).unwrap();
+        assert_eq!(back, t);
+        let stored: RunTranscript =
+            serde_json::from_str(r#"{"turns": [], "error": null}"#).unwrap();
+        assert_eq!(stored.simulation_end, None);
     }
 }

@@ -524,6 +524,7 @@ mod tests {
                     calls: vec![],
                 }],
                 error: error.map(str::to_owned),
+                simulation_end: None,
             },
             scores,
         }

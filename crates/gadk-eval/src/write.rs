@@ -18,12 +18,14 @@
 //! Every string is written double-quoted: its JSON form, with the characters YAML does not allow
 //! unescaped (U+007F, U+0080 to U+009F, U+FFFE and U+FFFF) written as `\uXXXX`. `state` and tool
 //! `args` are JSON flow mappings, and each scorer is a one-key flow mapping in the forms the
-//! eval-set syntax documents.
+//! eval-set syntax documents. A simulated case is written as a `simulate:` mapping (with
+//! `max_turns` only when it is not 10) and, when it requires `finished`, `finished: {}` as its
+//! first `expect` entry.
 
 use serde_json::{Map, Value};
 
 use crate::error::EvalError;
-use crate::spec::{EvalCase, EvalSet, ScorerSpec, ToolExpect};
+use crate::spec::{DEFAULT_MAX_TURNS, EvalCase, EvalSet, ScorerSpec, ToolExpect};
 
 /// The indentation of the case items [`EvalSet::to_yaml`] writes.
 const CASE_INDENT: usize = 2;
@@ -161,11 +163,32 @@ fn push_case(
     if !case.state.is_empty() {
         out.push_str(&format!("{pad}  state: {}\n", flow_map(&case.state)));
     }
-    out.push_str(&format!("{pad}  turns:\n"));
-    for turn in &case.turns {
-        out.push_str(&format!("{pad}    - {}\n", yaml_str(turn)));
+    match &case.simulation {
+        None => {
+            out.push_str(&format!("{pad}  turns:\n"));
+            for turn in &case.turns {
+                out.push_str(&format!("{pad}    - {}\n", yaml_str(turn)));
+            }
+        }
+        Some(sim) => {
+            out.push_str(&format!("{pad}  simulate:\n"));
+            out.push_str(&format!(
+                "{pad}    starting_prompt: {}\n",
+                yaml_str(&sim.starting_prompt)
+            ));
+            out.push_str(&format!(
+                "{pad}    conversation_plan: {}\n",
+                yaml_str(&sim.conversation_plan)
+            ));
+            if sim.max_turns != DEFAULT_MAX_TURNS {
+                out.push_str(&format!("{pad}    max_turns: {}\n", sim.max_turns));
+            }
+        }
     }
     out.push_str(&format!("{pad}  expect:\n"));
+    if case.simulation.as_ref().is_some_and(|s| s.require_finished) {
+        out.push_str(&format!("{pad}    - finished: {{}}\n"));
+    }
     for scorer in &case.expect {
         out.push_str(&format!("{pad}    - {}\n", scorer_yaml(scorer, set_rubric)));
     }
@@ -323,6 +346,7 @@ mod tests {
     use serde_json::{Map, Value, json};
 
     use super::*;
+    use crate::spec::UserSimulation;
 
     /// Quotes, a backslash, line breaks, a tab, control characters, U+007F, C1 controls,
     /// noncharacters, the Unicode line and paragraph separators and an emoji.
@@ -383,6 +407,7 @@ mod tests {
             assert_eq!(g.id, w.id);
             assert_eq!(g.state, w.state, "{}", w.id);
             assert_eq!(g.turns, w.turns, "{}", w.id);
+            assert_eq!(g.simulation, w.simulation, "{}", w.id);
             let g: Vec<Value> = g.expect.iter().map(scorer_json).collect();
             let w: Vec<Value> = w.expect.iter().map(scorer_json).collect();
             assert_eq!(g, w);
@@ -394,6 +419,7 @@ mod tests {
             id: id.to_owned(),
             state: Map::new(),
             turns: turns.iter().map(|t| (*t).to_owned()).collect(),
+            simulation: None,
             expect,
         }
     }
@@ -648,5 +674,90 @@ mod tests {
             assert_eq!(id, None, "{text}");
             assert!(msg.contains(needle), "{text}: {msg}");
         }
+    }
+
+    fn simulated_case(id: &str, sim: UserSimulation, expect: Vec<ScorerSpec>) -> EvalCase {
+        EvalCase {
+            id: id.to_owned(),
+            state: Map::new(),
+            turns: Vec::new(),
+            simulation: Some(sim),
+            expect,
+        }
+    }
+
+    #[test]
+    fn simulated_cases_round_trip() {
+        let set = EvalSet {
+            name: "sim".into(),
+            judge_rubric: Some("be kind".into()),
+            cases: vec![
+                simulated_case(
+                    "default",
+                    UserSimulation::new(NASTY, format!("plan {NASTY}")).require_finished(true),
+                    vec![],
+                ),
+                simulated_case(
+                    "capped",
+                    UserSimulation::new("hi", "plan").max_turns(3),
+                    vec![ScorerSpec::LlmJudge {
+                        rubric: "be kind".into(),
+                        min_score: 3,
+                    }],
+                ),
+                simulated_case(
+                    "both",
+                    UserSimulation::new("hi", "plan")
+                        .max_turns(2)
+                        .require_finished(true),
+                    vec![ScorerSpec::Contains {
+                        text: "x".into(),
+                        ignore_case: false,
+                        turn: None,
+                    }],
+                ),
+                case(
+                    "scripted",
+                    &["hi"],
+                    vec![ScorerSpec::Equals {
+                        text: "ok".into(),
+                        turn: None,
+                    }],
+                ),
+            ],
+        };
+        let yaml = set.to_yaml();
+        assert_same(&EvalSet::from_yaml(&yaml).unwrap(), &set);
+        assert!(
+            yaml.contains(
+                "  - id: \"capped\"\n    simulate:\n      starting_prompt: \"hi\"\n      conversation_plan: \"plan\"\n      max_turns: 3\n    expect:\n      - llm_judge: {}\n"
+            ),
+            "{yaml}"
+        );
+        assert!(
+            yaml.contains(
+                "  - id: \"both\"\n    simulate:\n      starting_prompt: \"hi\"\n      conversation_plan: \"plan\"\n      max_turns: 2\n    expect:\n      - finished: {}\n      - contains: {text: \"x\"}\n"
+            ),
+            "{yaml}"
+        );
+        assert!(!yaml.contains("max_turns: 10"), "{yaml}");
+        let commented = set.to_yaml_with_comments(&|c| vec![format!("case {}", c.id)]);
+        assert_same(&EvalSet::from_yaml(&commented).unwrap(), &set);
+    }
+
+    #[test]
+    fn appends_a_simulated_case() {
+        let sim = UserSimulation::new("hello", "plan").require_finished(true);
+        let new = simulated_case("b", sim.clone(), vec![]);
+        let out = append_cases(TWO, &[new], &|_| Vec::new()).unwrap();
+        assert_eq!(
+            out,
+            format!(
+                "{TWO}  - id: \"b\"\n    simulate:\n      starting_prompt: \"hello\"\n      conversation_plan: \"plan\"\n    expect:\n      - finished: {{}}\n"
+            )
+        );
+        let set = EvalSet::from_yaml(&out).unwrap();
+        assert_eq!(set.cases[1].simulation, Some(sim));
+        assert!(set.cases[1].expect.is_empty());
     }
 }

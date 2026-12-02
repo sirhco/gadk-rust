@@ -233,6 +233,7 @@ fn build_run<'a>(
         transcript: RunTranscript {
             turns: vec![TurnRecord { user, reply, calls }],
             error,
+            simulation_end: None,
         },
         content_complete,
         tools_complete,
@@ -591,6 +592,7 @@ mod tests {
                         calls: vec![call("lookup_order", json!({"id": 7}))],
                     }],
                     error: None,
+                    simulation_end: None,
                 },
                 content_complete: true,
                 tools_complete: true,

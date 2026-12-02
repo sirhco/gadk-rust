@@ -201,6 +201,7 @@ impl Evaluator {
                         RunTranscript {
                             turns: Vec::new(),
                             error: Some(e.clone()),
+                            simulation_end: None,
                         },
                         RunMetrics::default(),
                     ),

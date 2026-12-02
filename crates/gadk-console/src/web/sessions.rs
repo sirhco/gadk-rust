@@ -792,6 +792,7 @@ mod tests {
                     })
                     .collect(),
                 error: None,
+                simulation_end: None,
             },
             content_complete: true,
             tools_complete: true,

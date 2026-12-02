@@ -105,6 +105,7 @@ async fn a_failed_run_errors_every_scorer() {
             calls: Vec::new(),
         }],
         error: Some("agent failed".into()),
+        simulation_end: None,
     };
     let judge = model(&[]);
     let scores = score_transcript(judge.clone(), Duration::from_secs(1), &scorers, &t).await;

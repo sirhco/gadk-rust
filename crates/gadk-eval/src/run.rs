@@ -166,6 +166,7 @@ mod tests {
             id: "c".into(),
             state: state.as_object().cloned().unwrap_or_default(),
             turns: turns.iter().map(|s| (*s).to_owned()).collect(),
+            simulation: None,
             expect: vec![],
         }
     }

@@ -35,10 +35,12 @@ pub use error::EvalError;
 pub use evaluator::Evaluator;
 pub use metrics::{MeasuredReport, RunMetrics, TokenCounts};
 pub use report::{CaseRun, EvalReport, VariantReport};
-pub use result::{Outcome, RunTranscript, ScoreResult, ToolCall, TurnRecord};
+pub use result::{Outcome, RunTranscript, ScoreResult, SimulationEnd, ToolCall, TurnRecord};
 pub use score::backend::{JudgeBackend, JudgeKind, JudgeOutcome, JudgeRequest};
 pub use score::judge::{GeminiJudge, judge_prompt, parse_judge_reply, render_conversation};
 pub use score::{score_transcript, score_transcript_with};
-pub use spec::{EvalCase, EvalSet, ScorerSpec, ToolExpect};
+pub use spec::{
+    DEFAULT_MAX_TURNS, EvalCase, EvalSet, MAX_MAX_TURNS, ScorerSpec, ToolExpect, UserSimulation,
+};
 pub use variant::Variant;
 pub use write::append_cases;

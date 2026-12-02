@@ -21,9 +21,15 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 use crate::error::EvalError;
-use crate::spec::{EvalCase, EvalSet, ScorerSpec, ToolExpect};
+use crate::spec::{
+    DEFAULT_MAX_TURNS, EvalCase, EvalSet, MAX_MAX_TURNS, ScorerSpec, ToolExpect, UserSimulation,
+};
 
 const SCORER_KINDS: &str = "contains, not_contains, regex, equals, tools, reference, llm_judge";
+
+/// The scorer names of eval-set cases: [`SCORER_KINDS`] plus the `finished` check.
+const CASE_SCORER_KINDS: &str =
+    "contains, not_contains, regex, equals, tools, reference, llm_judge, finished";
 
 impl EvalSet {
     /// Reads and validates the eval set at `path`.
@@ -91,7 +97,7 @@ fn parse_case(
     let m = v
         .as_object()
         .ok_or_else(|| err("a case must be a mapping".into()))?;
-    check_keys(m, &["id", "state", "turns", "expect"]).map_err(err)?;
+    check_keys(m, &["id", "state", "turns", "simulate", "expect"]).map_err(err)?;
     let id = usable_id
         .ok_or_else(|| err("`id` must be a non-empty string".into()))?
         .to_owned();
@@ -100,32 +106,116 @@ fn parse_case(
         Some(Value::Object(o)) => o.clone(),
         Some(_) => return Err(err("`state` must be a mapping".into())),
     };
-    let turns = match m.get("turns") {
-        Some(Value::Array(a)) if !a.is_empty() => a
-            .iter()
-            .map(|t| t.as_str().map(str::to_owned))
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| err("every turn must be a string".into()))?,
-        _ => return Err(err("`turns` must be a non-empty list of strings".into())),
+    let (turns, simulation) = match (m.get("turns"), m.get("simulate")) {
+        (Some(t), None) => (parse_turns(t).map_err(err)?, None),
+        (None, Some(s)) => (Vec::new(), Some(parse_simulation(s).map_err(err)?)),
+        _ => {
+            return Err(err(
+                "exactly one of `turns` and `simulate` is required".into()
+            ));
+        }
     };
     let expect_v = match m.get("expect") {
         Some(Value::Array(a)) if !a.is_empty() => a,
         _ => return Err(err("`expect` must be a non-empty list of scorers".into())),
     };
-    let expect = expect_v
-        .iter()
-        .enumerate()
-        .map(|(j, s)| {
-            parse_scorer(s, turns.len(), default_rubric)
-                .map_err(|m| err(format!("expect[{}]: {m}", j + 1)))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut expect = Vec::with_capacity(expect_v.len());
+    let mut finished = false;
+    for (j, s) in expect_v.iter().enumerate() {
+        let at = |m: String| err(format!("expect[{}]: {m}", j + 1));
+        if let Some(body) = single_key(s, "finished") {
+            check_finished(body, simulation.as_ref(), finished).map_err(at)?;
+            finished = true;
+        } else if simulation.is_some()
+            && scorer_options(s).is_some_and(|o| o.get("turn").is_some_and(|v| !v.is_null()))
+        {
+            return Err(at("`turn` is not allowed in a `simulate` case".into()));
+        } else {
+            expect.push(parse_scorer(s, turns.len(), default_rubric).map_err(at)?);
+        }
+    }
     Ok(EvalCase {
         id,
         state,
         turns,
+        simulation: simulation.map(|s| s.require_finished(finished)),
         expect,
     })
+}
+
+/// A case's `turns`: a non-empty list of strings.
+fn parse_turns(v: &Value) -> Result<Vec<String>, String> {
+    match v {
+        Value::Array(a) if !a.is_empty() => a
+            .iter()
+            .map(|t| t.as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| "every turn must be a string".to_owned()),
+        _ => Err("`turns` must be a non-empty list of strings".to_owned()),
+    }
+}
+
+/// A case's `simulate` mapping: `starting_prompt` and `conversation_plan` (non-empty strings)
+/// and the optional `max_turns` (1 to [`MAX_MAX_TURNS`], default [`DEFAULT_MAX_TURNS`]).
+fn parse_simulation(v: &Value) -> Result<UserSimulation, String> {
+    let m = v.as_object().ok_or("`simulate` must be a mapping")?;
+    check_keys(m, &["starting_prompt", "conversation_plan", "max_turns"])
+        .map_err(|e| format!("`simulate`: {e}"))?;
+    let text = |key: &str| match m.get(key) {
+        Some(Value::String(s)) if !s.trim().is_empty() => Ok(s.clone()),
+        _ => Err(format!("`simulate.{key}` must be a non-empty string")),
+    };
+    let starting_prompt = text("starting_prompt")?;
+    let conversation_plan = text("conversation_plan")?;
+    let max_turns = match m.get("max_turns") {
+        None | Some(Value::Null) => DEFAULT_MAX_TURNS,
+        Some(n) => n
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| (1..=MAX_MAX_TURNS).contains(n))
+            .ok_or("`simulate.max_turns` must be an integer from 1 to 50")?,
+    };
+    Ok(UserSimulation::new(starting_prompt, conversation_plan).max_turns(max_turns))
+}
+
+/// The body of `s` when `s` is the one-key mapping `{key: body}`.
+fn single_key<'a>(s: &'a Value, key: &str) -> Option<&'a Value> {
+    s.as_object()
+        .filter(|o| o.len() == 1)
+        .and_then(|o| o.get(key))
+}
+
+/// The option mapping of a one-key scorer such as `{contains: {text: "x", turn: 2}}`.
+fn scorer_options(s: &Value) -> Option<&Map<String, Value>> {
+    s.as_object()
+        .filter(|o| o.len() == 1)
+        .and_then(|o| o.values().next())
+        .and_then(Value::as_object)
+}
+
+/// Checks a `finished` entry whose body is `body`: allowed only in a simulated case whose
+/// `max_turns` is at least 2, at most once (`seen` says whether one came before), and with no
+/// options (`{}` or null).
+fn check_finished(
+    body: &Value,
+    simulation: Option<&UserSimulation>,
+    seen: bool,
+) -> Result<(), String> {
+    let Some(sim) = simulation else {
+        return Err("`finished` needs a `simulate` case".into());
+    };
+    if seen {
+        return Err("`finished` appears more than once".into());
+    }
+    match body {
+        Value::Null => {}
+        Value::Object(o) if o.is_empty() => {}
+        _ => return Err("`finished` takes no options (use `finished: {}`)".into()),
+    }
+    if sim.max_turns < 2 {
+        return Err("`finished` needs `simulate.max_turns` of at least 2".into());
+    }
+    Ok(())
 }
 
 fn check_keys(m: &Map<String, Value>, allowed: &[&str]) -> Result<(), String> {
@@ -213,7 +303,7 @@ impl ScorerSpec {
     /// [`EvalError::Load`] with `case: None` and the same message an eval set reports for that
     /// scorer.
     pub fn from_value(v: &Value) -> Result<ScorerSpec, EvalError> {
-        parse_scorer_with(v, None, None).map_err(|m| EvalError::load(None, m))
+        parse_scorer_with(v, None, None, SCORER_KINDS).map_err(|m| EvalError::load(None, m))
     }
 }
 
@@ -223,15 +313,16 @@ fn parse_scorer(
     nturns: usize,
     default_rubric: Option<&str>,
 ) -> Result<ScorerSpec, String> {
-    parse_scorer_with(v, Some(nturns), default_rubric)
+    parse_scorer_with(v, Some(nturns), default_rubric, CASE_SCORER_KINDS)
 }
 
 /// A scorer whose `turn` is at most `max_turn` (any positive turn for `None`); `llm_judge`
-/// without a `rubric` uses `default_rubric`.
+/// without a `rubric` uses `default_rubric`. Names `kinds` in its unknown-scorer error.
 fn parse_scorer_with(
     v: &Value,
     max_turn: Option<usize>,
     default_rubric: Option<&str>,
+    kinds: &str,
 ) -> Result<ScorerSpec, String> {
     let Some((kind, body)) = v
         .as_object()
@@ -314,7 +405,7 @@ fn parse_scorer_with(
             })
         }
         other => Err(format!(
-            "unknown scorer `{other}` (expected one of: {SCORER_KINDS})"
+            "unknown scorer `{other}` (expected one of: {kinds})"
         )),
     }
 }
@@ -648,5 +739,193 @@ cases:
             panic!("expected an error");
         };
         assert!(!message.contains("judge_rubric"), "{message}");
+    }
+
+    /// A one-case set (id `c`) simulated with the `simulate` flow mapping `sim` and the
+    /// `expect` flow list `expect`.
+    fn simulated(sim: &str, expect: &str) -> String {
+        format!("name: s\ncases:\n  - id: c\n    simulate: {sim}\n    expect: {expect}\n")
+    }
+
+    const SIM: &str =
+        "{ starting_prompt: \"I want a refund\", conversation_plan: \"Ask about order 123.\" }";
+
+    const ALL_CASE_KINDS: &str = "unknown scorer `bogus` (expected one of: contains, not_contains, regex, equals, tools, reference, llm_judge, finished)";
+
+    #[test]
+    fn a_simulated_case_loads_with_defaults() {
+        let set = EvalSet::from_yaml(&simulated(SIM, "[llm_judge: Polite]")).unwrap();
+        let c = &set.cases[0];
+        assert!(c.turns.is_empty());
+        assert_eq!(
+            c.simulation,
+            Some(UserSimulation::new(
+                "I want a refund",
+                "Ask about order 123."
+            ))
+        );
+        assert_eq!(c.simulation.as_ref().unwrap().max_turns, DEFAULT_MAX_TURNS);
+        assert_eq!(c.expect.len(), 1);
+
+        let set = EvalSet::from_yaml(&simulated(
+            "{ starting_prompt: hi, conversation_plan: plan, max_turns: 50 }",
+            "[finished: {}]",
+        ))
+        .unwrap();
+        let c = &set.cases[0];
+        assert!(c.expect.is_empty());
+        assert_eq!(
+            c.simulation,
+            Some(
+                UserSimulation::new("hi", "plan")
+                    .max_turns(50)
+                    .require_finished(true)
+            )
+        );
+
+        let set =
+            EvalSet::from_yaml(&simulated(SIM, "[finished: null, contains: \"30 days\"]")).unwrap();
+        let c = &set.cases[0];
+        assert!(c.simulation.as_ref().unwrap().require_finished);
+        assert!(matches!(
+            &c.expect[..],
+            [ScorerSpec::Contains { turn: None, .. }]
+        ));
+    }
+
+    #[test]
+    fn simulate_errors_name_the_case() {
+        let both = "name: s\ncases:\n  - id: c\n    turns: [a]\n    simulate: { starting_prompt: a, conversation_plan: b }\n    expect: [contains: x]\n";
+        let neither = "name: s\ncases:\n  - id: c\n    expect: [contains: x]\n";
+        let cases = [
+            (
+                both.to_owned(),
+                "exactly one of `turns` and `simulate` is required",
+            ),
+            (
+                neither.to_owned(),
+                "exactly one of `turns` and `simulate` is required",
+            ),
+            (
+                simulated(
+                    "{ starting_prompt: \"  \", conversation_plan: b }",
+                    "[contains: x]",
+                ),
+                "`simulate.starting_prompt` must be a non-empty string",
+            ),
+            (
+                simulated("{ conversation_plan: b }", "[contains: x]"),
+                "`simulate.starting_prompt` must be a non-empty string",
+            ),
+            (
+                simulated(
+                    "{ starting_prompt: a, conversation_plan: \"\" }",
+                    "[contains: x]",
+                ),
+                "`simulate.conversation_plan` must be a non-empty string",
+            ),
+            (
+                simulated(
+                    "{ starting_prompt: a, conversation_plan: b, max_turns: 0 }",
+                    "[contains: x]",
+                ),
+                "`simulate.max_turns` must be an integer from 1 to 50",
+            ),
+            (
+                simulated(
+                    "{ starting_prompt: a, conversation_plan: b, max_turns: 51 }",
+                    "[contains: x]",
+                ),
+                "`simulate.max_turns` must be an integer from 1 to 50",
+            ),
+            (
+                simulated(
+                    "{ starting_prompt: a, conversation_plan: b, max_turns: two }",
+                    "[contains: x]",
+                ),
+                "`simulate.max_turns` must be an integer from 1 to 50",
+            ),
+            (
+                simulated(
+                    "{ starting_prompt: a, conversation_plan: b, persona: x }",
+                    "[contains: x]",
+                ),
+                "`simulate`: unknown key `persona` (expected one of: starting_prompt, conversation_plan, max_turns)",
+            ),
+            (
+                simulated("[a]", "[contains: x]"),
+                "`simulate` must be a mapping",
+            ),
+        ];
+        for (yaml, want) in cases {
+            let (case, msg) = load_err(&yaml);
+            assert_eq!(case.as_deref(), Some("c"), "{yaml}");
+            assert_eq!(msg, want, "{yaml}");
+        }
+    }
+
+    #[test]
+    fn finished_and_turn_errors_name_the_scorer() {
+        let cases = [
+            (
+                with_scorer("finished: {}"),
+                "expect[1]: `finished` needs a `simulate` case".to_owned(),
+            ),
+            (
+                simulated(SIM, "[finished: {}, finished: {}]"),
+                "expect[2]: `finished` appears more than once".to_owned(),
+            ),
+            (
+                simulated(SIM, "[finished: { strict: true }]"),
+                "expect[1]: `finished` takes no options (use `finished: {}`)".to_owned(),
+            ),
+            (
+                simulated(SIM, "[finished: true]"),
+                "expect[1]: `finished` takes no options (use `finished: {}`)".to_owned(),
+            ),
+            (
+                simulated(
+                    "{ starting_prompt: a, conversation_plan: b, max_turns: 1 }",
+                    "[finished: {}]",
+                ),
+                "expect[1]: `finished` needs `simulate.max_turns` of at least 2".to_owned(),
+            ),
+            (
+                simulated(SIM, "[llm_judge: Polite, contains: { text: x, turn: 1 }]"),
+                "expect[2]: `turn` is not allowed in a `simulate` case".to_owned(),
+            ),
+            (
+                simulated(SIM, "[reference: { answer: x, turn: 1 }]"),
+                "expect[1]: `turn` is not allowed in a `simulate` case".to_owned(),
+            ),
+            (
+                simulated(SIM, "[bogus: x]"),
+                format!("expect[1]: {ALL_CASE_KINDS}"),
+            ),
+            (
+                with_scorer("bogus: x"),
+                format!("expect[1]: {ALL_CASE_KINDS}"),
+            ),
+        ];
+        for (yaml, want) in cases {
+            let (case, msg) = load_err(&yaml);
+            assert_eq!(case.as_deref(), Some("c"), "{yaml}");
+            assert_eq!(msg, want, "{yaml}");
+        }
+    }
+
+    #[test]
+    fn from_value_does_not_know_finished() {
+        let Err(EvalError::Load {
+            case: None,
+            message,
+        }) = scorer(json!({"finished": {}}))
+        else {
+            panic!("expected a set-level load error");
+        };
+        assert_eq!(
+            message,
+            "unknown scorer `finished` (expected one of: contains, not_contains, regex, equals, tools, reference, llm_judge)"
+        );
     }
 }
