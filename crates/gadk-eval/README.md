@@ -235,3 +235,11 @@ GADK_EVAL_LIVE_PROJECT=<project> cargo test -p gadk-eval --test eval_live -- --i
 Gemini on Vertex AI (Application Default Credentials) is both agent and judge;
 `GADK_EVAL_LIVE_LOCATION` (default `us`, the US multi-region) and `GADK_EVAL_LIVE_MODEL` (default
 `gemini-3.8-flash`) override the defaults.
+
+`simulated_user_reaches_refund_decision` runs one simulated case (a support agent with an
+order-lookup tool; the simulated user wants a refund for order 123, bought 40 days ago) with
+the same model as agent, judge and user simulator:
+
+```sh
+GADK_EVAL_LIVE_PROJECT=<project> cargo test -p gadk-eval --test eval_live -- --ignored simulated --nocapture
+```
