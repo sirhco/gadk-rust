@@ -7,6 +7,13 @@ the public API.
 
 ## [Unreleased]
 
+### Fixed
+
+- `gadk-engine`: a tool call that runs again after the user's credential or confirmation
+  answer, and asks for consent or confirmation again, now gets its new
+  `adk_request_credential` / `adk_request_confirmation` request in the same step. Before, its
+  pending result went to the model and the user was not asked.
+
 ## [0.5.40] - 2026-12-01
 
 ### Added

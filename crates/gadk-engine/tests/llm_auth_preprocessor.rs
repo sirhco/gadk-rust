@@ -16,6 +16,7 @@
 
 //! A user's `adk_request_credential` answer re-runs the tool calls that waited for it.
 
+mod auth_support;
 mod llminternal_support;
 
 use std::any::Any;
@@ -23,8 +24,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use futures::StreamExt;
-use futures::stream::{self, BoxStream};
+use auth_support::*;
 use gadk_agent::{
     Agent, Context, REQUEST_CONFIRMATION_FUNCTION_CALL_NAME, RunConfig, RunnableTool,
     StreamingMode, Tool, ToolError,
@@ -33,10 +33,8 @@ use gadk_engine::llm::LlmAgentConfig;
 use gadk_engine::runner::RunOptions;
 use gadk_engine::testutil::collect_events;
 use gadk_engine::tool::{FunctionTool, FunctionToolConfig};
-use gadk_genai::{
-    Content, FunctionCall, FunctionDeclaration, FunctionResponse, Part, ROLE_MODEL, ROLE_USER,
-};
-use gadk_model::{Llm, LlmRequest, LlmResponse, ModelError};
+use gadk_genai::{Content, FunctionCall, FunctionDeclaration, FunctionResponse, Part, ROLE_USER};
+use gadk_model::{Llm, LlmRequest};
 use gadk_session::{CreateRequest, Event, toolauth};
 use llminternal_support::*;
 use parking_lot::Mutex;
@@ -45,7 +43,6 @@ use serde_json::{Map, Value, json};
 
 const KEY: &str = "calendar";
 const TEMP_KEY: &str = "temp:calendar";
-const URI: &str = "http://localhost:8085/callback?code=c-1&state=st-1";
 const SECRET_FIELDS: [&str; 5] = [
     "clientSecret",
     "codeVerifier",
@@ -53,10 +50,6 @@ const SECRET_FIELDS: [&str; 5] = [
     "accessToken",
     "refreshToken",
 ];
-
-fn obj(v: Value) -> Map<String, Value> {
-    v.as_object().cloned().unwrap()
-}
 
 /// The config a consent-aware tool sends (what `gadk_auth::consent::handle` records).
 fn sent_config() -> toolauth::Config {
@@ -187,54 +180,10 @@ fn secure_tool() -> Arc<dyn Tool> {
     .unwrap()
 }
 
-type Script = Box<dyn Fn(&LlmRequest) -> Vec<Part> + Send + Sync>;
-
-/// A model whose answer is `script(request)`.
-struct FnModel(Script);
-
-impl Llm for FnModel {
-    fn name(&self) -> &str {
-        "fn-model"
-    }
-    fn generate_content(
-        &self,
-        req: LlmRequest,
-        _stream: bool,
-    ) -> BoxStream<'static, Result<LlmResponse, ModelError>> {
-        let parts = (self.0)(&req);
-        stream::iter(vec![Ok(LlmResponse {
-            content: Some(Content::from_parts(parts, ROLE_MODEL)),
-            ..Default::default()
-        })])
-        .boxed()
-    }
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
-}
-
-fn call(name: &str) -> Part {
-    Part {
-        function_call: Some(FunctionCall {
-            name: name.into(),
-            ..Default::default()
-        }),
-        ..Default::default()
-    }
-}
-
 fn last_has_text(req: &LlmRequest) -> bool {
     req.contents
         .last()
         .is_some_and(|c| c.parts.iter().any(|p| !p.text.is_empty()))
-}
-
-fn last_answers(req: &LlmRequest, name: &str) -> bool {
-    req.contents.last().is_some_and(|c| {
-        c.parts
-            .iter()
-            .any(|p| p.function_response.as_ref().is_some_and(|r| r.name == name))
-    })
 }
 
 /// A question → `cal_a` and `cal_b` in parallel; their results → `noop`; `noop`'s → "done".
@@ -274,63 +223,6 @@ fn calendar_agent(
         ..Default::default()
     })
     .unwrap()
-}
-
-fn calls_named(events: &[Event], name: &str) -> Vec<FunctionCall> {
-    events
-        .iter()
-        .flat_map(|ev| ev.response.content.iter().flat_map(|c| c.parts.iter()))
-        .filter_map(|p| p.function_call.clone())
-        .filter(|fc| fc.name == name)
-        .collect()
-}
-
-fn responses_named(events: &[Event], name: &str) -> Vec<Value> {
-    events
-        .iter()
-        .flat_map(|ev| ev.response.content.iter().flat_map(|c| c.parts.iter()))
-        .filter_map(|p| p.function_response.clone())
-        .filter(|fr| fr.name == name)
-        .map(|fr| Value::Object(fr.response))
-        .collect()
-}
-
-/// The user's answer to `request`: the config it was sent with, `authResponseUri` filled in,
-/// `credentialKey` replaced by `forged_key` when given, at the top level or under `response`.
-fn credential_reply(request: &FunctionCall, forged_key: Option<&str>, wrapped: bool) -> Part {
-    let args: toolauth::ToolArguments =
-        serde_json::from_str(&Value::Object(request.args.clone()).to_string()).unwrap();
-    let mut config = args.auth_config;
-    config
-        .exchanged_auth_credential
-        .as_mut()
-        .unwrap()
-        .oauth2
-        .as_mut()
-        .unwrap()
-        .auth_response_uri = URI.into();
-    if let Some(key) = forged_key {
-        config.credential_key = key.into();
-    }
-    let body = serde_json::to_value(&config).unwrap();
-    let response = if wrapped {
-        json!({"response": body})
-    } else {
-        body
-    };
-    Part {
-        function_response: Some(FunctionResponse {
-            id: request.id.clone(),
-            name: toolauth::REQUEST_CREDENTIAL_FUNCTION_CALL_NAME.into(),
-            response: obj(response),
-            ..Default::default()
-        }),
-        ..Default::default()
-    }
-}
-
-fn question(text: &str) -> Content {
-    Content::from_text(text, ROLE_USER)
 }
 
 /// Turn 1 asks; turn 2 answers with `reply(request)`. Returns both turns.

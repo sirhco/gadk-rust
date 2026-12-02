@@ -27,7 +27,12 @@ use gadk_session::{Event, toolauth};
 use serde_json::{Map, Value};
 
 use crate::{
-    llm::{flow::Flow, functions::handle_function_calls_with, processors::wrap_err, state::reveal},
+    llm::{
+        flow::Flow,
+        functions::{handle_function_calls_with, with_request_events},
+        processors::wrap_err,
+        state::reveal,
+    },
     tool::utils::{function_calls, function_responses},
 };
 
@@ -51,6 +56,9 @@ pub(crate) struct AuthBatch {
 /// (a processor's returned events reach the session only after it returns, and the re-run tools
 /// read the session state), runs the calls whose tools still exist, then sets the key to `null`
 /// so a later consent in the same invocation does not reuse a spent answer.
+///
+/// A re-run call that asks for consent or confirmation again gets its request right after its
+/// response; a credential request ends the invocation.
 pub(crate) fn auth_preprocessor<'a>(
     ctx: &'a InvocationContext,
     _req: &'a mut LlmRequest,
@@ -97,7 +105,10 @@ pub(crate) fn auth_preprocessor<'a>(
                 .set(&batch.state_key, Value::Null)
                 .map_err(|e| wrap_err("auth: clear the credential response", e))?;
             if let Some(ev) = result? {
-                out.push(ev);
+                // A re-run call can ask again (another credential, or a confirmation): its requests
+                // follow its response, and a credential request ends the invocation. Every batch of
+                // this answer still runs, since a later turn reads only its own answers.
+                out.extend(with_request_events(ctx, &batch.call_event, ev));
             }
         }
         Ok(out)
