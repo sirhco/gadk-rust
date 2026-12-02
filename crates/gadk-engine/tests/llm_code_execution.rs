@@ -245,8 +245,7 @@ async fn files_are_saved_as_artifacts_and_replaced_by_notes() {
     assert_eq!(parts[2].thought_signature.as_ref(), b"sig-png");
     assert!(parts[2].inline_data.is_none());
     assert_eq!(parts[3].text, format!("Saved as artifact: {csv}."));
-    // Both recorded on the event, at version 1 for a new artifact (use whatever first version
-    // InMemoryArtifactService returns).
+    // Both recorded on the event.
     let delta = ev.actions.artifact_delta.clone().unwrap_or_default();
     assert!(
         delta.contains_key(&png) && delta.contains_key(&csv),

@@ -252,14 +252,17 @@ impl Flow {
                 while let Some(item) = responses.next().await {
                     let (mut resp, event_id) = item?;
                     self.postprocess(&ctx, &req, &mut resp)?;
-                    // Files the model's code produced become artifacts (recorded on this step's event).
-                    crate::llm::code_execution::save_code_execution_files(
-                        callback_ctx(&ctx, &actions).artifacts(),
-                        &req,
-                        &mut resp,
-                        &event_id,
-                    )
-                    .await?;
+                    // Files the model's code produced become artifacts (recorded on this step's
+                    // event). Skip building the handle unless this response can carry them.
+                    if !resp.partial && crate::llm::code_execution::uses_code_execution(&req) {
+                        crate::llm::code_execution::save_code_execution_files(
+                            callback_ctx(&ctx, &actions).artifacts(),
+                            &req,
+                            &mut resp,
+                            &event_id,
+                        )
+                        .await?;
+                    }
                     // Skip a response with no content, error code, interruption or grounding
                     // metadata (the code executor relies on this to trigger another loop).
                     if resp.content.is_none()

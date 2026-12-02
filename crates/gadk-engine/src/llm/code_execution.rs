@@ -21,7 +21,7 @@ use gadk_genai::Part;
 use gadk_model::{LlmRequest, LlmResponse};
 
 /// Whether the request asks the model to run code (a tool with `code_execution` set).
-fn uses_code_execution(req: &LlmRequest) -> bool {
+pub(crate) fn uses_code_execution(req: &LlmRequest) -> bool {
     req.config
         .as_ref()
         .is_some_and(|c| c.tools.iter().any(|t| t.code_execution.is_some()))
