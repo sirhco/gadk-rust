@@ -1080,6 +1080,24 @@ pub(crate) fn request_events(
     (auth, confirmation)
 }
 
+/// `response` followed by the requests it carries: the credential request, then the
+/// confirmation request. Asking the user to sign in ends the invocation, as it does after a
+/// model call.
+pub(crate) fn with_request_events(
+    ctx: &InvocationContext,
+    function_call_event: &Event,
+    response: Event,
+) -> Vec<Event> {
+    let (auth, confirmation) = request_events(ctx, function_call_event, &response);
+    let mut out = vec![response];
+    if let Some(auth) = auth {
+        ctx.end_invocation();
+        out.push(auth);
+    }
+    out.extend(confirmation);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -1723,7 +1741,7 @@ mod request_events_tests {
     use gadk_model::LlmResponse;
     use gadk_session::{Event, EventActions, ToolConfirmation, toolauth};
 
-    use super::request_events;
+    use super::{request_events, with_request_events};
 
     fn ctx() -> InvocationContext {
         InvocationContext::builder()
@@ -1827,5 +1845,41 @@ mod request_events_tests {
             call_names(&confirmation.unwrap()),
             [REQUEST_CONFIRMATION_FUNCTION_CALL_NAME]
         );
+    }
+
+    #[test]
+    fn nothing_requested_keeps_the_response_alone_and_the_invocation_running() {
+        let ctx = ctx();
+        let out = with_request_events(&ctx, &call_event(), response_event(false, false));
+        assert_eq!(out, vec![response_event(false, false)]);
+        assert!(!ctx.ended());
+    }
+
+    #[test]
+    fn a_confirmation_is_appended_without_ending_the_invocation() {
+        let ctx = ctx();
+        let out = with_request_events(&ctx, &call_event(), response_event(false, true));
+        assert_eq!(out.len(), 2);
+        assert_eq!(
+            call_names(&out[1]),
+            [REQUEST_CONFIRMATION_FUNCTION_CALL_NAME]
+        );
+        assert!(!ctx.ended());
+    }
+
+    #[test]
+    fn a_credential_request_is_appended_and_ends_the_invocation() {
+        let ctx = ctx();
+        let out = with_request_events(&ctx, &call_event(), response_event(true, true));
+        assert_eq!(out.len(), 3);
+        assert_eq!(
+            call_names(&out[1]),
+            [toolauth::REQUEST_CREDENTIAL_FUNCTION_CALL_NAME]
+        );
+        assert_eq!(
+            call_names(&out[2]),
+            [REQUEST_CONFIRMATION_FUNCTION_CALL_NAME]
+        );
+        assert!(ctx.ended());
     }
 }

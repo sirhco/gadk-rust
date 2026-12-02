@@ -33,7 +33,12 @@ use gadk_session::{Event, ToolConfirmation};
 use serde_json::Value;
 
 use crate::{
-    llm::{flow::Flow, functions::handle_function_calls_with, processors::wrap_err, state::reveal},
+    llm::{
+        flow::Flow,
+        functions::{handle_function_calls_with, with_request_events},
+        processors::wrap_err,
+        state::reveal,
+    },
     tool::utils::{function_calls, function_responses},
     workflow::route::go_quote,
 };
@@ -92,7 +97,8 @@ async fn dispatch_resume_batches(
             handle_function_calls_with(ctx, f, &tools, &call_ev, None, Some(&b.confirmations))
                 .await?
         {
-            out.push(ev);
+            // A resumed call can ask again: its requests follow its response.
+            out.extend(with_request_events(ctx, &call_ev, ev));
         }
     }
     Ok(out)
