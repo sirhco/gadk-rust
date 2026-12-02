@@ -187,7 +187,7 @@ impl RestApiTool {
                     .await
                     .map_err(|err| ToolError::Execution(Box::new(err)))
             }
-            Ok(_) => Ok(pending_result()),
+            Ok(_) => Ok(gadk_auth::consent::pending_result()),
             Err(err) => Err(ToolError::Execution(Box::new(err))),
         }
     }
@@ -276,18 +276,6 @@ impl RunnableTool for RestApiTool {
             }
         }
     }
-}
-
-/// The result of a call that waits for the user's consent. It carries no URL: the consent URL
-/// goes to the client in the `adk_request_credential` request only.
-fn pending_result() -> Map<String, Value> {
-    Map::from_iter([
-        ("status".to_owned(), Value::from("pending")),
-        (
-            "message".to_owned(),
-            Value::from("waiting for the user to grant access"),
-        ),
-    ])
 }
 
 /// The consent error behind a failed call, if any: `find_consent` over the error chain, then
