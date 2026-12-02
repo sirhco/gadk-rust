@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.41] - 2026-12-01
+
 ### Fixed
 
 - `gadk-engine`: a tool call that runs again after the user's credential or confirmation
@@ -1328,7 +1330,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.40...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.41...HEAD
+[0.5.41]: https://github.com/sirhco/gadk-rust/compare/v0.5.40...v0.5.41
 [0.5.40]: https://github.com/sirhco/gadk-rust/compare/v0.5.39...v0.5.40
 [0.5.39]: https://github.com/sirhco/gadk-rust/compare/v0.5.38...v0.5.39
 [0.5.38]: https://github.com/sirhco/gadk-rust/compare/v0.5.37...v0.5.38
