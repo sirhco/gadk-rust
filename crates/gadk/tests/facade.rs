@@ -105,3 +105,19 @@ async fn facade_three_node_workflow_runs() {
     );
     runner.close().await.unwrap();
 }
+
+/// The planners are in the prelude and plug into an agent's config.
+#[test]
+fn planners_are_in_the_prelude() {
+    let planners: [Arc<dyn Planner>; 2] = [
+        Arc::new(PlanReActPlanner::new()),
+        Arc::new(BuiltInPlanner::new(Default::default())),
+    ];
+    for planner in planners {
+        let cfg = LlmAgentConfig {
+            planner: Some(planner),
+            ..Default::default()
+        };
+        assert!(cfg.planner.is_some());
+    }
+}
