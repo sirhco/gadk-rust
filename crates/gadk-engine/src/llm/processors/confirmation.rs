@@ -70,7 +70,7 @@ pub(crate) fn request_confirmation_processor<'a>(
 }
 
 /// Runs each batch through handle_function_calls with its confirmations, in order, and returns
-/// the non-None response events.
+/// the response events, each followed by any request events it carries.
 async fn dispatch_resume_batches(
     ctx: &InvocationContext,
     f: &Flow,
