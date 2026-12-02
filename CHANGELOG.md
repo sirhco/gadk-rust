@@ -7,6 +7,21 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- Planners for LLM agents.
+  - `gadk-engine`: `LlmAgentConfig::planner` takes a `planner::Planner`, which changes each
+    model request before the call and each final response after it.
+    `planner::BuiltInPlanner` sets the request's thinking config. `planner::PlanReActPlanner`
+    asks the model to plan, act and reason in tagged sections and marks everything before the
+    final answer as thought parts, so the agent's answer (`output_key`, agent-tool result,
+    workflow node output) is the final answer only.
+  - `gadk`: the planners are in the prelude. New example `planner`.
+
+### Changed
+
+- `gadk-launcher`: the console no longer prints thought parts.
+
 ## [0.5.42] - 2026-12-02
 
 ### Added

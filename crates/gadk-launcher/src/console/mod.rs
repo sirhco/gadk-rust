@@ -342,7 +342,14 @@ impl ConsoleLauncher {
                     collected_events.push(event);
                     continue;
                 };
-                let text: String = content.parts.iter().map(|p| p.text.as_str()).collect();
+                // Thought parts are the model's private reasoning; print only the answer.
+                let text: String = content
+                    .parts
+                    .iter()
+                    .filter(|p| !p.thought)
+                    .map(|p| p.text.as_str())
+                    .collect();
+                let has_thought = content.parts.iter().any(|p| p.thought);
                 if !text.is_empty() {
                     printed_content = true;
                 }
@@ -355,6 +362,12 @@ impl ConsoleLauncher {
                 } else {
                     // Print the final response only when it differs from the partials.
                     if text != prev_text {
+                        // The final event's thought parts were dropped (a planner's tagged plan
+                        // streamed as partials): start the answer on its own line. Finals
+                        // without thoughts keep the recorded byte-exact output.
+                        if has_thought && !prev_text.is_empty() && !text.is_empty() {
+                            self.print("\n");
+                        }
                         self.print(&text);
                     }
                     prev_text.clear();
@@ -830,5 +843,100 @@ mod tests {
             stderr.contains(&format!("Details:\n  console\n{syntax}\n")),
             "{stderr}"
         );
+    }
+
+    /// Thought parts are the model's private reasoning: the console prints only the answer.
+    #[tokio::test]
+    async fn thought_parts_are_not_printed() {
+        let reply: gadk_agent::BeforeAgentCallback = Arc::new(|_ctx| {
+            Box::pin(async {
+                Ok::<_, gadk_agent::AgentError>(Some(gadk_genai::Content::from_parts(
+                    vec![
+                        gadk_genai::Part {
+                            text: "hidden plan".into(),
+                            thought: true,
+                            ..Default::default()
+                        },
+                        gadk_genai::Part::from_text("visible answer"),
+                    ],
+                    "model",
+                )))
+            })
+        });
+        let agent = gadk_engine::llm_agent::new(gadk_engine::llm::LlmAgentConfig {
+            name: "thinker".into(),
+            before_agent_callbacks: vec![reply],
+            ..Default::default()
+        })
+        .unwrap();
+        let mut config = Config::new(Arc::new(SingleLoader::new(agent)));
+        config.session_service = Some(Arc::new(gadk_session::InMemorySessionService::new()));
+        let (log, _captured) = golog::capture();
+        config.log = log;
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let mut l = new().with_io(
+            input_lines(Cursor::new(b"hello\n".to_vec())),
+            out.clone(),
+            false,
+        );
+        l.parse(Vec::new()).unwrap();
+        l.run_with(CancellationToken::new(), config, |_| true)
+            .await
+            .unwrap();
+        let printed = String::from_utf8(out.lock().unwrap().clone()).unwrap();
+        assert!(printed.contains("visible answer"), "{printed}");
+        assert!(!printed.contains("hidden plan"), "{printed}");
+    }
+
+    /// SSE: a planner's tagged plan streams as partials; the thought-filtered final answer
+    /// starts on its own line instead of gluing onto the stream.
+    #[tokio::test]
+    async fn sse_final_answer_starts_on_its_own_line() {
+        let partial = gadk_model::LlmResponse {
+            content: Some(gadk_genai::Content::from_text(
+                "/*PLANNING*/ add\n/*FINAL_ANSWER*/ ",
+                "model",
+            )),
+            partial: true,
+            ..Default::default()
+        };
+        let fin = gadk_model::LlmResponse {
+            content: Some(gadk_genai::Content::from_parts(
+                vec![
+                    gadk_genai::Part {
+                        text: "/*PLANNING*/ add\n".into(),
+                        thought: true,
+                        ..Default::default()
+                    },
+                    gadk_genai::Part::from_text("42"),
+                ],
+                "model",
+            )),
+            ..Default::default()
+        };
+        let model = gadk_engine::testutil::MockModel::with_stream(vec![vec![Ok(partial), Ok(fin)]]);
+        let agent = gadk_engine::llm_agent::new(gadk_engine::llm::LlmAgentConfig {
+            name: "planner".into(),
+            model: Some(model),
+            ..Default::default()
+        })
+        .unwrap();
+        let mut config = Config::new(Arc::new(SingleLoader::new(agent)));
+        config.session_service = Some(Arc::new(gadk_session::InMemorySessionService::new()));
+        let (log, _captured) = golog::capture();
+        config.log = log;
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let mut l = new().with_io(
+            input_lines(Cursor::new(b"hello\n".to_vec())),
+            out.clone(),
+            true,
+        );
+        l.parse(Vec::new()).unwrap();
+        l.run_with(CancellationToken::new(), config, |_| true)
+            .await
+            .unwrap();
+        let printed = String::from_utf8(out.lock().unwrap().clone()).unwrap();
+        assert!(printed.contains("/*FINAL_ANSWER*/ \n42"), "{printed}");
+        assert_eq!(printed.matches("/*PLANNING*/").count(), 1, "{printed}");
     }
 }

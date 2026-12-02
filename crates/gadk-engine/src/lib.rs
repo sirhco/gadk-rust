@@ -23,6 +23,7 @@ pub mod agents;
 pub mod compactionvalidate;
 pub mod error;
 pub mod llm;
+pub mod planner;
 pub mod plugin;
 pub mod runner;
 pub mod telemetry;

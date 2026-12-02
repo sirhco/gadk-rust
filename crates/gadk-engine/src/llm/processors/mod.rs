@@ -23,7 +23,7 @@ pub(crate) mod contents;
 pub(crate) mod identity;
 pub(crate) mod instructions;
 pub(crate) mod output_schema;
-pub(crate) mod stubs;
+pub(crate) mod planning;
 pub(crate) mod tools;
 
 use std::{error::Error as StdError, fmt};
@@ -47,7 +47,7 @@ pub(crate) fn default_request_processors() -> Vec<RequestProcessor> {
         identity::identity_request_processor,
         compaction::compaction_request_processor,
         contents::contents_request_processor,
-        stubs::nl_planning_request_processor,
+        planning::planning_request_processor,
         output_schema::output_schema_request_processor,
         crate::llm::transfer::agent_transfer_request_processor,
         contents::remove_display_name_if_exists,
@@ -56,7 +56,7 @@ pub(crate) fn default_request_processors() -> Vec<RequestProcessor> {
 
 /// The response processors, in the order they run.
 pub(crate) fn default_response_processors() -> Vec<ResponseProcessor> {
-    vec![stubs::nl_planning_response_processor as ResponseProcessor]
+    vec![planning::planning_response_processor as ResponseProcessor]
 }
 
 /// An error with a context message: Display is "<msg>: <source>", and `source()` keeps the

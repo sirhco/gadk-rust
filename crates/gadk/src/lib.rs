@@ -172,6 +172,7 @@ pub mod prelude {
     };
     pub use gadk_artifact::{ArtifactService, InMemoryArtifactService};
     pub use gadk_engine::llm::{IncludeContents, InstructionProvider, LlmAgentConfig};
+    pub use gadk_engine::planner::{BuiltInPlanner, PlanReActPlanner, Planner};
     pub use gadk_engine::runner::{RunOptions, Runner, RunnerConfig};
     pub use gadk_engine::tool::{
         AgentTool, AgentToolConfig, FunctionTool, FunctionToolConfig, StreamingFunctionTool,
