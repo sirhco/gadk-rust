@@ -35,9 +35,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     llm::{
-        functions::{
-            generate_auth_event, generate_request_confirmation_event, handle_function_calls,
-        },
+        functions::{handle_function_calls, request_events},
         live::reconnect::LiveReconnectPolicy,
         processors::{
             output_schema::{
@@ -272,11 +270,10 @@ impl Flow {
                     let Some(fr_ev) = handle_function_calls(&ctx, &self, &tools, &model_ev, None).await? else {
                         continue;
                     };
-                    let confirmation_ev = generate_request_confirmation_event(&ctx, &model_ev, &fr_ev);
+                    let (auth_ev, confirmation_ev) = request_events(&ctx, &model_ev, &fr_ev);
                     // Function responses before confirmation and credential requests, so consumers
                     // that pause for the user still persist completed tool results. Asking the
                     // user to sign in ends the invocation.
-                    let auth_ev = generate_auth_event(&ctx, &fr_ev);
                     yield fr_ev.clone();
                     if let Some(a) = auth_ev {
                         ctx.end_invocation();

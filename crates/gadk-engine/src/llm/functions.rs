@@ -1065,6 +1065,21 @@ pub(crate) fn generate_auth_event(
     Some(ev)
 }
 
+/// The request events for the calls in `function_call_event` answered in
+/// `function_response_event`: the `adk_request_credential` event and the
+/// `adk_request_confirmation` event, each `None` when nothing was requested. The confirmation
+/// event is generated first, as the flow always has, because both consume platform IDs.
+pub(crate) fn request_events(
+    ctx: &InvocationContext,
+    function_call_event: &Event,
+    function_response_event: &Event,
+) -> (Option<Event>, Option<Event>) {
+    let confirmation =
+        generate_request_confirmation_event(ctx, function_call_event, function_response_event);
+    let auth = generate_auth_event(ctx, function_response_event);
+    (auth, confirmation)
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -1692,6 +1707,125 @@ mod tests {
         assert_eq!(
             after_seen.lock().unwrap().clone(),
             edited.as_object().cloned()
+        );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod request_events_tests {
+    use std::collections::BTreeMap;
+
+    use gadk_agent::{
+        AgentConfig, InvocationContext, REQUEST_CONFIRMATION_FUNCTION_CALL_NAME, agent,
+    };
+    use gadk_genai::{Content, FunctionCall, FunctionResponse, Part};
+    use gadk_model::LlmResponse;
+    use gadk_session::{Event, EventActions, ToolConfirmation, toolauth};
+
+    use super::request_events;
+
+    fn ctx() -> InvocationContext {
+        InvocationContext::builder()
+            .agent(
+                agent::new(AgentConfig {
+                    name: "agent_1".into(),
+                    ..Default::default()
+                })
+                .unwrap(),
+            )
+            .invocation_id("inv_1")
+            .build_invocation()
+    }
+
+    fn call_event() -> Event {
+        Event {
+            response: LlmResponse {
+                content: Some(Content {
+                    parts: vec![Part {
+                        function_call: Some(FunctionCall {
+                            id: "call_1".into(),
+                            name: "tool".into(),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    fn response_event(auth: bool, confirm: bool) -> Event {
+        let mut actions = EventActions::default();
+        if auth {
+            actions.requested_auth_configs.insert(
+                "call_1".into(),
+                toolauth::Config {
+                    credential_key: "k1".into(),
+                    ..Default::default()
+                },
+            );
+        }
+        if confirm {
+            actions.requested_tool_confirmations = BTreeMap::from([(
+                "call_1".to_owned(),
+                ToolConfirmation {
+                    hint: "sure?".into(),
+                    ..Default::default()
+                },
+            )]);
+        }
+        Event {
+            response: LlmResponse {
+                content: Some(Content {
+                    parts: vec![Part {
+                        function_response: Some(FunctionResponse {
+                            id: "call_1".into(),
+                            name: "tool".into(),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            actions,
+            ..Default::default()
+        }
+    }
+
+    fn call_names(ev: &Event) -> Vec<String> {
+        ev.response
+            .content
+            .iter()
+            .flat_map(|c| c.parts.iter())
+            .filter_map(|p| p.function_call.as_ref().map(|fc| fc.name.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn nothing_requested_gives_no_events() {
+        assert_eq!(
+            request_events(&ctx(), &call_event(), &response_event(false, false)),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn both_requests_come_back_as_auth_then_confirmation() {
+        let (auth, confirmation) =
+            request_events(&ctx(), &call_event(), &response_event(true, true));
+        assert_eq!(
+            call_names(&auth.unwrap()),
+            [toolauth::REQUEST_CREDENTIAL_FUNCTION_CALL_NAME]
+        );
+        assert_eq!(
+            call_names(&confirmation.unwrap()),
+            [REQUEST_CONFIRMATION_FUNCTION_CALL_NAME]
         );
     }
 }
