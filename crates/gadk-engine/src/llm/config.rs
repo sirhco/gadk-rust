@@ -26,6 +26,8 @@ use gadk_agent::{
 use gadk_genai::{GenerateContentConfig, Schema};
 use gadk_model::Llm;
 
+use crate::planner::Planner;
+
 pub use gadk_agent::Mode;
 
 /// Builds an instruction dynamically from the agent context.
@@ -127,4 +129,7 @@ pub struct LlmAgentConfig {
     /// The delegation mode for this agent; defaults to chat as a sub-agent and single_turn as a
     /// workflow node.
     pub mode: Mode,
+    /// Plans the agent's model calls: changes each request before the call and each final
+    /// response after it. `None` (the default) means no planning. See [`crate::planner`].
+    pub planner: Option<Arc<dyn Planner>>,
 }
