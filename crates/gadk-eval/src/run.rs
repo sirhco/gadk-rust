@@ -49,6 +49,11 @@ pub(crate) const NO_SIMULATOR: &str =
 /// the runner and session are created until the run completes, fails or times out (simulator
 /// calls included), and the token counts of every non-partial agent event, per model version;
 /// the simulator's tokens are not counted.
+///
+/// The agent gets at most `max_turns` turns. After the last allowed turn the simulator is asked
+/// once more whether the plan is finished: `</finished>` ends the run as
+/// [`SimulationEnd::Finished`], and any other reply (also two empty ones) ends it as
+/// [`SimulationEnd::TurnCap`] without being sent to the agent.
 pub(crate) async fn run_case_measured(
     agent: Arc<dyn Agent>,
     case: &EvalCase,
@@ -67,6 +72,9 @@ pub(crate) async fn run_case_measured(
     (t, RunMetrics::new(duration_ms, models))
 }
 
+/// Runs the turns of `case` into `t`: the scripted turns, or the simulated conversation
+/// described on [`run_case_measured`], asking the simulator after every turn, the last allowed
+/// one included.
 async fn drive(
     agent: Arc<dyn Agent>,
     case: &EvalCase,
@@ -112,17 +120,19 @@ async fn drive(
     let mut user = sim.starting_prompt.clone();
     for n in 1.. {
         run_turn(&runner, &session_id, n, &user, t, models).await?;
-        if n >= max_turns {
-            t.simulation_end = Some(SimulationEnd::TurnCap);
-            break;
-        }
-        match next_user_message(model.as_ref(), &sim.conversation_plan, t).await? {
-            NextMessage::Finished => {
-                t.simulation_end = Some(SimulationEnd::Finished);
-                break;
+        let next = next_user_message(model.as_ref(), &sim.conversation_plan, t).await?;
+        let end = match next {
+            NextMessage::Finished => SimulationEnd::Finished,
+            // After the last allowed turn, any other reply is the turn cap and is not sent.
+            _ if n >= max_turns => SimulationEnd::TurnCap,
+            NextMessage::Next(text) => {
+                user = text;
+                continue;
             }
-            NextMessage::Next(text) => user = text,
-        }
+            NextMessage::Empty => return Err("user simulator: empty reply".to_owned()),
+        };
+        t.simulation_end = Some(end);
+        break;
     }
     Ok(())
 }
@@ -593,13 +603,57 @@ mod tests {
 
     #[tokio::test]
     async fn a_simulated_run_stops_at_max_turns() {
-        let simulator = texts(&["Order 123"]);
+        let simulator = texts(&["Order 123", "Any news?"]);
         let t = run_simulated(&["Which order?", "Let me check."], simulator.clone(), 2).await;
         assert_eq!(t.error, None);
+        // The reply to the final ask is not sent to the agent.
         assert_eq!(users(&t), ["I want a refund", "Order 123"]);
         assert_eq!(t.simulation_end, Some(SimulationEnd::TurnCap));
-        // Not asked after the last turn.
+        // Asked once more after the last allowed turn, with the whole conversation.
+        let reqs = simulator.requests();
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(
+            reqs[1].contents[0].parts[0].text,
+            simulator_prompt(PLAN, &t)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_simulated_run_finishes_on_the_ask_after_the_last_turn() {
+        let simulator = texts(&["Order 123", "</finished>"]);
+        let t = run_simulated(&["Which order?", "Refused."], simulator.clone(), 2).await;
+        assert_eq!(t.error, None);
+        assert_eq!(t.turns.len(), 2);
+        assert_eq!(t.simulation_end, Some(SimulationEnd::Finished));
+        assert_eq!(simulator.requests().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn one_turn_cap_asks_the_simulator_once() {
+        let simulator = texts(&["</finished>"]);
+        let t = run_simulated(&["Refused."], simulator.clone(), 1).await;
+        assert_eq!(t.error, None);
+        assert_eq!(users(&t), ["I want a refund"]);
+        assert_eq!(t.simulation_end, Some(SimulationEnd::Finished));
         assert_eq!(simulator.requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn two_empty_replies_after_the_last_turn_are_the_turn_cap() {
+        let simulator = texts(&["", " \n"]);
+        let t = run_simulated(&["Which order?"], simulator.clone(), 1).await;
+        assert_eq!(t.error, None);
+        assert_eq!(t.turns.len(), 1);
+        assert_eq!(t.simulation_end, Some(SimulationEnd::TurnCap));
+        assert_eq!(simulator.requests().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_simulator_model_error_after_the_last_turn_fails_the_run() {
+        let t = run_simulated(&["Which order?"], texts(&[]), 1).await;
+        assert_eq!(t.error.as_deref(), Some("user simulator: no data"));
+        assert_eq!(t.turns.len(), 1);
+        assert_eq!(t.simulation_end, None);
     }
 
     #[tokio::test]

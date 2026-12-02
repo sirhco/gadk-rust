@@ -54,7 +54,7 @@ pub const MAX_MAX_TURNS: u32 = 50;
 
 /// A simulated user (a case's `simulate:` block): the first user message is fixed, and an LLM
 /// playing the user writes the later ones, following the plan, until it ends the conversation
-/// or the run reaches `max_turns`.
+/// or the agent has had `max_turns` turns.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct UserSimulation {
@@ -62,11 +62,14 @@ pub struct UserSimulation {
     pub starting_prompt: String,
     /// What the simulated user is after, in free text.
     pub conversation_plan: String,
-    /// The most turns a run has, the first included (1 to [`MAX_MAX_TURNS`], default
-    /// [`DEFAULT_MAX_TURNS`]).
+    /// The most turns the agent gets, the first included (1 to [`MAX_MAX_TURNS`], default
+    /// [`DEFAULT_MAX_TURNS`]). After the last allowed turn the simulator is asked once more
+    /// whether the plan is finished; any other reply ends the run at the turn cap and is not
+    /// sent to the agent.
     pub max_turns: u32,
     /// Whether the case has the `finished` check: a run passes only when the simulated user
-    /// ended the conversation within `max_turns`.
+    /// ended the conversation within `max_turns` agent turns, the ask after the last allowed
+    /// turn included.
     pub require_finished: bool,
 }
 

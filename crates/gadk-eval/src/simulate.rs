@@ -48,11 +48,13 @@ pub(crate) enum NextMessage {
     Next(String),
     /// The simulated user ended the conversation.
     Finished,
+    /// Both replies were empty (whitespace-only).
+    Empty,
 }
 
 /// Asks `model` for the user's next message after the conversation `t`. A reply containing
 /// `</finished>` is [`NextMessage::Finished`]; an empty (whitespace-only) reply is asked again
-/// once, and a second one is the error `user simulator: empty reply`; a model error is
+/// once, and a second one is [`NextMessage::Empty`]; a model error is the error
 /// `user simulator: <error>`.
 pub(crate) async fn next_user_message(
     model: &dyn Llm,
@@ -72,7 +74,7 @@ pub(crate) async fn next_user_message(
             return Ok(NextMessage::Next(reply.to_owned()));
         }
     }
-    Err("user simulator: empty reply".to_owned())
+    Ok(NextMessage::Empty)
 }
 
 /// Sends `prompt` as one user-role text content, non-streaming and with no generation config,
@@ -195,7 +197,7 @@ mod tests {
         let model = replies(&["", "  "]);
         assert_eq!(
             next_user_message(model.as_ref(), "plan", &transcript()).await,
-            Err("user simulator: empty reply".to_owned())
+            Ok(NextMessage::Empty)
         );
         assert_eq!(model.requests().len(), 2);
     }

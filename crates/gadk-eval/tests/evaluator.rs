@@ -531,7 +531,7 @@ async fn simulated_runs_without_a_simulator_model_are_errors() {
 #[tokio::test]
 async fn a_simulated_run_at_the_turn_cap_fails_finished() {
     let set = EvalSet::from_yaml(SIMULATED).unwrap();
-    let report = Evaluator::new(always("Tell me more.", 2))
+    let report = Evaluator::new(always("Tell me more.", 3))
         .run(&set, &[Variant::new("v")], |_| {
             Ok::<_, String>(agent(always("Which order?", 3)))
         })

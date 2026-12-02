@@ -193,17 +193,16 @@ fn scorer_options(s: &Value) -> Option<&Map<String, Value>> {
         .and_then(Value::as_object)
 }
 
-/// Checks a `finished` entry whose body is `body`: allowed only in a simulated case whose
-/// `max_turns` is at least 2, at most once (`seen` says whether one came before), and with no
-/// options (`{}` or null).
+/// Checks a `finished` entry whose body is `body`: allowed only in a simulated case, at most
+/// once (`seen` says whether one came before), and with no options (`{}` or null).
 fn check_finished(
     body: &Value,
     simulation: Option<&UserSimulation>,
     seen: bool,
 ) -> Result<(), String> {
-    let Some(sim) = simulation else {
+    if simulation.is_none() {
         return Err("`finished` needs a `simulate` case".into());
-    };
+    }
     if seen {
         return Err("`finished` appears more than once".into());
     }
@@ -211,9 +210,6 @@ fn check_finished(
         Value::Null => {}
         Value::Object(o) if o.is_empty() => {}
         _ => return Err("`finished` takes no options (use `finished: {}`)".into()),
-    }
-    if sim.max_turns < 2 {
-        return Err("`finished` needs `simulate.max_turns` of at least 2".into());
     }
     Ok(())
 }
@@ -865,6 +861,23 @@ cases:
     }
 
     #[test]
+    fn finished_loads_with_a_one_turn_cap() {
+        let set = EvalSet::from_yaml(&simulated(
+            "{ starting_prompt: hi, conversation_plan: plan, max_turns: 1 }",
+            "[finished: {}]",
+        ))
+        .unwrap();
+        assert_eq!(
+            set.cases[0].simulation,
+            Some(
+                UserSimulation::new("hi", "plan")
+                    .max_turns(1)
+                    .require_finished(true)
+            )
+        );
+    }
+
+    #[test]
     fn finished_and_turn_errors_name_the_scorer() {
         let cases = [
             (
@@ -882,13 +895,6 @@ cases:
             (
                 simulated(SIM, "[finished: true]"),
                 "expect[1]: `finished` takes no options (use `finished: {}`)".to_owned(),
-            ),
-            (
-                simulated(
-                    "{ starting_prompt: a, conversation_plan: b, max_turns: 1 }",
-                    "[finished: {}]",
-                ),
-                "expect[1]: `finished` needs `simulate.max_turns` of at least 2".to_owned(),
             ),
             (
                 simulated(SIM, "[llm_judge: Polite, contains: { text: x, turn: 1 }]"),

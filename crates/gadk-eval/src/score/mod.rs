@@ -58,7 +58,7 @@ pub async fn score_transcript_with(
 /// The `finished` check of `case` for the run `t`, or `None` when the case does not require it
 /// (a scripted case, or a simulated case without `finished: {}`). It passes when the simulated
 /// user ended the conversation (`simulation_end` is [`SimulationEnd::Finished`]), fails when
-/// the run reached `max_turns` first, and is an [`crate::Outcome::Error`] carrying the run
+/// the agent had `max_turns` turns without it, and is an [`crate::Outcome::Error`] carrying the run
 /// error when the run failed. [`crate::Evaluator`] appends it after the case's scorer results;
 /// [`score_transcript`] and [`score_transcript_with`] grade only the given scorers.
 pub fn finished_result(case: &EvalCase, t: &RunTranscript) -> Option<ScoreResult> {

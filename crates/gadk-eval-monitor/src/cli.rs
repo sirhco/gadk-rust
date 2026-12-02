@@ -3732,7 +3732,7 @@ mod tests {
                         None => Ok(FakeJudge::new(&["</finished>"; 10])),
                     };
                 }
-                Ok(FakeJudge::new(&[VERDICT; 10]))
+                Ok(FakeJudge::new(&[VERDICT; 12]))
             }
 
             async fn model(
