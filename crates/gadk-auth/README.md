@@ -102,6 +102,8 @@ let calendar_user = Arc::new(
   `Debug` redacts them.
 - **Clock:** `time_provider(...)` sets the clock behind the expiry checks (tests).
 
+MCP toolsets (`gadk-mcp`) use the same flow through an authorize tool; see the gadk-mcp README.
+
 ## Features
 
 | Feature | Default | Adds |

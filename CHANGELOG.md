@@ -7,6 +7,16 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- Per-user consent for MCP toolsets.
+  - `gadk-mcp`: a toolset whose `auth` provider needs the end user's consent offers one
+    authorize tool (`<prefix>_authorize`, or `mcp_authorize`) until the user grants access;
+    a tool call that needs consent again returns `authorization_required` naming that tool.
+  - `gadk-auth`: `consent::pending_result()`, the shared result of a tool waiting for consent.
+  - New example `oauth_bigquery_mcp`: an agent over Google's BigQuery MCP server in the
+    console.
+
 ## [0.5.39] - 2026-12-01
 
 ### Added
