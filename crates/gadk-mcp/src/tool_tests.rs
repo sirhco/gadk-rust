@@ -100,7 +100,7 @@ fn weather_tool() -> McpToolDef {
 }
 
 fn mcp_tool(client: Arc<FakeClient>) -> McpTool {
-    McpTool::new(weather_tool(), client, false, None, None)
+    McpTool::new(weather_tool(), client, false, None, None, None)
 }
 
 /// A tool context with actions, function call id `fc-1` and the given confirmation.
@@ -185,6 +185,7 @@ fn declaration_passes_the_mcp_schemas_through() {
         false,
         None,
         None,
+        None,
     );
     assert_eq!(tool.name(), "get_weather");
     assert_eq!(tool.description(), "returns weather in the given city");
@@ -208,7 +209,7 @@ fn declaration_passes_the_mcp_schemas_through() {
 fn declaration_without_output_schema_or_description() {
     let mut def = weather_tool();
     def.description = None;
-    let tool = McpTool::new(def, FakeClient::answering(vec![]), false, None, None);
+    let tool = McpTool::new(def, FakeClient::answering(vec![]), false, None, None, None);
     assert_eq!(tool.description(), "");
     let decl = tool.declaration().unwrap();
     assert_eq!(decl.description, "");
@@ -349,7 +350,14 @@ async fn run_call_error_names_the_tool() {
 async fn run_requires_confirmation() {
     let client = FakeClient::answering(vec![]);
     let (metadata, meta_calls) = counting_metadata(|| Ok(None));
-    let tool = McpTool::new(weather_tool(), client.clone(), true, None, Some(metadata));
+    let tool = McpTool::new(
+        weather_tool(),
+        client.clone(),
+        true,
+        None,
+        Some(metadata),
+        None,
+    );
     let ctx = tool_ctx(None);
 
     let err = tool.run(ctx.clone(), args()).await.unwrap_err();
@@ -372,7 +380,7 @@ async fn run_requires_confirmation() {
 #[tokio::test]
 async fn run_confirmation_without_function_call_id_fails() {
     let client = FakeClient::answering(vec![]);
-    let tool = McpTool::new(weather_tool(), client.clone(), true, None, None);
+    let tool = McpTool::new(weather_tool(), client.clone(), true, None, None, None);
     let ctx = Context::builder().build();
     let err = tool.run(ctx, args()).await.unwrap_err();
     assert!(matches!(err, ToolError::InvalidArgument(_)), "{err:?}");
@@ -396,6 +404,7 @@ async fn run_rejected_confirmation() {
         true,
         Some(provider),
         Some(metadata),
+        None,
     );
     let ctx = tool_ctx(confirmation(false));
 
@@ -413,7 +422,14 @@ async fn run_approved_confirmation_calls_the_server() {
     let client = FakeClient::answering(vec![]);
     let (metadata, meta_calls) =
         counting_metadata(|| Ok(Some(meta_map(json!({"trace_id": "abc-123"})))));
-    let tool = McpTool::new(weather_tool(), client.clone(), true, None, Some(metadata));
+    let tool = McpTool::new(
+        weather_tool(),
+        client.clone(),
+        true,
+        None,
+        Some(metadata),
+        None,
+    );
 
     let got = tool
         .run(tool_ctx(confirmation(true)), args())
@@ -449,6 +465,7 @@ async fn run_confirmation_provider_overrides_the_static_flag() {
         true,
         Some(make(false)),
         None,
+        None,
     );
     tool.run(tool_ctx(None), args()).await.unwrap();
     assert_eq!(client.calls().len(), 1);
@@ -460,6 +477,7 @@ async fn run_confirmation_provider_overrides_the_static_flag() {
         client.clone(),
         false,
         Some(make(true)),
+        None,
         None,
     );
     let ctx = tool_ctx(None);
@@ -513,7 +531,14 @@ async fn run_metadata_provider_meta() {
     for (name, answer, want) in cases {
         let client = FakeClient::answering(vec![]);
         let (metadata, calls) = counting_metadata(move || Ok(answer.clone()));
-        let tool = McpTool::new(weather_tool(), client.clone(), false, None, Some(metadata));
+        let tool = McpTool::new(
+            weather_tool(),
+            client.clone(),
+            false,
+            None,
+            Some(metadata),
+            None,
+        );
         tool.run(tool_ctx(None), args()).await.unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1, "{name}");
         let sent = client.calls()[0].1.meta.as_ref().map(|m| m.0.0.clone());
@@ -542,7 +567,14 @@ async fn run_metadata_provider_per_call_with_context() {
         )))
     });
     let client = FakeClient::answering(vec![]);
-    let tool = McpTool::new(weather_tool(), client.clone(), false, None, Some(metadata));
+    let tool = McpTool::new(
+        weather_tool(),
+        client.clone(),
+        false,
+        None,
+        Some(metadata),
+        None,
+    );
     tool.run(tool_ctx(None), args()).await.unwrap();
     tool.run(tool_ctx(None), args()).await.unwrap();
 
@@ -572,7 +604,14 @@ async fn run_metadata_provider_per_call_with_context() {
 async fn run_metadata_provider_error() {
     let client = FakeClient::answering(vec![]);
     let (metadata, _) = counting_metadata(|| Err("no trace id in context".into()));
-    let tool = McpTool::new(weather_tool(), client.clone(), false, None, Some(metadata));
+    let tool = McpTool::new(
+        weather_tool(),
+        client.clone(),
+        false,
+        None,
+        Some(metadata),
+        None,
+    );
     let err = tool.run(tool_ctx(None), args()).await.unwrap_err();
     assert_eq!(
         err.to_string(),
@@ -607,7 +646,14 @@ async fn run_metadata_provider_rejects_reserved_keys() {
         let mut map = meta_map(json!({"trace_id": "abc-123"}));
         map.insert(key.to_string(), val);
         let (metadata, _) = counting_metadata(move || Ok(Some(map.clone())));
-        let tool = McpTool::new(weather_tool(), client.clone(), false, None, Some(metadata));
+        let tool = McpTool::new(
+            weather_tool(),
+            client.clone(),
+            false,
+            None,
+            Some(metadata),
+            None,
+        );
         let err = tool.run(tool_ctx(None), args()).await.unwrap_err();
         assert_eq!(
             err.to_string(),
@@ -631,10 +677,70 @@ async fn run_metadata_provider_rejects_reserved_keys() {
             "io.modelcontextprotocol/logLevel": "debug"
         }))))
     });
-    let tool = McpTool::new(weather_tool(), client, false, None, Some(metadata));
+    let tool = McpTool::new(weather_tool(), client, false, None, Some(metadata), None);
     let err = tool.run(tool_ctx(None), args()).await.unwrap_err();
     assert_eq!(
         err.to_string(),
         r#"metadata provider for MCP tool "get_weather" returned reserved _meta key "io.modelcontextprotocol/logLevel""#
     );
+}
+
+mod consent {
+    use std::sync::Arc;
+
+    use gadk_agent::tool::Toolset;
+    use gadk_auth::CredentialProvider;
+    use pretty_assertions::assert_eq;
+    use serde_json::{Value, json};
+
+    use crate::config::{Config, McpTransport};
+    use crate::testutil::{ConsentProvider, HttpTestServer, user_tool_ctx};
+
+    async fn whoami_after_revoke(prefix: &str) -> (Value, gadk_agent::Context) {
+        let server = HttpTestServer::user_bound().await;
+        let provider = Arc::new(ConsentProvider::new());
+        provider.grant("alice");
+        let mut cfg = Config::new(McpTransport::Endpoint(server.url()));
+        cfg.auth = Some(provider.clone() as Arc<dyn CredentialProvider>);
+        cfg.prefix = prefix.into();
+        let ts = crate::new(cfg).unwrap();
+        // Bound to a local: `&Context` coerces to `&ReadonlyContext` only from a place, not an
+        // awaited temporary.
+        let list_ctx = user_tool_ctx("alice").await;
+        let tools = ts.tools(&list_ctx).await.unwrap();
+        let whoami = tools
+            .into_iter()
+            .find(|t| t.name().ends_with("whoami"))
+            .unwrap();
+        provider.revoke("alice");
+        let ctx = user_tool_ctx("alice").await;
+        let result = whoami
+            .as_runnable()
+            .unwrap()
+            .run(ctx.clone(), json!({}))
+            .await
+            .unwrap();
+        (Value::Object(result), ctx)
+    }
+
+    #[tokio::test]
+    async fn a_call_that_needs_consent_points_to_the_authorize_tool() {
+        let (result, ctx) = whoami_after_revoke("").await;
+        assert_eq!(
+            result,
+            json!({"status": "authorization_required",
+                   "message": "Access to this server is needed again. Call mcp_authorize to ask the user, then retry."})
+        );
+        // No credential request: consent goes through the authorize tool only.
+        assert!(ctx.actions().requested_auth_configs.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_pointer_uses_the_prefixed_name() {
+        let (result, _) = whoami_after_revoke("bq").await;
+        assert_eq!(
+            result["message"],
+            "Access to this server is needed again. Call bq_authorize to ask the user, then retry."
+        );
+    }
 }

@@ -23,6 +23,7 @@ use std::time::Duration;
 use gadk_agent::tool::{ConfirmationProvider, Tool, ToolPredicate, Toolset};
 use gadk_agent::{ReadonlyContext, ToolError};
 
+use crate::authorize::{McpAuthorizeTool, authorize_tool_name};
 use crate::client::{CallContext, McpClient, SessionClient};
 use crate::config::{Config, MetadataProvider};
 use crate::error::Error;
@@ -32,6 +33,7 @@ use crate::tool::McpTool;
 /// [`new`](crate::new); close it with [`close`](McpToolset::close).
 pub struct McpToolset {
     client: Arc<dyn SessionClient>,
+    auth: Option<Arc<dyn gadk_auth::CredentialProvider>>,
     prefix: String,
     tool_filter: Option<ToolPredicate>,
     require_confirmation: bool,
@@ -44,6 +46,7 @@ impl McpToolset {
     pub(crate) fn from_parts(client: Arc<dyn SessionClient>, cfg: &Config) -> Self {
         Self {
             client,
+            auth: cfg.auth.clone(),
             prefix: cfg.prefix.clone(),
             tool_filter: cfg.tool_filter.clone(),
             require_confirmation: cfg.require_confirmation,
@@ -98,15 +101,35 @@ impl Toolset for McpToolset {
     /// [`Error::Cancelled`] when `ctx`'s invocation is cancelled; a listing error reaches the
     /// caller as [`ToolError::Execution`] with the crate [`Error`] as its source.
     ///
+    /// When the toolset has `auth` and listing needs the user's consent, the result is only the
+    /// authorize tool (`<prefix>_authorize`, or `mcp_authorize`), which asks the user;
+    /// `tool_filter` does not apply to it.
+    ///
     /// Converting a listed tool cannot fail (rmcp's listing never yields an unusable tool), so
     /// [`Error::ConvertTool`] is never produced here.
     async fn tools(&self, ctx: &ReadonlyContext) -> Result<Vec<Arc<dyn Tool>>, ToolError> {
-        let mcp_tools = self
-            .client
-            .list_tools(&CallContext::from(ctx))
-            .await
-            .map_err(|err| ToolError::Execution(Box::new(err)))?;
+        let mcp_tools = match self.client.list_tools(&CallContext::from(ctx)).await {
+            Ok(tools) => tools,
+            Err(err) => {
+                // A user who has not granted access yet gets the authorize tool instead of an error.
+                if let Some(auth) = &self.auth
+                    && gadk_auth::find_consent(&err).is_some()
+                {
+                    let client: Arc<dyn McpClient> = self.client.clone();
+                    return Ok(vec![Arc::new(McpAuthorizeTool::new(
+                        authorize_tool_name(&self.prefix),
+                        client,
+                        auth.clone(),
+                    ))]);
+                }
+                return Err(ToolError::Execution(Box::new(err)));
+            }
+        };
         let client: Arc<dyn McpClient> = self.client.clone();
+        let authorize = self
+            .auth
+            .as_ref()
+            .map(|_| authorize_tool_name(&self.prefix));
         let mut adk_tools: Vec<Arc<dyn Tool>> = Vec::with_capacity(mcp_tools.len());
         for mcp_tool in mcp_tools {
             let mut tool = McpTool::new(
@@ -115,6 +138,7 @@ impl Toolset for McpToolset {
                 self.require_confirmation,
                 self.require_confirmation_provider.clone(),
                 self.metadata_provider.clone(),
+                authorize.clone(),
             );
             // The filter sees the converted tool, under its server name (the prefix is applied
             // after the filter).

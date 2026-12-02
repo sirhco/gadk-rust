@@ -57,6 +57,23 @@ toolset.close().await?;
 - Close a toolset with `McpToolset::close` when done; dropping it cancels its sessions without
   waiting.
 
+## Per-user consent
+
+With `auth` set to a provider that asks the end user for consent (such as
+`gadk_auth::OAuth2UserProvider`), a user who has not granted access yet gets one tool instead
+of the server's tools: `<prefix>_authorize` (`mcp_authorize` without a prefix). When the model
+calls it, the user is asked through `adk_request_credential` (the launcher's console prints the
+consent URL), and after the answer the tool returns `{"status": "authorized", …}`. The server's
+tools are listed from the next step on. `tool_filter` does not apply to the authorize tool.
+
+A tool call whose credential needs consent again (for example a revoked refresh token) returns
+`{"status": "authorization_required", …}` naming the authorize tool, and the next step offers
+it. Consent that surfaces only inside an HTTP request, rather than when the credential is
+resolved before it, fails the call as an ordinary error.
+
+Set `prefix` when an agent has more than one MCP toolset with `auth`, so their authorize tools
+have different names. See the `oauth_bigquery_mcp` example in the `gadk` crate.
+
 ## Features
 
 - `testutil`: in-process MCP test servers (`gadk_mcp::testutil`) and the

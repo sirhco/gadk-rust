@@ -132,6 +132,18 @@ pub async fn handle(
     Ok(ConsentStep::Requested)
 }
 
+/// The result a tool returns while it waits for the user's consent. It carries no URL: the
+/// consent URL goes to the client in the `adk_request_credential` request only.
+pub fn pending_result() -> serde_json::Map<String, serde_json::Value> {
+    serde_json::Map::from_iter([
+        ("status".to_owned(), serde_json::Value::from("pending")),
+        (
+            "message".to_owned(),
+            serde_json::Value::from("waiting for the user to grant access"),
+        ),
+    ])
+}
+
 /// The config of the `adk_request_credential` request for `consent`.
 fn request_config(
     provider: &dyn CredentialProvider,
@@ -173,6 +185,14 @@ mod tests {
     use super::*;
     use crate::credential::Credential;
     use crate::provider::ProviderFn;
+
+    #[test]
+    fn pending_result_is_the_shared_pending_map() {
+        assert_eq!(
+            serde_json::Value::Object(pending_result()),
+            json!({"status": "pending", "message": "waiting for the user to grant access"})
+        );
+    }
 
     #[test]
     fn a_response_keeps_its_fields_and_debug_hides_the_code() {

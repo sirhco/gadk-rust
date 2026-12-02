@@ -41,6 +41,7 @@
 //! Close a toolset with [`McpToolset::close`] when it is no longer used; dropping it cancels its
 //! sessions without waiting.
 
+mod authorize;
 mod client;
 mod config;
 mod conversion;
