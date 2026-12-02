@@ -28,7 +28,7 @@ use crate::result::RunTranscript;
 use crate::run::run_case_measured;
 use crate::score::backend::JudgeBackend;
 use crate::score::judge::GeminiJudge;
-use crate::score::score_scorers;
+use crate::score::{finished_result, score_scorers};
 use crate::spec::EvalSet;
 use crate::variant::{Variant, check_variants};
 
@@ -60,6 +60,11 @@ use crate::variant::{Variant, check_variants};
 /// ```
 pub struct Evaluator {
     judge: JudgeSource,
+    /// The user simulator of simulated cases, from [`Evaluator::user_simulator`].
+    simulator: Option<Arc<dyn Llm>>,
+    /// The judge model of [`Evaluator::new`], kept for simulated cases when no simulator is set
+    /// (also after [`Evaluator::with_judge_backend`]).
+    judge_model: Option<Arc<dyn Llm>>,
     concurrency: usize,
     runs_per_case: u32,
     run_timeout: Duration,
@@ -74,14 +79,17 @@ enum JudgeSource {
 }
 
 impl Evaluator {
-    /// An evaluator whose `llm_judge` and `reference` scorers ask `judge`.
+    /// An evaluator whose `llm_judge` and `reference` scorers ask `judge`. Simulated cases use
+    /// `judge` as the user simulator unless [`Evaluator::user_simulator`] sets another model.
     pub fn new(judge: Arc<dyn Llm>) -> Self {
-        Self::from_source(JudgeSource::Model(judge))
+        let mut e = Self::from_source(JudgeSource::Model(judge.clone()));
+        e.judge_model = Some(judge);
+        e
     }
 
     /// An evaluator whose `llm_judge` and `reference` scorers are graded by `backend`; no judge
     /// model is needed. The run timeout does not bound `backend`'s calls; the backend bounds its
-    /// own.
+    /// own. Simulated cases need [`Evaluator::user_simulator`].
     pub fn with_backend(backend: Arc<dyn JudgeBackend>) -> Self {
         Self::from_source(JudgeSource::Backend(backend))
     }
@@ -91,6 +99,8 @@ impl Evaluator {
     fn from_source(judge: JudgeSource) -> Self {
         Evaluator {
             judge,
+            simulator: None,
+            judge_model: None,
             concurrency: 4,
             runs_per_case: 1,
             run_timeout: Duration::from_secs(120),
@@ -101,6 +111,16 @@ impl Evaluator {
     /// given to [`Evaluator::new`].
     pub fn with_judge_backend(mut self, backend: Arc<dyn JudgeBackend>) -> Self {
         self.judge = JudgeSource::Backend(backend);
+        self
+    }
+
+    /// The model that plays the user in simulated (`simulate`) cases: after each turn it gets
+    /// [`crate::simulator_prompt`] and writes the next user message. Without it, simulated
+    /// cases use the judge model of [`Evaluator::new`]; an evaluator from
+    /// [`Evaluator::with_backend`] without a simulator gives each simulated run the error
+    /// `simulated case needs a user simulator model (Evaluator::user_simulator)`.
+    pub fn user_simulator(mut self, model: Arc<dyn Llm>) -> Self {
+        self.simulator = Some(model);
         self
     }
 
@@ -128,7 +148,8 @@ impl Evaluator {
     ///
     /// `build` is called once per variant, before any run. A `build` error makes every run of
     /// that variant an error; it does not stop the other variants. Fails only when `variants` is
-    /// empty or has empty or duplicate names, before `build` is called.
+    /// empty or has empty or duplicate names, before `build` is called. A case that requires
+    /// `finished` gets its [`crate::finished_result`] after its scorer results.
     pub async fn run<F, E>(
         &self,
         set: &EvalSet,
@@ -191,12 +212,15 @@ impl Evaluator {
                 }
             }
         }
-        let (agents, timeout) = (&agents, self.run_timeout);
+        let simulator = self.simulator.clone().or_else(|| self.judge_model.clone());
+        let (agents, timeout, simulator) = (&agents, self.run_timeout, &simulator);
         let mut done: Vec<((usize, usize, u32), CaseRun, RunMetrics)> = futures::stream::iter(jobs)
             .map(|(vi, ci, run)| async move {
                 let case = &set.cases[ci];
                 let (transcript, metrics) = match &agents[vi] {
-                    Ok(agent) => run_case_measured(agent.clone(), case, timeout, None).await,
+                    Ok(agent) => {
+                        run_case_measured(agent.clone(), case, timeout, simulator.clone()).await
+                    }
                     Err(e) => (
                         RunTranscript {
                             turns: Vec::new(),
@@ -206,7 +230,8 @@ impl Evaluator {
                         RunMetrics::default(),
                     ),
                 };
-                let scores = score_scorers(judge, &case.expect, &transcript).await;
+                let mut scores = score_scorers(judge, &case.expect, &transcript).await;
+                scores.extend(finished_result(case, &transcript));
                 (
                     (vi, ci, run),
                     CaseRun {

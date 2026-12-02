@@ -14,8 +14,8 @@
 
 //! Offline evaluation of gadk agents.
 //!
-//! An [`EvalSet`] (YAML) holds test cases: user turns plus the scorers that grade the agent's
-//! replies. An [`Evaluator`] runs every case against an agent built once per [`Variant`] —
+//! An [`EvalSet`] (YAML) holds test cases: user turns, or a plan that an LLM playing the user
+//! follows, plus the scorers that grade the agent's replies. An [`Evaluator`] runs every case against an agent built once per [`Variant`] —
 //! typically one per prompt-registry `Selector` — and grades each run with deterministic checks,
 //! tool-trajectory checks and an LLM judge, returning an [`EvalReport`].
 
@@ -39,7 +39,7 @@ pub use report::{CaseRun, EvalReport, VariantReport};
 pub use result::{Outcome, RunTranscript, ScoreResult, SimulationEnd, ToolCall, TurnRecord};
 pub use score::backend::{JudgeBackend, JudgeKind, JudgeOutcome, JudgeRequest};
 pub use score::judge::{GeminiJudge, judge_prompt, parse_judge_reply, render_conversation};
-pub use score::{score_transcript, score_transcript_with};
+pub use score::{finished_result, score_transcript, score_transcript_with};
 pub use simulate::simulator_prompt;
 pub use spec::{
     DEFAULT_MAX_TURNS, EvalCase, EvalSet, MAX_MAX_TURNS, ScorerSpec, ToolExpect, UserSimulation,

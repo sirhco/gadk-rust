@@ -70,6 +70,43 @@ Each case runs in a fresh in-memory session; its turns are sent in order in that
 `turn` is 1-based and defaults to the last turn. Loading fails with the case named on any
 unknown key, bad regex, out-of-range `turn` or `min_score`, duplicate id, or missing rubric.
 
+### Simulated users
+
+A case can describe the conversation instead of scripting it: `simulate` replaces `turns` (a
+case has exactly one of them).
+
+```yaml
+  - id: refund-decision
+    simulate:
+      starting_prompt: "I want a refund"     # the first user message, sent as is
+      conversation_plan: >-                  # what the simulated user is after
+        You bought order 123 40 days ago and want a refund. Give the order number when asked;
+        stop once the agent approves or refuses the refund.
+      max_turns: 6                           # 1-50, default 10
+    expect:
+      - finished: {}                         # the simulated user ended the conversation
+      - llm_judge: "Gives a clear refund decision consistent with the 30-day window."
+```
+
+The first turn sends `starting_prompt`. After each turn an LLM playing the user gets the plan
+and the conversation so far (`simulator_prompt(plan, &transcript)` is the exact prompt) and
+writes the next user message, or replies `</finished>` when the plan is done, which ends the
+run. The run also ends after `max_turns` turns. An empty reply is asked again once; a second
+empty reply, or a simulator model error, is a run error (`user simulator: …`). The run timeout
+covers the simulator's calls; their tokens are not in the run metrics.
+
+The simulator model is the one given to `Evaluator::user_simulator(model)`, else the judge
+model of `Evaluator::new` (also after `with_judge_backend`). An evaluator from
+`Evaluator::with_backend` without `user_simulator` gives every simulated run the error
+`simulated case needs a user simulator model (Evaluator::user_simulator)`.
+
+Scorers of a simulated case cannot set `turn`: text and `reference` scorers grade the last
+turn. `finished: {}` may appear once, only in a simulated case whose `max_turns` is at least 2;
+`expect: [finished: {}]` alone is allowed. Each run records how the simulation ended in its
+transcript's `simulation_end`: `finished` or `turn_cap` (absent for scripted cases and for runs
+that stopped on an error). Loaded cases carry an `EvalCase::simulation` (`UserSimulation`);
+`to_yaml` and `append_cases` write it back as `simulate:`.
+
 ## Writing eval sets
 
 `EvalSet::to_yaml()` writes a set as YAML that `EvalSet::from_yaml` reads back unchanged: every
@@ -98,6 +135,7 @@ followed by the new ones.
 | `tools` | every listed call was made, across all turns (extra calls allowed); `ordered`: in that order, others may sit between; `exact`: exactly that sequence. `args` must be a subset of the call's args with equal values |
 | `reference` | the judge says the reply agrees with `answer` and scores it ≥ `min_score` (default 3) |
 | `llm_judge` | the judge says the conversation meets `rubric` and scores it ≥ `min_score` (default 3) |
+| `finished` | (simulated cases only) the simulated user replied `</finished>` before `max_turns`; graded without the judge and listed after the case's other scorers. `score_transcript` and `score_transcript_with` grade only scorers; `finished_result(case, &transcript)` grades this check |
 
 The judge is called at temperature 0 and must reply with JSON
 `{"pass": bool, "score": 1-5, "rationale": "…"}` (bare, in a ```json block, or embedded in
