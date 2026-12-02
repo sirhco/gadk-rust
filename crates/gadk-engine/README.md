@@ -14,6 +14,8 @@ The gadk runtime. It implements the agents defined by `gadk-agent` and runs them
 - `tool`: `FunctionTool` (a typed async function; input and output schemas come from the
   argument and result types), `StreamingFunctionTool`, `AgentTool` (an agent called as a tool),
   and `exit_loop`.
+- `planner`: `Planner`, `BuiltInPlanner` (model-side thinking config) and `PlanReActPlanner`
+  (a plan, act and reason prompt whose planning text is marked as thought parts).
 - `plugin`: built-in plugins: `logging_plugin`, `new_retry_and_reflect_plugin` and
   `new_function_call_modifier_plugin`.
 

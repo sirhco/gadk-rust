@@ -103,10 +103,13 @@ Tool usage requirements:
 /// final answer out of the answer by marking it as thought parts.
 ///
 /// The request side appends [`PLAN_RE_ACT_INSTRUCTION`] to the system instruction and clears
-/// `thought` on the earlier turns, so the model sees its own past plans. The response side marks
+/// `thought` on the earlier turns, so the model sees its own past plans (clearing it on every
+/// earlier part also replays the model's own thinking, when `include_thoughts` is on, as plain
+/// text). The response side marks
 /// text starting with a planning, replanning, reasoning or action tag as thought, splits text
 /// at [`FINAL_ANSWER_TAG`] (before: thought; after: the answer), and keeps only the first run of
-/// function calls.
+/// function calls. The thought part keeps the part's `thought_signature`; when no plan text comes
+/// before the tag, the answer part carries it instead.
 ///
 /// Text without a tag is kept as the answer, so a model that ignores the format returns its
 /// planning prose too.
@@ -170,7 +173,8 @@ fn push_non_call_part(part: &Part, out: &mut Vec<Part>) {
     if let Some(at) = part.text.find(FINAL_ANSWER_TAG) {
         let before = &part.text[..at];
         let after = part.text[at + FINAL_ANSWER_TAG.len()..].trim_start();
-        if !before.trim().is_empty() {
+        let has_plan = !before.trim().is_empty();
+        if has_plan {
             out.push(Part {
                 text: before.to_owned(),
                 thought: true,
@@ -178,7 +182,16 @@ fn push_non_call_part(part: &Part, out: &mut Vec<Part>) {
             });
         }
         if !after.is_empty() {
-            out.push(Part::from_text(after));
+            // With no plan before it, the answer carries the signature the model sent.
+            out.push(Part {
+                text: after.to_owned(),
+                thought_signature: if has_plan {
+                    Default::default()
+                } else {
+                    part.thought_signature.clone()
+                },
+                ..Default::default()
+            });
         }
         return;
     }
@@ -321,6 +334,18 @@ mod tests {
         );
         assert_eq!(parts[0].thought_signature.as_ref(), b"sig");
         assert!(parts[1].thought_signature.is_empty());
+    }
+
+    #[test]
+    fn answer_without_a_plan_before_it_carries_the_signature() {
+        let mut parts = vec![Part {
+            text: "/*FINAL_ANSWER*/ 42".into(),
+            thought_signature: b"sig".to_vec().into(),
+            ..Default::default()
+        }];
+        PlanReActPlanner::new().process_response(&ctx(), &mut parts);
+        assert_eq!(texts(&parts), [("42".to_owned(), false)]);
+        assert_eq!(parts[0].thought_signature.as_ref(), b"sig");
     }
 
     #[test]
