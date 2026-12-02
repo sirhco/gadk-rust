@@ -20,6 +20,7 @@ pub mod config;
 #[allow(unused_imports)]
 pub use config::*;
 
+mod code_execution;
 pub(crate) mod flow;
 pub(crate) mod functions;
 pub(crate) mod live;

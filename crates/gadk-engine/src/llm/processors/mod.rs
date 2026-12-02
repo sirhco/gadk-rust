@@ -48,7 +48,6 @@ pub(crate) fn default_request_processors() -> Vec<RequestProcessor> {
         compaction::compaction_request_processor,
         contents::contents_request_processor,
         stubs::nl_planning_request_processor,
-        stubs::code_execution_request_processor,
         output_schema::output_schema_request_processor,
         crate::llm::transfer::agent_transfer_request_processor,
         contents::remove_display_name_if_exists,
@@ -57,10 +56,7 @@ pub(crate) fn default_request_processors() -> Vec<RequestProcessor> {
 
 /// The response processors, in the order they run.
 pub(crate) fn default_response_processors() -> Vec<ResponseProcessor> {
-    vec![
-        stubs::nl_planning_response_processor as ResponseProcessor,
-        stubs::code_execution_response_processor as ResponseProcessor,
-    ]
+    vec![stubs::nl_planning_response_processor as ResponseProcessor]
 }
 
 /// An error with a context message: Display is "<msg>: <source>", and `source()` keeps the
@@ -465,8 +461,8 @@ mod tests {
             si.find("You have a list of other agents").unwrap(),
         );
         assert!(g < i && i < id && id < tr, "SI order: {si:?}");
-        assert_eq!(default_request_processors().len(), 13);
-        assert_eq!(default_response_processors().len(), 2);
+        assert_eq!(default_request_processors().len(), 12);
+        assert_eq!(default_response_processors().len(), 1);
     }
 
     /// Go base_flow.go:951 toolPreprocess packs nothing itself, and a Go tool without a
