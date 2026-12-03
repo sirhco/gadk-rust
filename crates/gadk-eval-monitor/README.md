@@ -94,21 +94,22 @@ first start in the window; if it started before the window and resumed inside it
 at the resume, and its rows from more than 10 minutes before the window start are missing (a
 known limitation; such runs usually show up as incomplete).
 
-A run is marked **content incomplete**, with a note per problem, when a row's content is NULL,
-has another shape (a custom `content_formatter`) or was truncated (`is_truncated`); when content
-was offloaded (`content_parts` not `INLINE`, or with a `uri` or `object_ref`); when there is no
-user message; when a turn has no response and the run has no error; or when rows come before the
-first user message (they are ignored). For an incomplete run, `contains`, `not_contains`, `regex`,
-`llm_judge`, `grounded` and `safe` report an error (`content incomplete: <first note>`) instead of grading a partial
-transcript. `tools` scorers still run unless a note is about a `TOOL_STARTING` row (its content
-was NULL, another shape, truncated or offloaded, or it came before the first user message): its
-call could not be rebuilt, so `tools` scorers report an error (`tool calls incomplete: <note>`)
-instead of grading a partial call list.
-A `TOOL_COMPLETED` row that cannot be read (NULL, another shape, truncated or offloaded content,
-or no matching `TOOL_STARTING`) adds a note but leaves the run complete; a truncated row still
-sets the value it carries. `grounded` scorers report an error for such a run
-(`tool results incomplete: <note>`) and also when tool calls are incomplete; `content
-incomplete: <note>` quotes the first note that is not about a `TOOL_COMPLETED` row.
+A run is marked **content incomplete**, with a note per problem, when a row's content is NULL, has
+another shape (a custom `content_formatter`) or was truncated (`is_truncated`); when content was
+offloaded (`content_parts` not `INLINE`, or with a `uri` or `object_ref`); when there is no user
+message; when a turn has no response and the run has no error; or when rows come before the first
+user message (they are ignored). For an incomplete run, `contains`, `not_contains`, `regex`,
+`llm_judge`, `grounded` and `safe` report an error (`content incomplete: <first note>`) instead of
+grading a partial transcript. `tools` scorers still run unless a note is about a `TOOL_STARTING` row
+(its content was NULL, another shape, truncated or offloaded, or it came before the first user
+message): its call could not be rebuilt, so `tools` scorers report an error (`tool calls incomplete:
+<note>`) instead of grading a partial call list. A `TOOL_COMPLETED` row that cannot be read (NULL,
+another shape, truncated or offloaded content, or no matching `TOOL_STARTING`) adds a note but
+leaves the run complete; a truncated row still sets the value it carries. `grounded` scorers report
+an error for such a run (`tool results incomplete: <note>`) and also when tool calls are incomplete.
+A long-running tool that resumes logs a second `TOOL_COMPLETED` for the same tool; it has no
+matching `TOOL_STARTING`, so `grounded` is an error (`tool results incomplete: …`) rather than a
+grade; `content incomplete: <note>` quotes the first note that is not about a `TOOL_COMPLETED` row.
 
 **Denied payload columns.** The analytics plugin's `payload_column_denylist` leaves `content`,
 `content_parts` or `attributes` out of the table altogether. The monitor reads the table schema
@@ -166,10 +167,12 @@ runs:
   `execute_tool (merged)` span that groups parallel calls. The name is `gen_ai.tool.name`; the
   arguments are `gen_ai.tool.call.arguments`, or `gcp.vertex.agent.tool_call_args` in the legacy
   schema (JSON `null` reads as `{}`). With content capture on, the default schema leaves empty
-  arguments off the span, so a call without an arguments attribute has `{}`. The call's result
-  is `gen_ai.tool.call.result`, or `gcp.vertex.agent.tool_response` in the legacy schema (JSON
-  when the label is JSON text, else the text; none for `<not specified>` or without either
-  label); a missing result never makes the run incomplete;
+  arguments off the span, so a call without an arguments attribute has `{}`. The call's result is
+  `gen_ai.tool.call.result`, or `gcp.vertex.agent.tool_response` in the legacy schema (JSON when the
+  label is JSON text, else the text; none for `<not specified>` or without either label); a missing
+  result never makes the run incomplete. The engine leaves the result label off when the tool
+  errored, returned nothing, or the result is over 60 KiB, and `grounded` then sees `(no result)`
+  for that call;
 - the run error is `error.type: <value>` from the root's `error.type`, else from the earliest
   sub-agent span that has one.
 
@@ -227,16 +230,20 @@ A judge call that fails or times out is an error result for that scorer, not exi
 `monitor`, `experiment`, `guard` and `guards` take `--judge-backend gemini|eval-service`
 (default `gemini`) and `--eval-location <location>` (default `global`):
 
-- `gemini` grades `llm_judge`, `reference`, `grounded` and `safe` scorers with the spec's judge model, which replies
-  with a JSON verdict (see the [`gadk-eval` README](../gadk-eval/README.md)). Output and stored
-  reports are what they were before the flag existed.
-- `eval-service` sends each grade to the Vertex AI Gen AI evaluation service
-  (`evaluateInstances`, pointwise) in the judge's project and `--eval-location`, with the spec's
-  judge model (for example `gemini-3.8-flash`) as the service's judge model. No Gemini judge
-  model is built. The service returns a score, which is rounded to the nearest integer (half
-  away from zero) and clamped to 1-5; a scorer passes when that score reaches its `min_score`,
-  since the service has no pass flag of its own. `grounded` and `safe` use the service's prebuilt groundedness and safety metrics instead (the graded replies, with the tool results and context as the groundedness `context`); their 0/1 score becomes a passing 5 (score ≥ 0.5) or a failing 1. The prebuilt groundedness metric sees only the replies and the sources, not the conversation, so it may flag a reply that restates what the user said. A failed or slow call (longer than the judge's
-  `timeout`) is an error result for that scorer, and nothing is retried.
+- `gemini` grades `llm_judge`, `reference`, `grounded` and `safe` scorers with the spec's judge
+  model, which replies with a JSON verdict (see the [`gadk-eval` README](../gadk-eval/README.md)).
+  Output and stored reports are what they were before the flag existed.
+- `eval-service` sends each grade to the Vertex AI Gen AI evaluation service (`evaluateInstances`,
+  pointwise) in the judge's project and `--eval-location`, with the spec's judge model (for example
+  `gemini-3.8-flash`) as the service's judge model. No Gemini judge model is built. The service
+  returns a score, which is rounded to the nearest integer (half away from zero) and clamped to 1-5;
+  a scorer passes when that score reaches its `min_score`, since the service has no pass flag of its
+  own. `grounded` and `safe` use the service's prebuilt groundedness and safety metrics instead (the
+  graded replies, with the tool results and context as the groundedness `context`); their 0/1 score
+  becomes a passing 5 (score ≥ 0.5) or a failing 1. Neither backend shows the judge the
+  conversation, only the replies and the sources, so a reply that restates something only the user
+  said may be flagged as ungrounded. A failed or slow call (longer than the judge's `timeout`) is an
+  error result for that scorer, and nothing is retried.
 
 `--eval-location` is ignored with `gemini`. It defaults to `global`. Use `global`
 (recommended) or a region such as `us-central1`; the evaluation service is not served at the
@@ -276,14 +283,14 @@ In Rust, `run_pairwise(judge, &set, &report.report)` returns the results and
 
 ## Batch judging
 
-`monitor` and `experiment` take `--judge-mode live|batch` (default `live`),
-`--batch-staging gs://<bucket>/<prefix>` and `--batch-timeout <n>m|<n>h|<n>d` (default `6h`).
-With `batch`, every `llm_judge` and `reference` grade of the command goes into one Vertex AI
-batch prediction job of the spec's judge model (for example `gemini-3.8-flash`, in the judge's
-project and location) instead of one live Gemini call each. Batch prediction costs about half as
-much as live calls and has no per-minute quota, so it suits backfills and large experiments.
-Reports, summaries and stored reports have the same shape as a live run's; `batch job: <name>`
-is printed to stderr once the job has finished.
+`monitor` and `experiment` take `--judge-mode live|batch` (default `live`), `--batch-staging
+gs://<bucket>/<prefix>` and `--batch-timeout <n>m|<n>h|<n>d` (default `6h`). With `batch`, every
+`llm_judge`, `reference`, `grounded` and `safe` grade of the command goes into one Vertex AI batch
+prediction job of the spec's judge model (for example `gemini-3.8-flash`, in the judge's project and
+location) instead of one live Gemini call each. Batch prediction costs about half as much as live
+calls and has no per-minute quota, so it suits backfills and large experiments. Reports, summaries
+and stored reports have the same shape as a live run's; `batch job: <name>` is printed to stderr
+once the job has finished.
 
 ```sh
 gadk-eval monitor monitors/support.yaml --judge-mode batch \
@@ -544,9 +551,9 @@ gadk-console --project my-proj --reports /tmp/exp-reports --prices prices.yaml
 # http://127.0.0.1:8765/experiments
 ```
 
-An experiment calls the agent's model for every turn of `cases × runs_per_case × variants`
-runs, plus one judge call per `reference` and `llm_judge` scorer per run. Each report holds every
-transcript, so split very large sets into several experiments.
+An experiment calls the agent's model for every turn of `cases × runs_per_case × variants` runs,
+plus one judge call per `llm_judge`, `reference`, `grounded` and `safe` scorer per run. Each report
+holds every transcript, so split very large sets into several experiments.
 
 ### Experiment spec
 
@@ -1403,11 +1410,11 @@ queries in another project with `with_billing_project` and cap them with
 `with_max_bytes_billed`), `run_to_case`, `export_runs`, `cases_text`, `write_set_file`,
 `ScoreFilter` (with `ScoreFilter::parse` for the `--score` syntax) and `ExportedCase::new`.
 
-`judge_rows(&report, &spec.name)` turns a report's `llm_judge`, `reference`, `grounded` and `safe` results into
-`JudgeRow`s, and `write_judge_rows(sink, rows, report.window.from, &spec.name)` writes the ones
-the `ScoreSink` does not hold yet, `JUDGE_ROWS_PER_INSERT` (500) per insert, returning a
-`WriteOutcome`. `BigQueryTranscriptSource` is a `ScoreSink`. A custom `cli::Backends`
-implements `score_sink(spec)`. The default refuses with `--write-scores needs a bigquery source`.
+`judge_rows(&report, &spec.name)` turns a report's `llm_judge`, `reference`, `grounded` and `safe`
+results into `JudgeRow`s, and `write_judge_rows(sink, rows, report.window.from, &spec.name)` writes
+the ones the `ScoreSink` does not hold yet, `JUDGE_ROWS_PER_INSERT` (500) per insert, returning a
+`WriteOutcome`. `BigQueryTranscriptSource` is a `ScoreSink`. A custom `cli::Backends` implements
+`score_sink(spec)`. The default refuses with `--write-scores needs a bigquery source`.
 
 `Guard::new().run(&spec, store, source, prices, judge, previous, apply)` is the library side of
 `gadk-eval guard`: a `GuardSpec`, a `gadk_prompts::PromptStore`, a `GuardSource`

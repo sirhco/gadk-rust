@@ -44,8 +44,9 @@ pub async fn score_transcript(
     score_scorers(&judge, scorers, t).await
 }
 
-/// [`score_transcript`] with any [`JudgeBackend`]: the judge scorers are graded by `backend`, and a verdict passes when its `pass` flag is set and its score is at least the
-/// scorer's `min_score`. The other scorers and a failed run behave as in [`score_transcript`].
+/// [`score_transcript`] with any [`JudgeBackend`]: the judge scorers are graded by `backend`, and a
+/// verdict passes when its `pass` flag is set and its score is at least the scorer's `min_score`.
+/// The other scorers and a failed run behave as in [`score_transcript`].
 pub async fn score_transcript_with(
     backend: &dyn JudgeBackend,
     scorers: &[ScorerSpec],

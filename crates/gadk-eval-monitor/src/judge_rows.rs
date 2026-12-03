@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Judge results as `FEEDBACK` rows: the `llm_judge`, `reference`, `grounded` and `safe` scores of a
-//! [`MonitorReport`], in the shape the console writes its own scores, with `source: "judge"`.
+//! Judge results as `FEEDBACK` rows: the `llm_judge`, `reference`, `grounded` and `safe` scores of
+//! a [`MonitorReport`], in the shape the console writes its own scores, with `source: "judge"`.
 //!
 //! [`judge_rows()`] builds the rows (pure), and [`write_judge_rows`] writes the ones a
 //! [`ScoreSink`] does not hold yet, at most [`JUDGE_ROWS_PER_INSERT`] per insert.
@@ -99,9 +99,9 @@ impl JudgeRow {
     }
 }
 
-/// The judge rows of `report` for the monitor spec `spec_name`: one per `llm_judge`,
-/// `reference`, `grounded` or `safe` result that passed or failed with a score, in run and scorer order. Results are
-/// numbered per kind in the order of a run's scores (an error or unscored result keeps its
+/// The judge rows of `report` for the monitor spec `spec_name`: one per `llm_judge`, `reference`,
+/// `grounded` or `safe` result that passed or failed with a score, in run and scorer order. Results
+/// are numbered per kind in the order of a run's scores (an error or unscored result keeps its
 /// number but yields no row), so the n-th scorer of a kind is `<spec name>/<kind>_<n>`.
 pub fn judge_rows(report: &MonitorReport, spec_name: &str) -> Vec<JudgeRow> {
     let mut rows = Vec::new();

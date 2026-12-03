@@ -780,6 +780,29 @@ mod tests {
     }
 
     #[test]
+    fn a_resumed_tool_completes_twice_and_the_second_row_is_a_note() {
+        let run = build_run(
+            header(),
+            &[
+                user(1, "hi"),
+                tool(2, "confirm", json!({})),
+                completed(3, "confirm", json!({"r": 1})),
+                completed(4, "confirm", json!({"r": 2})),
+                response(5, "text: 'done'"),
+            ],
+        );
+        assert_eq!(
+            run.transcript.turns[0].calls,
+            [call("confirm", json!({})).with_response(json!({"r": 1}))]
+        );
+        assert_eq!(
+            run.notes,
+            ["TOOL_COMPLETED at 1970-01-01T00:00:04.000000Z: no matching TOOL_STARTING"]
+        );
+        assert!(run.content_complete && run.tools_complete);
+    }
+
+    #[test]
     fn an_absent_or_null_result_is_json_null() {
         let run = build_run(
             header(),

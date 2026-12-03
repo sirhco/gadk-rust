@@ -16,11 +16,11 @@
 //!
 //! gadk's telemetry gives each agent run an `invoke_agent` span (`gen_ai.agent.name`,
 //! `gen_ai.conversation.id`, `gcp.vertex.agent.invocation_id`), each model call a
-//! `generate_content` span (`gen_ai.input.messages`, `gen_ai.output.messages` when message
-//! content is captured on spans) and each tool call an `execute_tool` span (`gen_ai.tool.name`,
-//! with arguments in `gen_ai.tool.call.arguments`, or `gcp.vertex.agent.tool_call_args` in the
-//! legacy schema, and the result in `gen_ai.tool.call.result`, or `gcp.vertex.agent.tool_response`). The span kind is the `gen_ai.operation.name` label. [`build_runs`] rebuilds
-//! one run per invocation:
+//! `generate_content` span (`gen_ai.input.messages`, `gen_ai.output.messages` when message content
+//! is captured on spans) and each tool call an `execute_tool` span (`gen_ai.tool.name`, with
+//! arguments in `gen_ai.tool.call.arguments`, or `gcp.vertex.agent.tool_call_args` in the legacy
+//! schema, and the result in `gen_ai.tool.call.result`, or `gcp.vertex.agent.tool_response`). The
+//! span kind is the `gen_ai.operation.name` label. [`build_runs`] rebuilds one run per invocation:
 //!
 //! - the invocation's top-level spans are its `invoke_agent` spans with no `invoke_agent`
 //!   ancestor of the same invocation (several when a workflow agent runs sub-agents side by

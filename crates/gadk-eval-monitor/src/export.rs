@@ -31,6 +31,7 @@ use gadk_eval::{EvalCase, EvalError, EvalSet, ScorerSpec, ToolExpect, append_cas
 use serde_json::{Map, Value};
 
 use crate::error::MonitorError;
+use crate::source::mapping::TOOL_RESULT_NOTE;
 use crate::source::{ProductionRun, TranscriptQuery};
 
 /// The most characters of the production reply quoted in a case's comments.
@@ -392,7 +393,16 @@ pub fn run_to_case(
         return Err(if run.notes.is_empty() {
             "the run has no user message".to_owned()
         } else {
-            format!("incomplete content: {}", run.notes.join("; "))
+            let mut notes: Vec<&str> = run
+                .notes
+                .iter()
+                .map(String::as_str)
+                .filter(|n| !n.starts_with(TOOL_RESULT_NOTE))
+                .collect();
+            if notes.is_empty() {
+                notes = run.notes.iter().map(String::as_str).collect();
+            }
+            format!("incomplete content: {}", notes.join("; "))
         });
     }
     let mut comments = vec![
@@ -813,6 +823,20 @@ mod tests {
         assert_eq!(err, "needs a rubric");
         let blank = ExportOptions::default().with_rubric(" ");
         assert!(run_to_case(&order_run(), &[], &ExportContext::default(), &blank).is_err());
+    }
+
+    #[test]
+    fn tool_result_notes_are_left_out_of_the_skip_message() {
+        let mut r = order_run();
+        r.content_complete = false;
+        r.notes = vec![
+            "TOOL_COMPLETED at 1970-01-01T00:00:04.000000Z: no matching TOOL_STARTING".into(),
+            "AGENT_RESPONSE content is NULL".into(),
+        ];
+        assert_eq!(
+            run_to_case(&r, &[], &ExportContext::default(), &opts()).unwrap_err(),
+            "incomplete content: AGENT_RESPONSE content is NULL"
+        );
     }
 
     #[test]

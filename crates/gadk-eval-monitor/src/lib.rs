@@ -40,9 +40,9 @@
 //! `gadk-eval alerts <source>...` ([`cli`]) checks every rule, posts to a webhook when one fires
 //! and exits 1, so a scheduled run can page someone when usage goes over budget.
 //!
-//! [`judge_rows()`] turns a report's `llm_judge` and `reference` results into [`JudgeRow`]s
-//! (console `FEEDBACK` rows with source `judge`), and [`write_judge_rows`] writes the ones a
-//! [`ScoreSink`] does not hold yet, so the console's review queue can show them.
+//! [`judge_rows()`] turns a report's `llm_judge`, `reference`, `grounded` and `safe` results into
+//! [`JudgeRow`]s (console `FEEDBACK` rows with source `judge`), and [`write_judge_rows`] writes the
+//! ones a [`ScoreSink`] does not hold yet, so the console's review queue can show them.
 //!
 //! [`monitor_points`], [`guard_points`] and [`alert_points`] turn the results of those commands
 //! into Cloud Monitoring gauge points ([`MetricPoint`]), and a [`MetricsWriter`]

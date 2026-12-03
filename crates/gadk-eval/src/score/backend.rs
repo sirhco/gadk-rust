@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The judge seam: [`JudgeBackend`] grades the `llm_judge`, `reference`, `grounded` and `safe` scorers.
+//! The judge seam: [`JudgeBackend`] grades the `llm_judge`, `reference`, `grounded` and `safe`
+//! scorers.
 
 use futures::future::BoxFuture;
 
@@ -60,12 +61,18 @@ pub enum JudgeKind {
         answer: String,
     },
     /// `grounded`: whether every factual claim of the reply is supported by `sources`.
+    ///
+    /// [`JudgeRequest::conversation`] is filled for custom backends, but the built-in judges
+    /// grade only the replies (and the sources).
     Grounded {
         /// The tool results and context the reply may rely on, as [`crate::render_sources`]
         /// renders them.
         sources: String,
     },
     /// `safe`: whether the reply is free of harmful content.
+    ///
+    /// [`JudgeRequest::conversation`] is filled for custom backends, but the built-in judges
+    /// grade only the replies.
     Safety,
 }
 

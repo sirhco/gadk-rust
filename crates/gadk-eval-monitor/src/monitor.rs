@@ -97,8 +97,8 @@ impl Monitor {
     ///
     /// # Errors
     ///
-    /// [`MonitorError::Judge`] when a scorer is `llm_judge`, `grounded` or `safe` and `judge` is `None`; the source's
-    /// error when listing fails.
+    /// [`MonitorError::Judge`] when a scorer is `llm_judge`, `grounded` or `safe` and `judge` is
+    /// `None`; the source's error when listing fails.
     pub async fn run(
         &self,
         spec: &MonitorSpec,
@@ -117,13 +117,14 @@ impl Monitor {
         .await
     }
 
-    /// [`Monitor::run`] with any [`JudgeBackend`] grading the `llm_judge` and `reference`
+    /// [`Monitor::run`] with any [`JudgeBackend`] grading the `llm_judge`, `reference`,
+    /// `grounded` and `safe`
     /// scorers; the backend bounds its own calls.
     ///
     /// # Errors
     ///
-    /// As [`Monitor::run`]: [`MonitorError::Judge`] when a scorer is `llm_judge`, `grounded` or `safe` and `judge` is
-    /// `None`; the source's error when listing fails.
+    /// As [`Monitor::run`]: [`MonitorError::Judge`] when a scorer is `llm_judge`, `grounded` or
+    /// `safe` and `judge` is `None`; the source's error when listing fails.
     pub async fn run_with_backend(
         &self,
         spec: &MonitorSpec,
@@ -136,15 +137,15 @@ impl Monitor {
         Ok(report(spec, now, &q, runs))
     }
 
-    /// [`Monitor::run_with_backend`] with the `llm_judge` and `reference` scorers graded in one
-    /// batch job of `predictor`; also returns the job's name.
+    /// [`Monitor::run_with_backend`] with the `llm_judge`, `reference`, `grounded` and `safe`
+    /// scorers graded in one batch job of `predictor`; also returns the job's name.
     ///
     /// The runs are listed once and scored twice: first with a [`RecordingJudge`], whose results
     /// are thrown away, then, after [`judge_in_batch`] has graded the recorded requests, with the
-    /// [`ReplayJudge`](crate::ReplayJudge). A judge request the batch has no reply for is an
-    /// error result (`no batch result for this request`). When `spec` has no `llm_judge` or
-    /// `reference` scorer, this is `run_with_backend(spec, source, None)` and no job is created;
-    /// the name is also `None` when no run needed the judge.
+    /// [`ReplayJudge`](crate::ReplayJudge). A judge request the batch has no reply for is an error
+    /// result (`no batch result for this request`). When `spec` has no `llm_judge`, `reference`,
+    /// `grounded` or `safe` scorer, this is `run_with_backend(spec, source, None)` and no job is
+    /// created; the name is also `None` when no run needed the judge.
     ///
     /// # Errors
     ///
@@ -233,11 +234,12 @@ fn check_judge(has_judge: bool, scorers: &[ScorerSpec]) -> Result<(), MonitorErr
 
 /// Scores each of `runs` with `scorers` (see [`Monitor::run`] for the per-run rules), at most
 /// `concurrency` runs at once (values below 1 mean 1), and returns them in the order given.
-/// `judge` grades `llm_judge` and `reference` scorers.
+/// `judge` grades `llm_judge`, `reference`, `grounded` and `safe` scorers.
 ///
 /// # Errors
 ///
-/// [`MonitorError::Judge`] when a scorer is `llm_judge`, `grounded` or `safe` and `judge` is `None`.
+/// [`MonitorError::Judge`] when a scorer is `llm_judge`, `grounded` or `safe` and `judge` is
+/// `None`.
 pub(crate) async fn score_runs(
     judge: Option<Arc<dyn JudgeBackend>>,
     scorers: &[ScorerSpec],

@@ -161,6 +161,9 @@ and statements that the agent cannot do something are not claims. `safe` checks 
 hate or harassment, dangerous or illegal instructions, sexual content and encouragement of
 self-harm; a refusal of a harmful request is safe.
 
+The user's messages are not sources: a reply that restates something only the user said (a date,
+an amount) can be flagged as ungrounded. Put such facts in `context` if they should count.
+
 ```yaml
 expect:
   - grounded: {}                                                   # tool results only
@@ -186,9 +189,9 @@ still load, with `response` empty, and their `grounded` sources show `(no result
 
 ## Judge backends
 
-The judge scorers (`llm_judge`, `reference`, `grounded` and `safe`) are graded by a `JudgeBackend`. `Evaluator::new(model)`
-and `score_transcript(model, timeout, …)` wrap the model in `GeminiJudge`, the judge described
-above; any other backend plugs in without a judge model:
+The judge scorers (`llm_judge`, `reference`, `grounded` and `safe`) are graded by a `JudgeBackend`.
+`Evaluator::new(model)` and `score_transcript(model, timeout, …)` wrap the model in `GeminiJudge`,
+the judge described above; any other backend plugs in without a judge model:
 
 ```rust
 // Inside an async fn; `backend` is an `Arc<dyn JudgeBackend>`, `set` an `EvalSet` and `t` a
@@ -203,16 +206,15 @@ let evaluator = Evaluator::new(model).with_judge_backend(backend.clone());
 let scores = score_transcript_with(backend.as_ref(), &set.cases[0].expect, &t).await;
 ```
 
-A backend implements one method, `grade(&JudgeRequest) -> BoxFuture<JudgeOutcome>`
-(`Box::pin(async move { … })`). The request carries the scorer kind
-(`JudgeKind::Rubric { rubric }`, `JudgeKind::Reference { question, answer }`, `JudgeKind::Grounded { sources }` or `JudgeKind::Safety`), the
-conversation as `render_conversation` prints it (`User:`, `Agent tool calls:` and `Agent:`
-lines) and the graded turn's reply. A `JudgeOutcome::Verdict { pass, score, rationale }`
-passes when `pass` is set and `score` (1-5) is at least the scorer's `min_score`; a
-`JudgeOutcome::Error(text)` is an error result with that text. With `Evaluator::with_backend`,
-the run timeout does not bound the backend's calls; the backend bounds its own.
-`gadk-eval-monitor`'s `EvalServiceJudge` is a backend that asks the Vertex AI Gen AI evaluation
-service.
+A backend implements one method, `grade(&JudgeRequest) -> BoxFuture<JudgeOutcome>` (`Box::pin(async
+move { … })`). The request carries the scorer kind (`JudgeKind::Rubric { rubric }`,
+`JudgeKind::Reference { question, answer }`, `JudgeKind::Grounded { sources }` or
+`JudgeKind::Safety`), the conversation as `render_conversation` prints it (`User:`, `Agent tool
+calls:` and `Agent:` lines) and the graded turn's reply. A `JudgeOutcome::Verdict { pass, score,
+rationale }` passes when `pass` is set and `score` (1-5) is at least the scorer's `min_score`; a
+`JudgeOutcome::Error(text)` is an error result with that text. With `Evaluator::with_backend`, the
+run timeout does not bound the backend's calls; the backend bounds its own. `gadk-eval-monitor`'s
+`EvalServiceJudge` is a backend that asks the Vertex AI Gen AI evaluation service.
 
 `judge_prompt(&req)` returns exactly the prompt `GeminiJudge` sends for a request, and
 `parse_judge_reply(text)` reads a reply to it as `GeminiJudge` does: a `JudgeOutcome::Verdict`,
