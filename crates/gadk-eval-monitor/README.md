@@ -236,15 +236,15 @@ A judge call that fails or times out is an error result for that scorer, not exi
 - `eval-service` sends each grade to the Vertex AI Gen AI evaluation service (`evaluateInstances`,
   pointwise) in the judge's project and `--eval-location`, with the spec's judge model (for example
   `gemini-3.8-flash`) as the service's judge model for `llm_judge` and `reference`; `grounded` and
-  `safe` use the service's own judge. No Gemini judge model is built. The service
-  returns a score, which is rounded to the nearest integer (half away from zero) and clamped to 1-5;
-  a scorer passes when that score reaches its `min_score`, since the service has no pass flag of its
-  own. `grounded` and `safe` use the service's prebuilt groundedness and safety metrics instead (the
-  graded replies, with the tool results and context as the groundedness `context`); their 0/1 score
-  becomes a passing 5 (score ≥ 0.5) or a failing 1. Neither backend shows the judge the
-  conversation, only the replies and the sources, so a reply that restates something only the user
-  said may be flagged as ungrounded. A failed or slow call (longer than the judge's `timeout`) is an
-  error result for that scorer, and nothing is retried.
+  `safe` use the service's own judge. No Gemini judge model is built. The service returns a score,
+  which is rounded to the nearest integer (half away from zero) and clamped to 1-5; a scorer passes
+  when that score reaches its `min_score`, since the service has no pass flag of its own. `grounded`
+  and `safe` use the service's prebuilt groundedness and safety metrics instead (the graded replies,
+  with the tool results and context as the groundedness `context`); their 0/1 score becomes a
+  passing 5 (score ≥ 0.5) or a failing 1. Neither backend shows the judge the conversation, only the
+  replies and the sources, so a reply that restates something only the user said may be flagged as
+  ungrounded. A failed or slow call (longer than the judge's `timeout`) is an error result for that
+  scorer, and nothing is retried.
 
 `--eval-location` is ignored with `gemini`. It defaults to `global`. Use `global`
 (recommended) or a region such as `us-central1`; the evaluation service is not served at the

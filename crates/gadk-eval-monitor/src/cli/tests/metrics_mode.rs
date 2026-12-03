@@ -383,7 +383,9 @@ async fn a_bad_metrics_project_exits_2_before_anything_runs() {
 async fn a_failing_writer_changes_nothing_but_stderr() {
     let dir = tempfile::tempdir().unwrap();
     let spec = spec_file(dir.path(), "min_pass_rate: 0.9\n");
-    let runs = || vec![passing("a"), failing("b")];
+    // Built once: the helpers stamp runs with the current time, which shows in the output.
+    let built = vec![passing("a"), failing("b")];
+    let runs = || built.clone();
     let (plain_code, plain_stdout, plain_stderr) =
         cli_run(&["monitor", &spec], &Fake::new(runs())).await;
     assert_eq!(plain_code, 1);
