@@ -270,9 +270,13 @@ impl EvalServiceJudge {
         })
     }
 
-    /// Sends `body` with the judge model added; the 2xx reply's body, else the error text.
+    /// Sends `body`, with the judge model added unless it is a prebuilt groundedness or safety
+    /// request; the 2xx reply's body, else the error text.
     async fn call(&self, mut body: Value) -> Result<Bytes, String> {
-        body["autoraterConfig"] = json!({ "autoraterModel": self.autorater });
+        // The prebuilt groundedness and safety metrics take no judge model.
+        if body.get("groundednessInput").is_none() && body.get("safetyInput").is_none() {
+            body["autoraterConfig"] = json!({ "autoraterModel": self.autorater });
+        }
         let bytes = Bytes::from(body.to_string());
         let send = self
             .gcp
@@ -914,9 +918,6 @@ mod tests {
         }
     }
 
-    const AUTORATER: &str =
-        "projects/my-proj/locations/global/publishers/google/models/gemini-3.8-flash";
-
     fn grounded_request() -> JudgeRequest {
         JudgeRequest::new(
             JudgeKind::Grounded {
@@ -935,6 +936,7 @@ mod tests {
         )
     }
 
+    /// The prebuilt metrics are sent without `autoraterConfig`: the service rejects a judge model for them (live-checked).
     #[tokio::test]
     async fn grounded_and_safety_use_the_prebuilt_metrics() {
         let client = ScriptedClient::json(
@@ -963,7 +965,6 @@ mod tests {
                         "context": "lookup_order({\"id\":7}) -> {\"days\":40}",
                     },
                 },
-                "autoraterConfig": { "autoraterModel": AUTORATER },
             })
         );
         let client =
@@ -983,7 +984,6 @@ mod tests {
                     "metricSpec": {},
                     "instance": { "prediction": "Agent reply 1:\nHello!" },
                 },
-                "autoraterConfig": { "autoraterModel": AUTORATER },
             })
         );
     }

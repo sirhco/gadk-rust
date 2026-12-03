@@ -43,7 +43,8 @@
 //! `--judge-backend` picks what grades `llm_judge`, `reference`, `grounded` and `safe` scorers:
 //! `gemini` (the default) asks the spec's judge model for a JSON verdict, and `eval-service` sends
 //! each grade to the Vertex AI Gen AI evaluation service in `--eval-location` (default `global`),
-//! with the spec's judge model as the service's judge model ([`Backends::judge_backend`]). With
+//! with the spec's judge model as the service's judge model for `llm_judge` and `reference`
+//! ([`Backends::judge_backend`]); `grounded` and `safe` use the service's own judge. With
 //! `eval-service`, `--eval-location` must be `global` or a region such as `us-central1`; the
 //! evaluation service is not served at the multi-regions `us` and `eu`, which are refused (exit 2)
 //! before anything runs.

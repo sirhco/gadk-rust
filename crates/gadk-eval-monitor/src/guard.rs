@@ -155,8 +155,8 @@ impl Guard {
             .await
     }
 
-    /// [`Guard::run`] with any [`JudgeBackend`] grading the `eval` checks' `llm_judge` and
-    /// `reference` scorers; the backend bounds its own calls.
+    /// [`Guard::run`] with any [`JudgeBackend`] grading the `eval` checks' `llm_judge`,
+    /// `reference`, `grounded` and `safe` scorers; the backend bounds its own calls.
     ///
     /// # Errors
     ///

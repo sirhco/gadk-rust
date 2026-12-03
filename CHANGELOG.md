@@ -20,7 +20,8 @@ the public API.
   - `gadk-eval-monitor`: the BigQuery source reads `TOOL_COMPLETED` rows and the Cloud Trace
     source reads `gen_ai.tool.call.result` (or `gcp.vertex.agent.tool_response`), so production
     runs carry tool results. `EvalServiceJudge` grades `grounded` and `safe` with the evaluation
-    service's prebuilt groundedness and safety metrics (a 0/1 score becomes 1 or 5). Monitors
+    service's prebuilt groundedness and safety metrics (a 0/1 score becomes 1 or 5), which use
+    the service's own judge: the request carries no judge model. Monitors
     and guards treat both as judge scorers: they need a `judge`, `grounded` errors on runs whose
     tool calls or results are incomplete, and `--write-scores` writes their results as
     `FEEDBACK` rows.
