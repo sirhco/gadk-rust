@@ -40,24 +40,25 @@
 //!     [--batch-timeout <n>m|<n>h|<n>d]
 //! ```
 //!
-//! `--judge-backend` picks what grades `llm_judge` and `reference` scorers: `gemini` (the
-//! default) asks the spec's judge model for a JSON verdict, and `eval-service` sends each grade
-//! to the Vertex AI Gen AI evaluation service in `--eval-location` (default `global`), with the
-//! spec's judge model as the service's judge model ([`Backends::judge_backend`]). With
+//! `--judge-backend` picks what grades `llm_judge`, `reference`, `grounded` and `safe` scorers:
+//! `gemini` (the default) asks the spec's judge model for a JSON verdict, and `eval-service` sends
+//! each grade to the Vertex AI Gen AI evaluation service in `--eval-location` (default `global`),
+//! with the spec's judge model as the service's judge model for `llm_judge` and `reference`
+//! ([`Backends::judge_backend`]); `grounded` and `safe` use the service's own judge. With
 //! `eval-service`, `--eval-location` must be `global` or a region such as `us-central1`; the
-//! evaluation service is not served at the multi-regions `us` and `eu`, which are refused
-//! (exit 2) before anything runs.
+//! evaluation service is not served at the multi-regions `us` and `eu`, which are refused (exit 2)
+//! before anything runs.
 //!
 //! `--judge-mode batch` (`monitor` and `experiment`; the default `live` ignores the other batch
-//! flags) grades every `llm_judge` and `reference` scorer of the command in one Vertex AI batch
-//! prediction job of the spec's judge model ([`Backends::batch_predictor`]), staged under
-//! `--batch-staging` and cancelled after `--batch-timeout` (default `6h`): the command scores
+//! flags) grades every `llm_judge`, `reference`, `grounded` and `safe` scorer of the command in one
+//! Vertex AI batch prediction job of the spec's judge model ([`Backends::batch_predictor`]), staged
+//! under `--batch-staging` and cancelled after `--batch-timeout` (default `6h`): the command scores
 //! once with a [`RecordingJudge`], runs the job ([`judge_in_batch`]) and scores again from its
-//! replies, then reports as a live run does and prints `batch job: <name>` to stderr. With
-//! nothing to judge no job is created and nothing is printed. It exits 2 before anything runs
-//! without `--batch-staging`, with a staging value that is not `gs://<bucket>/<prefix>`, with a
-//! bad `--batch-timeout`, with `--judge-backend eval-service` or with `--pairwise`, and when
-//! the job fails or times out (no report is stored).
+//! replies, then reports as a live run does and prints `batch job: <name>` to stderr. With nothing
+//! to judge no job is created and nothing is printed. It exits 2 before anything runs without
+//! `--batch-staging`, with a staging value that is not `gs://<bucket>/<prefix>`, with a bad
+//! `--batch-timeout`, with `--judge-backend eval-service` or with `--pairwise`, and when the job
+//! fails or times out (no report is stored).
 //!
 //! `--write-metrics` (`monitor`, `guard`, `guards` and `alerts`) writes each result to Cloud
 //! Monitoring as custom gauge metrics under `custom.googleapis.com/gadk/`
@@ -377,7 +378,7 @@ pub trait Backends: Send + Sync {
     }
 }
 
-/// What grades `llm_judge` and `reference` scorers (`--judge-backend`).
+/// What grades `llm_judge`, `reference`, `grounded` and `safe` scorers (`--judge-backend`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum JudgeBackendChoice {
@@ -662,7 +663,7 @@ fn judge_flags() -> [Arg; 2] {
             .long("judge-backend")
             .value_parser(["gemini", "eval-service"])
             .default_value("gemini")
-            .help("what grades llm_judge and reference scorers"),
+            .help("what grades llm_judge, reference, grounded and safe scorers"),
         Arg::new("eval-location")
             .long("eval-location")
             .default_value(DEFAULT_EVAL_LOCATION)

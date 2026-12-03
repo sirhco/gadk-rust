@@ -30,6 +30,9 @@
 //!   `" | resp: "`, `" | Executable code ("` or `" | Code execution result ("` is split there (a
 //!   known limitation);
 //! - each `TOOL_STARTING` adds a tool call to the current turn;
+//! - each `TOOL_COMPLETED` sets its `content.result` (JSON `null` when absent) as the response of
+//!   the first call of the current turn with the same name (`content.tool`) and no response yet,
+//!   so a turn that calls one tool twice gets the results in log order;
 //! - the first `AGENT_ERROR` / `INVOCATION_ERROR` traceback is the run error.
 //!
 //! The run is marked incomplete, with a note per problem, when a mapped row has NULL or
@@ -38,6 +41,9 @@
 //! the run has no error, or when rows come before the first user message (they are ignored).
 //! When any of those notes is about a `TOOL_STARTING` row, the run's tool calls are also marked
 //! incomplete (`tools_complete`).
+//! Notes about `TOOL_COMPLETED` rows (NULL, unexpected, truncated or offloaded content, or no
+//! matching call) change neither `content_complete` nor `tools_complete`; a truncated row still
+//! sets the value it carries.
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use gadk_eval::{RunTranscript, ToolCall, TurnRecord};
@@ -46,13 +52,18 @@ use serde_json::{Map, Value};
 use crate::source::ProductionRun;
 
 /// The event types [`build_run`] reads; rows of other types are ignored.
-pub const MAPPED_EVENT_TYPES: [&str; 5] = [
+pub const MAPPED_EVENT_TYPES: [&str; 6] = [
     "USER_MESSAGE_RECEIVED",
     "AGENT_RESPONSE",
     "TOOL_STARTING",
+    "TOOL_COMPLETED",
     "AGENT_ERROR",
     "INVOCATION_ERROR",
 ];
+
+/// The start of every note about a `TOOL_COMPLETED` row (a tool result that could not be read).
+/// Such notes leave `content_complete` and `tools_complete` set.
+pub(crate) const TOOL_RESULT_NOTE: &str = "TOOL_COMPLETED ";
 
 /// The prefixes a piece of an `AGENT_RESPONSE` summary starts with (besides the piece `other`).
 const PIECE_PREFIXES: [&str; 5] = [
@@ -181,13 +192,24 @@ pub fn build_run(header: RunHeader, rows: &[EventRow]) -> ProductionRun {
                     Some(_) => None,
                 };
                 match (name, args) {
-                    (Some(name), Some(args)) => turn.calls.push(ToolCall {
-                        name: name.to_owned(),
-                        args,
-                    }),
+                    (Some(name), Some(args)) => turn.calls.push(ToolCall::new(name, args)),
                     _ => note("unexpected content (no `tool` string or `args` mapping)"),
                 }
             }
+            "TOOL_COMPLETED" => match content.get("tool").and_then(Value::as_str) {
+                Some(name) => {
+                    let result = content.get("result").cloned().unwrap_or(Value::Null);
+                    match turn
+                        .calls
+                        .iter_mut()
+                        .find(|c| c.name == name && c.response.is_none())
+                    {
+                        Some(call) => call.response = Some(result),
+                        None => note("no matching TOOL_STARTING"),
+                    }
+                }
+                None => note("unexpected content (no `tool` string)"),
+            },
             _ => match content.get("error_traceback").and_then(Value::as_str) {
                 Some(e) => {
                     error.get_or_insert_with(|| e.to_owned());
@@ -225,7 +247,7 @@ pub fn build_run(header: RunHeader, rows: &[EventRow]) -> ProductionRun {
             error,
             simulation_end: None,
         },
-        content_complete: notes.is_empty(),
+        content_complete: notes.iter().all(|n| n.starts_with(TOOL_RESULT_NOTE)),
         tools_complete,
         notes,
     }
@@ -370,11 +392,16 @@ mod tests {
         )
     }
 
+    fn completed(secs: i64, name: &str, result: Value) -> EventRow {
+        row(
+            secs,
+            "TOOL_COMPLETED",
+            json!({"tool": name, "result": result, "tool_origin": "LOCAL"}),
+        )
+    }
+
     fn call(name: &str, args: Value) -> ToolCall {
-        ToolCall {
-            name: name.into(),
-            args: args.as_object().unwrap().clone(),
-        }
+        ToolCall::new(name, args.as_object().unwrap().clone())
     }
 
     #[test]
@@ -390,7 +417,10 @@ mod tests {
             [TurnRecord {
                 user: "What is the weather in Paris?".into(),
                 reply: "It is sunny in Paris.".into(),
-                calls: vec![call("get_weather", json!({"city": "Paris"}))],
+                calls: vec![
+                    call("get_weather", json!({"city": "Paris"}))
+                        .with_response(json!({"forecast": "sunny"}))
+                ],
             }]
         );
         assert_eq!(run.transcript.error, None);
@@ -405,7 +435,10 @@ mod tests {
         assert_eq!(t.reply, "Helper here, how can I help?");
         assert_eq!(
             t.calls,
-            [call("transfer_to_agent", json!({"agent_name": "helper"}))]
+            [
+                call("transfer_to_agent", json!({"agent_name": "helper"}))
+                    .with_response(Value::Null)
+            ]
         );
     }
 
@@ -424,7 +457,7 @@ mod tests {
         let run = build_run(header(), &fixture("confirmation"));
         assert_eq!(
             run.transcript.turns[0].calls,
-            [call("transfer_funds", json!({"amount": 100}))]
+            [call("transfer_funds", json!({"amount": 100})).with_response(json!({"error": "error tool \"transfer_funds\" requires confirmation, please approve or reject"}))]
         );
         assert!(!run.content_complete);
         assert_eq!(run.notes, ["turn 1 has no AGENT_RESPONSE"]);
@@ -713,5 +746,149 @@ mod tests {
         );
         assert_eq!(run.transcript.error.as_deref(), Some("first"));
         assert!(run.content_complete);
+    }
+
+    #[test]
+    fn tool_completed_rows_answer_calls_in_order() {
+        let run = build_run(
+            header(),
+            &[
+                user(1, "hi"),
+                tool(2, "f", json!({"n": 1})),
+                tool(3, "f", json!({"n": 2})),
+                tool(4, "g", json!({})),
+                completed(5, "f", json!({"r": 1})),
+                completed(6, "g", json!("text")),
+                completed(7, "f", json!({"r": 2})),
+                row(8, "TOOL_COMPLETED", json!({"tool": "h_absent_result"})),
+                response(9, "text: 'done'"),
+            ],
+        );
+        assert_eq!(
+            run.transcript.turns[0].calls,
+            [
+                call("f", json!({"n": 1})).with_response(json!({"r": 1})),
+                call("f", json!({"n": 2})).with_response(json!({"r": 2})),
+                call("g", json!({})).with_response(json!("text")),
+            ]
+        );
+        assert_eq!(
+            run.notes,
+            ["TOOL_COMPLETED at 1970-01-01T00:00:08.000000Z: no matching TOOL_STARTING"]
+        );
+        assert!(run.content_complete && run.tools_complete);
+    }
+
+    #[test]
+    fn a_resumed_tool_completes_twice_and_the_second_row_is_a_note() {
+        let run = build_run(
+            header(),
+            &[
+                user(1, "hi"),
+                tool(2, "confirm", json!({})),
+                completed(3, "confirm", json!({"r": 1})),
+                completed(4, "confirm", json!({"r": 2})),
+                response(5, "text: 'done'"),
+            ],
+        );
+        assert_eq!(
+            run.transcript.turns[0].calls,
+            [call("confirm", json!({})).with_response(json!({"r": 1}))]
+        );
+        assert_eq!(
+            run.notes,
+            ["TOOL_COMPLETED at 1970-01-01T00:00:04.000000Z: no matching TOOL_STARTING"]
+        );
+        assert!(run.content_complete && run.tools_complete);
+    }
+
+    #[test]
+    fn an_absent_or_null_result_is_json_null() {
+        let run = build_run(
+            header(),
+            &[
+                user(1, "hi"),
+                tool(2, "f", json!({})),
+                tool(3, "g", json!({})),
+                row(4, "TOOL_COMPLETED", json!({"tool": "f"})),
+                completed(5, "g", Value::Null),
+                response(6, "text: 'ok'"),
+            ],
+        );
+        assert_eq!(
+            run.transcript.turns[0].calls,
+            [
+                call("f", json!({})).with_response(Value::Null),
+                call("g", json!({})).with_response(Value::Null),
+            ]
+        );
+        assert!(run.notes.is_empty(), "{:?}", run.notes);
+    }
+
+    #[test]
+    fn unusable_tool_completed_rows_are_notes_that_keep_the_run_complete() {
+        let mut truncated = completed(4, "f", json!({"r": "x...[TRUNCATED]"}));
+        truncated.is_truncated = true;
+        let mut offloaded = completed(7, "f", json!({"r": 2}));
+        offloaded.content_parts = vec![json!({"storage_mode": "GCS_REFERENCE"})];
+        let run = build_run(
+            header(),
+            &[
+                user(1, "hi"),
+                tool(2, "f", json!({})),
+                row(3, "TOOL_COMPLETED", json!({"result": 1})),
+                truncated,
+                completed(5, "g", json!(1)),
+                row(6, "TOOL_COMPLETED", Value::Null),
+                offloaded,
+                response(8, "text: 'ok'"),
+            ],
+        );
+        assert!(run.content_complete, "{:?}", run.notes);
+        assert!(run.tools_complete, "{:?}", run.notes);
+        assert_eq!(
+            run.notes,
+            [
+                "TOOL_COMPLETED at 1970-01-01T00:00:03.000000Z: unexpected content (no `tool` string)",
+                "TOOL_COMPLETED at 1970-01-01T00:00:04.000000Z: content truncated (is_truncated)",
+                "TOOL_COMPLETED at 1970-01-01T00:00:05.000000Z: no matching TOOL_STARTING",
+                "TOOL_COMPLETED at 1970-01-01T00:00:06.000000Z: content is NULL",
+                "TOOL_COMPLETED at 1970-01-01T00:00:07.000000Z: content part 0 is offloaded \
+                 (storage_mode \"GCS_REFERENCE\")",
+                "TOOL_COMPLETED at 1970-01-01T00:00:07.000000Z: no matching TOOL_STARTING",
+            ]
+        );
+        // A truncated row still answers its call with the value it carries.
+        assert_eq!(
+            run.transcript.turns[0].calls,
+            [call("f", json!({})).with_response(json!({"r": "x...[TRUNCATED]"}))]
+        );
+        // Another note still makes the run incomplete.
+        let run = build_run(
+            header(),
+            &[
+                user(1, "hi"),
+                completed(2, "g", json!(1)),
+                row(3, "AGENT_RESPONSE", Value::Null),
+            ],
+        );
+        assert!(!run.content_complete);
+        assert!(run.tools_complete);
+    }
+
+    #[test]
+    fn mapped_event_types_include_tool_completed() {
+        assert_eq!(
+            MAPPED_EVENT_TYPES,
+            [
+                "USER_MESSAGE_RECEIVED",
+                "AGENT_RESPONSE",
+                "TOOL_STARTING",
+                "TOOL_COMPLETED",
+                "AGENT_ERROR",
+                "INVOCATION_ERROR",
+            ]
+        );
+        assert_eq!(TOOL_RESULT_NOTE, "TOOL_COMPLETED ");
     }
 }

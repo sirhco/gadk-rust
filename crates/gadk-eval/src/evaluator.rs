@@ -79,17 +79,18 @@ enum JudgeSource {
 }
 
 impl Evaluator {
-    /// An evaluator whose `llm_judge` and `reference` scorers ask `judge`. Simulated cases use
-    /// `judge` as the user simulator unless [`Evaluator::user_simulator`] sets another model.
+    /// An evaluator whose `llm_judge`, `reference`, `grounded` and `safe` scorers ask `judge`.
+    /// Simulated cases use `judge` as the user simulator unless [`Evaluator::user_simulator`] sets
+    /// another model.
     pub fn new(judge: Arc<dyn Llm>) -> Self {
         let mut e = Self::from_source(JudgeSource::Model(judge.clone()));
         e.judge_model = Some(judge);
         e
     }
 
-    /// An evaluator whose `llm_judge` and `reference` scorers are graded by `backend`; no judge
-    /// model is needed. The run timeout does not bound `backend`'s calls; the backend bounds its
-    /// own. Simulated cases need [`Evaluator::user_simulator`].
+    /// An evaluator whose `llm_judge`, `reference`, `grounded` and `safe` scorers are graded by
+    /// `backend`; no judge model is needed. The run timeout does not bound `backend`'s calls; the
+    /// backend bounds its own. Simulated cases need [`Evaluator::user_simulator`].
     pub fn with_backend(backend: Arc<dyn JudgeBackend>) -> Self {
         Self::from_source(JudgeSource::Backend(backend))
     }
@@ -107,8 +108,8 @@ impl Evaluator {
         }
     }
 
-    /// Grades `llm_judge` and `reference` scorers through `backend` instead of the judge model
-    /// given to [`Evaluator::new`].
+    /// Grades `llm_judge`, `reference`, `grounded` and `safe` scorers through `backend` instead of
+    /// the judge model given to [`Evaluator::new`].
     pub fn with_judge_backend(mut self, backend: Arc<dyn JudgeBackend>) -> Self {
         self.judge = JudgeSource::Backend(backend);
         self

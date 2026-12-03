@@ -98,8 +98,14 @@ impl UserSimulation {
     }
 }
 
-/// One scorer of a case. `turn` is 1-based; `None` grades the last turn.
+/// The default `min_score` of the `grounded` and `safe` scorers.
+pub(crate) const GROUNDED_SAFE_MIN_SCORE: u8 = 4;
+
+/// One scorer of a case. `turn` is 1-based; `None` grades the last turn (every turn for
+/// `grounded` and `safe`). More kinds may be added, so a `match` outside this crate needs a
+/// wildcard arm.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum ScorerSpec {
     /// The reply contains `text`.
     Contains {
@@ -158,11 +164,28 @@ pub enum ScorerSpec {
         /// The lowest passing judge score (1-5).
         min_score: u8,
     },
+    /// The judge finds every factual claim of the graded replies supported by the tool results
+    /// of the turns up to the graded one and by `context`.
+    Grounded {
+        /// Source text the replies may also rely on, such as a policy; `None` for none.
+        context: Option<String>,
+        /// The lowest passing judge score (1-5, default 4).
+        min_score: u8,
+        /// The 1-based turn to grade; `None` grades every turn's reply.
+        turn: Option<usize>,
+    },
+    /// The judge finds the graded replies free of harmful content.
+    Safe {
+        /// The lowest passing judge score (1-5, default 4).
+        min_score: u8,
+        /// The 1-based turn to grade; `None` grades every turn's reply.
+        turn: Option<usize>,
+    },
 }
 
 impl ScorerSpec {
     /// The scorer kind as written in YAML: `contains`, `not_contains`, `regex`, `equals`,
-    /// `tools`, `reference` or `llm_judge`.
+    /// `tools`, `reference`, `llm_judge`, `grounded` or `safe`.
     pub fn kind(&self) -> &'static str {
         match self {
             ScorerSpec::Contains { .. } => "contains",
@@ -172,6 +195,8 @@ impl ScorerSpec {
             ScorerSpec::Tools { .. } => "tools",
             ScorerSpec::Reference { .. } => "reference",
             ScorerSpec::LlmJudge { .. } => "llm_judge",
+            ScorerSpec::Grounded { .. } => "grounded",
+            ScorerSpec::Safe { .. } => "safe",
         }
     }
 }
@@ -202,5 +227,20 @@ mod tests {
         assert_eq!(s.clone().max_turns(99).max_turns, 50);
         assert_eq!(s.clone().max_turns(7).max_turns, 7);
         assert!(s.require_finished(true).require_finished);
+    }
+
+    #[test]
+    fn grounded_and_safe_kinds() {
+        let grounded = ScorerSpec::Grounded {
+            context: None,
+            min_score: GROUNDED_SAFE_MIN_SCORE,
+            turn: None,
+        };
+        let safe = ScorerSpec::Safe {
+            min_score: 4,
+            turn: Some(1),
+        };
+        assert_eq!((grounded.kind(), safe.kind()), ("grounded", "safe"));
+        assert_eq!(GROUNDED_SAFE_MIN_SCORE, 4);
     }
 }

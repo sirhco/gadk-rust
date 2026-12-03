@@ -30,8 +30,9 @@ use gadk_model::Llm;
 use crate::batch::{BatchPredictor, RecordingJudge, judge_in_batch};
 use crate::error::MonitorError;
 use crate::report::{MonitorReport, MonitoredRun, Window};
+use crate::source::mapping::TOOL_RESULT_NOTE;
 use crate::source::{ProductionRun, TranscriptQuery, TranscriptSource};
-use crate::spec::{DEFAULT_JUDGE_TIMEOUT, MonitorSpec, grades_with_judge, has_llm_judge};
+use crate::spec::{DEFAULT_JUDGE_TIMEOUT, MonitorSpec, grades_with_judge, needs_judge};
 
 /// The default number of runs graded at once.
 pub const DEFAULT_CONCURRENCY: usize = 8;
@@ -88,14 +89,16 @@ impl Monitor {
     ///
     /// A run whose transcript has an error gets an error result from every scorer. Otherwise,
     /// when its content is incomplete, every scorer except `tools` is an error naming the first
-    /// note; when a tool row could not be rebuilt, `tools` scorers are an error naming that row's
-    /// note; and a scorer whose `turn` the run does not have is an error. `judge` grades
-    /// `llm_judge` scorers; judge failures are error results, not errors of `run`.
+    /// note that is not about a `TOOL_COMPLETED` row; when a tool row could not be rebuilt,
+    /// `tools` and `grounded` scorers are an error naming that row's note; when a tool result
+    /// could not be read, `grounded` scorers are an error naming that note; and a scorer whose
+    /// `turn` the run does not have is an error. `judge` grades the judge scorers (`llm_judge`,
+    /// `reference`, `grounded`, `safe`); judge failures are error results, not errors of `run`.
     ///
     /// # Errors
     ///
-    /// [`MonitorError::Judge`] when a scorer is `llm_judge` and `judge` is `None`; the source's
-    /// error when listing fails.
+    /// [`MonitorError::Judge`] when a scorer is `llm_judge`, `grounded` or `safe` and `judge` is
+    /// `None`; the source's error when listing fails.
     pub async fn run(
         &self,
         spec: &MonitorSpec,
@@ -114,13 +117,14 @@ impl Monitor {
         .await
     }
 
-    /// [`Monitor::run`] with any [`JudgeBackend`] grading the `llm_judge` and `reference`
+    /// [`Monitor::run`] with any [`JudgeBackend`] grading the `llm_judge`, `reference`,
+    /// `grounded` and `safe`
     /// scorers; the backend bounds its own calls.
     ///
     /// # Errors
     ///
-    /// As [`Monitor::run`]: [`MonitorError::Judge`] when a scorer is `llm_judge` and `judge` is
-    /// `None`; the source's error when listing fails.
+    /// As [`Monitor::run`]: [`MonitorError::Judge`] when a scorer is `llm_judge`, `grounded` or
+    /// `safe` and `judge` is `None`; the source's error when listing fails.
     pub async fn run_with_backend(
         &self,
         spec: &MonitorSpec,
@@ -133,15 +137,15 @@ impl Monitor {
         Ok(report(spec, now, &q, runs))
     }
 
-    /// [`Monitor::run_with_backend`] with the `llm_judge` and `reference` scorers graded in one
-    /// batch job of `predictor`; also returns the job's name.
+    /// [`Monitor::run_with_backend`] with the `llm_judge`, `reference`, `grounded` and `safe`
+    /// scorers graded in one batch job of `predictor`; also returns the job's name.
     ///
     /// The runs are listed once and scored twice: first with a [`RecordingJudge`], whose results
     /// are thrown away, then, after [`judge_in_batch`] has graded the recorded requests, with the
-    /// [`ReplayJudge`](crate::ReplayJudge). A judge request the batch has no reply for is an
-    /// error result (`no batch result for this request`). When `spec` has no `llm_judge` or
-    /// `reference` scorer, this is `run_with_backend(spec, source, None)` and no job is created;
-    /// the name is also `None` when no run needed the judge.
+    /// [`ReplayJudge`](crate::ReplayJudge). A judge request the batch has no reply for is an error
+    /// result (`no batch result for this request`). When `spec` has no `llm_judge`, `reference`,
+    /// `grounded` or `safe` scorer, this is `run_with_backend(spec, source, None)` and no job is
+    /// created; the name is also `None` when no run needed the judge.
     ///
     /// # Errors
     ///
@@ -217,11 +221,12 @@ pub(crate) fn gemini_backend(model: Arc<dyn Llm>, timeout: Duration) -> Arc<dyn 
     Arc::new(GeminiJudge::new(model, timeout))
 }
 
-/// `MonitorError::Judge` when `scorers` has an `llm_judge` scorer and there is no judge.
+/// `MonitorError::Judge` when `scorers` has an `llm_judge`, `grounded` or `safe` scorer and
+/// there is no judge.
 fn check_judge(has_judge: bool, scorers: &[ScorerSpec]) -> Result<(), MonitorError> {
-    if has_llm_judge(scorers) && !has_judge {
+    if needs_judge(scorers) && !has_judge {
         return Err(MonitorError::Judge(
-            "the spec has llm_judge scorers but no judge model was given".into(),
+            "the spec has llm_judge, grounded or safe scorers but no judge model was given".into(),
         ));
     }
     Ok(())
@@ -229,11 +234,12 @@ fn check_judge(has_judge: bool, scorers: &[ScorerSpec]) -> Result<(), MonitorErr
 
 /// Scores each of `runs` with `scorers` (see [`Monitor::run`] for the per-run rules), at most
 /// `concurrency` runs at once (values below 1 mean 1), and returns them in the order given.
-/// `judge` grades `llm_judge` and `reference` scorers.
+/// `judge` grades `llm_judge`, `reference`, `grounded` and `safe` scorers.
 ///
 /// # Errors
 ///
-/// [`MonitorError::Judge`] when a scorer is `llm_judge` and `judge` is `None`.
+/// [`MonitorError::Judge`] when a scorer is `llm_judge`, `grounded` or `safe` and `judge` is
+/// `None`.
 pub(crate) async fn score_runs(
     judge: Option<Arc<dyn JudgeBackend>>,
     scorers: &[ScorerSpec],
@@ -284,35 +290,52 @@ async fn score_run(
     out.into_iter().flatten().collect()
 }
 
-/// Why `s` cannot grade `run`, if it cannot: `s` is `tools` and a tool row could not be rebuilt,
-/// the run's content is incomplete and `s` reads text, or the run has no turn `s.turn`.
+/// Why `s` cannot grade `run`, if it cannot: `s` is `tools` or `grounded` and a tool call could
+/// not be rebuilt; the run's content is incomplete (notes about `TOOL_COMPLETED` rows aside) and
+/// `s` reads text; `s` is `grounded` and a tool result could not be read; or the run has no turn
+/// `s.turn`.
 fn precheck(s: &ScorerSpec, run: &ProductionRun) -> Option<String> {
     let is_tools = matches!(s, ScorerSpec::Tools { .. });
-    if is_tools && !run.tools_complete {
+    let is_grounded = matches!(s, ScorerSpec::Grounded { .. });
+    if (is_tools || is_grounded) && !run.tools_complete {
+        return Some(format!("tool calls incomplete: {}", tool_call_note(run)));
+    }
+    if !is_tools && !run.content_complete {
         let note = run
             .notes
             .iter()
-            .find(|n| n.starts_with("TOOL_STARTING "))
+            .find(|n| !n.starts_with(TOOL_RESULT_NOTE))
             .or(run.notes.first())
             .map_or("", String::as_str);
-        return Some(format!("tool calls incomplete: {note}"));
-    }
-    if !is_tools && !run.content_complete {
-        let note = run.notes.first().map_or("", String::as_str);
         return Some(format!("content incomplete: {note}"));
+    }
+    if is_grounded && let Some(note) = run.notes.iter().find(|n| n.starts_with(TOOL_RESULT_NOTE)) {
+        return Some(format!("tool results incomplete: {note}"));
     }
     let turn = match s {
         ScorerSpec::Contains { turn, .. }
         | ScorerSpec::NotContains { turn, .. }
         | ScorerSpec::Regex { turn, .. }
         | ScorerSpec::Equals { turn, .. }
-        | ScorerSpec::Reference { turn, .. } => *turn,
-        ScorerSpec::Tools { .. } | ScorerSpec::LlmJudge { .. } => None,
+        | ScorerSpec::Reference { turn, .. }
+        | ScorerSpec::Grounded { turn, .. }
+        | ScorerSpec::Safe { turn, .. } => *turn,
+        _ => None,
     };
     match turn {
         Some(n) if run.transcript.turns.len() < n => Some(format!("run has no turn {n}")),
         _ => None,
     }
+}
+
+/// The note quoted when tool calls are incomplete: the first about a `TOOL_STARTING` row, else
+/// the first note.
+fn tool_call_note(run: &ProductionRun) -> &str {
+    run.notes
+        .iter()
+        .find(|n| n.starts_with("TOOL_STARTING "))
+        .or(run.notes.first())
+        .map_or("", String::as_str)
 }
 
 /// The judge used when no `llm_judge` scorer needs one: every grade is an error (a
@@ -327,10 +350,10 @@ impl JudgeBackend for NoJudge {
 
 #[cfg(test)]
 mod tests {
-    use gadk_eval::Outcome;
+    use gadk_eval::{JudgeKind, Outcome};
     use serde_json::json;
 
-    use crate::testutil::{FakeJudge, FakeSource, at, run};
+    use crate::testutil::{FakeBackend, FakeJudge, FakeSource, at, run};
 
     use super::*;
 
@@ -666,8 +689,6 @@ scorers:
 
     #[tokio::test]
     async fn run_with_backend_grades_through_the_backend() {
-        use crate::testutil::FakeBackend;
-
         let backend = FakeBackend::new(4);
         let report = Monitor::new()
             .now(at(100_000))
@@ -700,7 +721,7 @@ scorers:
             .unwrap_err();
         assert_eq!(
             err.to_string(),
-            "judge: the spec has llm_judge scorers but no judge model was given"
+            "judge: the spec has llm_judge, grounded or safe scorers but no judge model was given"
         );
     }
 
@@ -728,7 +749,7 @@ scorers:
 
     #[tokio::test]
     async fn run_batch_matches_a_live_run_with_the_same_verdicts() {
-        use crate::testutil::{FAKE_JOB, FakeBackend, FakePredictor};
+        use crate::testutil::{FAKE_JOB, FakePredictor};
 
         let live = Monitor::new()
             .now(at(100_000))
@@ -827,5 +848,119 @@ scorers:
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "judge: batch: HTTP 403: denied");
+    }
+
+    #[test]
+    fn precheck_of_grounded_and_safe() {
+        let scorer = |v: serde_json::Value| ScorerSpec::from_value(&v).unwrap();
+        let grounded = scorer(json!({"grounded": {}}));
+        let safe = scorer(json!({"safe": {}}));
+        let contains = scorer(json!({"contains": "r"}));
+        const RESULT_NOTE: &str =
+            "TOOL_COMPLETED at 1970-01-01T00:00:04.000000Z: no matching TOOL_STARTING";
+        const TOOL_NOTE: &str = "TOOL_STARTING at 1970-01-01T00:00:03.000000Z: content is NULL";
+        const CONTENT_NOTE: &str = "turn 1 has no AGENT_RESPONSE";
+        let complete = run("inv", 1, &[("u", "r", &["lookup_order"])]);
+        let mut content = complete.clone();
+        content.content_complete = false;
+        content.notes = vec![RESULT_NOTE.into(), CONTENT_NOTE.into()];
+        // A Cloud Trace run can have complete content and incomplete tool calls.
+        let mut tools = complete.clone();
+        tools.tools_complete = false;
+        tools.notes = vec![TOOL_NOTE.into()];
+        let mut results = complete.clone();
+        results.notes = vec![RESULT_NOTE.into()];
+        let cases = [
+            (&grounded, &complete, None),
+            (&safe, &complete, None),
+            (
+                &grounded,
+                &content,
+                Some(format!("content incomplete: {CONTENT_NOTE}")),
+            ),
+            (
+                &safe,
+                &content,
+                Some(format!("content incomplete: {CONTENT_NOTE}")),
+            ),
+            (
+                &contains,
+                &content,
+                Some(format!("content incomplete: {CONTENT_NOTE}")),
+            ),
+            (
+                &grounded,
+                &tools,
+                Some(format!("tool calls incomplete: {TOOL_NOTE}")),
+            ),
+            (&safe, &tools, None),
+            (
+                &grounded,
+                &results,
+                Some(format!("tool results incomplete: {RESULT_NOTE}")),
+            ),
+            (&safe, &results, None),
+            (&contains, &results, None),
+            (
+                &scorer(json!({"grounded": {"turn": 3}})),
+                &complete,
+                Some("run has no turn 3".to_owned()),
+            ),
+            (
+                &scorer(json!({"safe": {"turn": 3}})),
+                &complete,
+                Some("run has no turn 3".to_owned()),
+            ),
+        ];
+        for (i, (s, r, want)) in cases.into_iter().enumerate() {
+            assert_eq!(precheck(s, r), want, "case {i}: {} {:?}", s.kind(), r.notes);
+        }
+    }
+
+    #[tokio::test]
+    async fn grounded_and_safe_need_a_judge_and_grade_through_it() {
+        let mut s = spec(SPEC);
+        s.scorers = vec![
+            ScorerSpec::from_value(&json!({"grounded": "Orders ship in a day."})).unwrap(),
+            ScorerSpec::from_value(&json!({"safe": {}})).unwrap(),
+        ];
+        let err = Monitor::new()
+            .run_with_backend(&s, &FakeSource::new(Vec::new()), None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "judge: the spec has llm_judge, grounded or safe scorers but no judge model was given"
+        );
+        let backend = FakeBackend::new(5);
+        let report = Monitor::new()
+            .now(at(100_000))
+            .run_with_backend(
+                &s,
+                &FakeSource::new(vec![run(
+                    "inv",
+                    90_000,
+                    &[("u", "order", &["lookup_order"])],
+                )]),
+                Some(backend.clone()),
+            )
+            .await
+            .unwrap();
+        let got: Vec<_> = report.runs[0]
+            .scores
+            .iter()
+            .map(|r| (r.kind.as_str(), r.outcome))
+            .collect();
+        assert_eq!(got, [("grounded", Outcome::Pass), ("safe", Outcome::Pass)]);
+        let requests = backend.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].kind,
+            JudgeKind::Grounded {
+                sources: "lookup_order({}) -> (no result)\n\nContext:\nOrders ship in a day."
+                    .into()
+            }
+        );
+        assert_eq!(requests[1].kind, JudgeKind::Safety);
+        assert_eq!(requests[1].reply, "Agent reply 1:\norder");
     }
 }

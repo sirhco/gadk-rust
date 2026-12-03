@@ -7,6 +7,39 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- Grounding and safety scorers.
+  - `gadk-eval`: new scorers `grounded` (every factual claim of the replies is supported by the
+    tool results and an optional `context`) and `safe` (no hate or harassment, dangerous or
+    illegal instructions, sexual content or self-harm encouragement), each with `min_score`
+    (default 4) and `turn` (default: every turn). New `ScorerSpec::Grounded`,
+    `ScorerSpec::Safe`, `JudgeKind::Grounded`, `JudgeKind::Safety` and `render_sources`. Eval
+    runs record each tool call's result in the new `ToolCall::response`; `ToolCall::new` and
+    `ToolCall::with_response` build calls.
+  - `gadk-eval-monitor`: the BigQuery source reads `TOOL_COMPLETED` rows and the Cloud Trace
+    source reads `gen_ai.tool.call.result` (or `gcp.vertex.agent.tool_response`), so production
+    runs carry tool results. `EvalServiceJudge` grades `grounded` and `safe` with the evaluation
+    service's prebuilt groundedness and safety metrics (a 0/1 score becomes 1 or 5), which use
+    the service's own judge: the request carries no judge model. Monitors
+    and guards treat both as judge scorers: they need a `judge`, `grounded` errors on runs whose
+    tool calls or results are incomplete, and `--write-scores` writes their results as
+    `FEEDBACK` rows.
+
+### Changed
+
+- `gadk-eval`: `ToolCall` and `ScorerSpec` are now `#[non_exhaustive]`, and `ToolCall` has a new
+  field `response`. Code that builds a `ToolCall` with a struct literal uses `ToolCall::new`
+  instead, and a `match` on `ScorerSpec` outside the crate needs a wildcard arm. Stored
+  transcripts without `response` still load.
+- `gadk-eval-monitor`: `MAPPED_EVENT_TYPES` has six entries (`TOOL_COMPLETED` added). A
+  `TOOL_COMPLETED` row that cannot be read adds a note but leaves the run complete. The judge
+  errors now read `` `judge` is required when a scorer is `llm_judge`, `grounded` or `safe` ``,
+  `` `judge` is set but no scorer is `llm_judge`, `grounded` or `safe` ``, `` `judge` is
+  required when an `eval` check has an `llm_judge`, `grounded` or `safe` scorer ``, `` `judge`
+  is set but no `eval` check has an `llm_judge`, `grounded` or `safe` scorer `` and `the spec
+  has llm_judge, grounded or safe scorers but no judge model was given`.
+
 ## [0.5.44] - 2026-12-02
 
 ### Added

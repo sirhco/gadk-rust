@@ -21,10 +21,11 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use gadk_agent::{Agent, RunConfig};
 use gadk_engine::runner::{PluginConfig, RunOptions, Runner, RunnerConfig};
-use gadk_genai::{Content, ROLE_USER};
+use gadk_genai::{Content, FunctionResponse, ROLE_USER};
 use gadk_model::Llm;
 use gadk_platform::Platform;
 use gadk_session::{CreateRequest, InMemorySessionService, SessionService};
+use serde_json::Value;
 
 use crate::metrics::{RunMetrics, TokenCounts, UNKNOWN_MODEL};
 use crate::result::{RunTranscript, SimulationEnd, ToolCall, TurnRecord};
@@ -138,8 +139,9 @@ async fn drive(
 }
 
 /// Sends `user` as turn `n` (1-based) of the session `session_id` and records it in `t`: the
-/// non-thought text of final responses as the reply, every function call, and the token usage
-/// of every non-partial event per model version in `models`.
+/// non-thought text of final responses as the reply, every function call with the result its
+/// function response carries ([`attach_response`]), and the token usage of every non-partial
+/// event per model version in `models`.
 async fn run_turn(
     runner: &Runner,
     session_id: &str,
@@ -160,6 +162,7 @@ async fn run_turn(
         RunConfig::default(),
         RunOptions::default(),
     );
+    let mut ids: Vec<String> = Vec::new();
     while let Some(ev) = events.next().await {
         let ev = ev.map_err(|e| format!("turn {n}: {e}"))?;
         let resp = &ev.response;
@@ -193,10 +196,12 @@ async fn run_turn(
         };
         for p in &content.parts {
             if let Some(fc) = &p.function_call {
-                rec.calls.push(ToolCall {
-                    name: fc.name.clone(),
-                    args: fc.args.clone(),
-                });
+                rec.calls
+                    .push(ToolCall::new(fc.name.clone(), fc.args.clone()));
+                ids.push(fc.id.clone());
+            }
+            if let Some(fr) = &p.function_response {
+                attach_response(&mut rec.calls, &ids, fr);
             }
             if final_response && !p.thought {
                 rec.reply.push_str(&p.text);
@@ -204,6 +209,31 @@ async fn run_turn(
         }
     }
     Ok(())
+}
+
+/// Sets the response of the call that `fr` answers. `ids[i]` is the call id of `calls[i]`. When
+/// `fr.id` is not empty and a call has that id, it is that call; otherwise (an empty id, or no
+/// call has it) it is the first call named `fr.name` with no response yet. The response is
+/// `fr.response` as a JSON object. A response that matches no call is ignored, and a call that
+/// already has a response keeps it.
+pub(crate) fn attach_response(calls: &mut [ToolCall], ids: &[String], fr: &FunctionResponse) {
+    let by_id = if fr.id.is_empty() {
+        None
+    } else {
+        ids.iter().position(|id| *id == fr.id)
+    };
+    let Some(i) = by_id.or_else(|| {
+        calls
+            .iter()
+            .position(|c| c.name == fr.name && c.response.is_none())
+    }) else {
+        return;
+    };
+    if let Some(call) = calls.get_mut(i)
+        && call.response.is_none()
+    {
+        call.response = Some(Value::Object(fr.response.clone()));
+    }
 }
 
 #[cfg(test)]
@@ -325,10 +355,8 @@ mod tests {
         assert!(t.turns[0].calls.is_empty());
         assert_eq!(
             t.turns[1].calls,
-            [ToolCall {
-                name: "lookup_order".into(),
-                args
-            }]
+            [ToolCall::new("lookup_order", args)
+                .with_response(json!({ "order": "123", "days": 40 }))]
         );
         assert_eq!(t.turns[1].reply, "That order is 40 days old.");
     }
@@ -705,5 +733,100 @@ mod tests {
         .await;
         assert_eq!(t.error.as_deref(), Some("run timed out after 50ms"));
         assert_eq!(t.turns.len(), 1);
+    }
+
+    fn function_response(id: &str, name: &str, v: Value) -> FunctionResponse {
+        FunctionResponse {
+            id: id.into(),
+            name: name.into(),
+            response: v.as_object().cloned().unwrap_or_default(),
+            ..Default::default()
+        }
+    }
+
+    fn unanswered(names: &[&str]) -> Vec<ToolCall> {
+        names
+            .iter()
+            .map(|n| ToolCall::new(*n, Map::new()))
+            .collect()
+    }
+
+    fn ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    fn responses(calls: &[ToolCall]) -> Vec<Option<Value>> {
+        calls.iter().map(|c| c.response.clone()).collect()
+    }
+
+    #[test]
+    fn attach_response_pairs_by_id_then_by_name() {
+        // By id: the second of two calls with the same name.
+        let mut calls = unanswered(&["f", "f"]);
+        let f2 = function_response("c2", "f", json!({"n": 2}));
+        attach_response(&mut calls, &ids(&["c1", "c2"]), &f2);
+        assert_eq!(responses(&calls), [None, Some(json!({"n": 2}))]);
+        // By name when the id is empty.
+        let mut calls = unanswered(&["f", "g"]);
+        let g = function_response("", "g", json!({"n": 1}));
+        attach_response(&mut calls, &ids(&["c1", "c2"]), &g);
+        assert_eq!(responses(&calls), [None, Some(json!({"n": 1}))]);
+        // By name when no call has the id.
+        let mut calls = unanswered(&["f"]);
+        let f = function_response("c9", "f", json!({"n": 3}));
+        attach_response(&mut calls, &ids(&["c1"]), &f);
+        assert_eq!(responses(&calls), [Some(json!({"n": 3}))]);
+    }
+
+    #[test]
+    fn attach_response_fills_same_name_calls_in_order_and_never_overwrites() {
+        let mut calls = unanswered(&["f", "f"]);
+        let no_ids = ids(&["", ""]);
+        attach_response(
+            &mut calls,
+            &no_ids,
+            &function_response("", "f", json!({"n": 1})),
+        );
+        attach_response(
+            &mut calls,
+            &no_ids,
+            &function_response("", "f", json!({"n": 2})),
+        );
+        assert_eq!(
+            responses(&calls),
+            [Some(json!({"n": 1})), Some(json!({"n": 2}))]
+        );
+        // A third response for the name finds no unanswered call: ignored.
+        attach_response(
+            &mut calls,
+            &no_ids,
+            &function_response("", "f", json!({"n": 3})),
+        );
+        assert_eq!(
+            responses(&calls),
+            [Some(json!({"n": 1})), Some(json!({"n": 2}))]
+        );
+        // An answered call matched by id keeps its response.
+        let mut calls = unanswered(&["f"]);
+        let one = ids(&["c1"]);
+        attach_response(
+            &mut calls,
+            &one,
+            &function_response("c1", "f", json!({"n": 1})),
+        );
+        attach_response(
+            &mut calls,
+            &one,
+            &function_response("c1", "f", json!({"n": 2})),
+        );
+        assert_eq!(responses(&calls), [Some(json!({"n": 1}))]);
+        // A response for a tool that was not called is ignored.
+        let mut calls = unanswered(&["f"]);
+        attach_response(
+            &mut calls,
+            &one,
+            &function_response("c7", "g", json!({"n": 1})),
+        );
+        assert_eq!(responses(&calls), [None::<Value>]);
     }
 }

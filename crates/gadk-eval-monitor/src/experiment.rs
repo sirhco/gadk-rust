@@ -194,8 +194,8 @@ impl ExperimentReport {
         }
     }
 
-    /// This report with every run scored again by `judge` grading the `llm_judge` and
-    /// `reference` scorers: each run's scores become
+    /// This report with every run scored again by `judge` grading the `llm_judge`,
+    /// `reference`, `grounded` and `safe` scorers: each run's scores become
     /// [`score_transcript_with`]`(judge, &case.expect, &run.transcript)` for the case of `set`
     /// whose id is the run's case, followed by its [`finished_result`] when the case requires
     /// `finished`, one run at a time. A run whose case is not in `set` keeps its scores;

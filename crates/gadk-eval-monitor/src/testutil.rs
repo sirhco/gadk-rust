@@ -392,10 +392,7 @@ pub(crate) fn run(id: &str, started: i64, turns: &[(&str, &str, &[&str])]) -> Pr
                     reply: (*reply).into(),
                     calls: calls
                         .iter()
-                        .map(|name| ToolCall {
-                            name: (*name).into(),
-                            args: Map::new(),
-                        })
+                        .map(|name| ToolCall::new(*name, Map::new()))
                         .collect(),
                 })
                 .collect(),

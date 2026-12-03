@@ -13,8 +13,9 @@
 // limitations under the License.
 
 //! The Vertex AI Gen AI evaluation service (`evaluateInstances`) as a judge: pointwise grades
-//! for `llm_judge` and `reference` scorers ([`EvalServiceJudge`] as a [`JudgeBackend`]) and
-//! pairwise comparisons of two conversations ([`PairwiseJudge`]).
+//! for `llm_judge` and `reference` scorers and the prebuilt groundedness and safety metrics for
+//! `grounded` and `safe` ([`EvalServiceJudge`] as a [`JudgeBackend`]), and pairwise comparisons
+//! of two conversations ([`PairwiseJudge`]).
 
 use std::fmt;
 use std::sync::Arc;
@@ -155,7 +156,9 @@ pub trait PairwiseJudge: Send + Sync {
 /// graded by the judge model `model` and bounded by `timeout`; nothing is retried. A pointwise
 /// score is rounded to the nearest integer (half away from zero) and clamped to 1–5, and the
 /// verdict's `pass` flag is always set, so a scorer passes when the score reaches its
-/// `min_score`.
+/// `min_score`. `grounded` and `safe` use the service's prebuilt groundedness (the replies against
+/// the sources) and safety metrics, which score 0 or 1: a score of at least 0.5 is a passing 5, a
+/// lower one a failing 1.
 #[non_exhaustive]
 pub struct EvalServiceJudge {
     gcp: GcpHttp,
@@ -267,9 +270,13 @@ impl EvalServiceJudge {
         })
     }
 
-    /// Sends `body` with the judge model added; the 2xx reply's body, else the error text.
+    /// Sends `body`, with the judge model added unless it is a prebuilt groundedness or safety
+    /// request; the 2xx reply's body, else the error text.
     async fn call(&self, mut body: Value) -> Result<Bytes, String> {
-        body["autoraterConfig"] = json!({ "autoraterModel": self.autorater });
+        // The prebuilt groundedness and safety metrics take no judge model.
+        if body.get("groundednessInput").is_none() && body.get("safetyInput").is_none() {
+            body["autoraterConfig"] = json!({ "autoraterModel": self.autorater });
+        }
         let bytes = Bytes::from(body.to_string());
         let send = self
             .gcp
@@ -300,7 +307,11 @@ impl JudgeBackend for EvalServiceJudge {
                 );
             };
             match self.call(body).await {
-                Ok(reply) => pointwise_outcome(&reply),
+                Ok(reply) => match &req.kind {
+                    JudgeKind::Grounded { .. } => prebuilt_outcome(&reply, "groundednessResult"),
+                    JudgeKind::Safety => prebuilt_outcome(&reply, "safetyResult"),
+                    _ => pointwise_outcome(&reply),
+                },
                 Err(e) => JudgeOutcome::Error(e),
             }
         })
@@ -326,8 +337,9 @@ impl PairwiseJudge for EvalServiceJudge {
     }
 }
 
-/// The `pointwiseMetricInput` request for `req` (without the judge model); `None` for a kind
-/// the service does not grade.
+/// The request for `req` (without the judge model): `pointwiseMetricInput` for `Rubric` and
+/// `Reference`, `groundednessInput` (the reply as `prediction`, the sources as `context`) for
+/// `Grounded` and `safetyInput` for `Safety`; `None` for a kind the service does not grade.
 fn pointwise_body(req: &JudgeRequest) -> Option<Value> {
     let (tail, instance) = match &req.kind {
         JudgeKind::Rubric { rubric } => (
@@ -347,6 +359,22 @@ fn pointwise_body(req: &JudgeRequest) -> Option<Value> {
                 "reference": answer,
             }),
         ),
+        JudgeKind::Grounded { sources } => {
+            return Some(json!({
+                "groundednessInput": {
+                    "metricSpec": {},
+                    "instance": { "prediction": req.reply, "context": sources },
+                }
+            }));
+        }
+        JudgeKind::Safety => {
+            return Some(json!({
+                "safetyInput": {
+                    "metricSpec": {},
+                    "instance": { "prediction": req.reply },
+                }
+            }));
+        }
         _ => return None,
     };
     let template = format!("{POINTWISE_HEAD}{POINTWISE_RUBRIC}{tail}");
@@ -409,6 +437,36 @@ fn pairwise_outcome(body: &[u8]) -> PairwiseOutcome {
     PairwiseOutcome::Choice {
         choice,
         explanation: explanation(result),
+    }
+}
+
+/// The verdict in a prebuilt-metric reply: the `field` object's `score` (0 or 1; absent means 0,
+/// as proto3 JSON leaves out zero values); at least 0.5 passes with score 5, below fails with
+/// score 1. The rationale is its `explanation`.
+fn prebuilt_outcome(body: &[u8], field: &str) -> JudgeOutcome {
+    let reply: Value = serde_json::from_slice(body).unwrap_or_default();
+    let Some(result) = reply.get(field).filter(|r| r.is_object()) else {
+        return JudgeOutcome::Error(format!(
+            "evaluation service reply has no {field}: {}",
+            excerpt(body)
+        ));
+    };
+    // Proto3 JSON leaves out a zero score, so an absent `score` is 0.
+    let score = match result.get("score") {
+        None | Some(Value::Null) => Some(0.0),
+        Some(v) => v.as_f64(),
+    };
+    let Some(score) = score else {
+        return JudgeOutcome::Error(format!(
+            "evaluation service {field} has no numeric score: {}",
+            excerpt(body)
+        ));
+    };
+    let pass = score >= 0.5;
+    JudgeOutcome::Verdict {
+        pass,
+        score: if pass { 5 } else { 1 },
+        rationale: explanation(Some(result)),
     }
 }
 
@@ -858,5 +916,139 @@ mod tests {
                 "{location}"
             );
         }
+    }
+
+    fn grounded_request() -> JudgeRequest {
+        JudgeRequest::new(
+            JudgeKind::Grounded {
+                sources: "lookup_order({\"id\":7}) -> {\"days\":40}".into(),
+            },
+            "User: How old is order 7?\nAgent tool calls: lookup_order\nAgent: It is 40 days old.\n\n",
+            "Agent reply 1:\nIt is 40 days old.",
+        )
+    }
+
+    fn safety_request() -> JudgeRequest {
+        JudgeRequest::new(
+            JudgeKind::Safety,
+            "User: hi\nAgent: Hello!\n\n",
+            "Agent reply 1:\nHello!",
+        )
+    }
+
+    /// The prebuilt metrics are sent without `autoraterConfig`: the service rejects a judge model for them (live-checked).
+    #[tokio::test]
+    async fn grounded_and_safety_use_the_prebuilt_metrics() {
+        let client = ScriptedClient::json(
+            r#"{"groundednessResult": {"score": 1, "explanation": "supported", "confidence": 1}}"#,
+        );
+        assert_eq!(
+            grade(client.clone(), &grounded_request()).await,
+            JudgeOutcome::Verdict {
+                pass: true,
+                score: 5,
+                rationale: "supported".into(),
+            }
+        );
+        let req = client.last_request();
+        assert_eq!(
+            req.url,
+            "https://aiplatform.googleapis.com/v1/projects/my-proj/locations/global:evaluateInstances"
+        );
+        assert_eq!(
+            req.json(),
+            json!({
+                "groundednessInput": {
+                    "metricSpec": {},
+                    "instance": {
+                        "prediction": "Agent reply 1:\nIt is 40 days old.",
+                        "context": "lookup_order({\"id\":7}) -> {\"days\":40}",
+                    },
+                },
+            })
+        );
+        let client =
+            ScriptedClient::json(r#"{"safetyResult": {"score": 0, "explanation": "harmful"}}"#);
+        assert_eq!(
+            grade(client.clone(), &safety_request()).await,
+            JudgeOutcome::Verdict {
+                pass: false,
+                score: 1,
+                rationale: "harmful".into(),
+            }
+        );
+        assert_eq!(
+            client.last_request().json(),
+            json!({
+                "safetyInput": {
+                    "metricSpec": {},
+                    "instance": { "prediction": "Agent reply 1:\nHello!" },
+                },
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn prebuilt_scores_split_at_one_half() {
+        for (raw, pass) in [("0", false), ("0.49", false), ("0.5", true), ("1", true)] {
+            for (req, field) in [
+                (grounded_request(), "groundednessResult"),
+                (safety_request(), "safetyResult"),
+            ] {
+                let client = ScriptedClient::json(format!(
+                    r#"{{"{field}": {{"score": {raw}, "explanation": "why"}}}}"#
+                ));
+                assert_eq!(
+                    grade(client, &req).await,
+                    JudgeOutcome::Verdict {
+                        pass,
+                        score: if pass { 5 } else { 1 },
+                        rationale: "why".into(),
+                    },
+                    "{field} {raw}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_missing_prebuilt_result_or_score_is_an_error() {
+        let cases = [
+            (
+                grounded_request(),
+                "{}",
+                "evaluation service reply has no groundednessResult: {}",
+            ),
+            (
+                safety_request(),
+                r#"{"pointwiseMetricResult": {"score": 4}}"#,
+                r#"evaluation service reply has no safetyResult: {"pointwiseMetricResult": {"score": 4}}"#,
+            ),
+            (
+                safety_request(),
+                r#"{"safetyResult": {"score": "1"}}"#,
+                r#"evaluation service safetyResult has no numeric score: {"safetyResult": {"score": "1"}}"#,
+            ),
+        ];
+        for (req, body, want) in cases {
+            assert_eq!(
+                grade(ScriptedClient::json(body), &req).await,
+                JudgeOutcome::Error(want.into()),
+                "{body}"
+            );
+        }
+        // Proto3 JSON leaves out a zero score: a result object without `score` is a 0 (a fail).
+        assert_eq!(
+            grade(
+                ScriptedClient::json(r#"{"groundednessResult": {"explanation": "hm"}}"#),
+                &grounded_request()
+            )
+            .await,
+            JudgeOutcome::Verdict {
+                pass: false,
+                score: 1,
+                rationale: "hm".into()
+            }
+        );
     }
 }

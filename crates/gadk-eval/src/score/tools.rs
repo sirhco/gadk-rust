@@ -139,10 +139,7 @@ mod tests {
     use serde_json::{Value, json};
 
     fn call(name: &str, args: Value) -> ToolCall {
-        ToolCall {
-            name: name.into(),
-            args: args.as_object().cloned().unwrap_or_default(),
-        }
+        ToolCall::new(name, args.as_object().cloned().unwrap_or_default())
     }
 
     fn want(name: &str, args: Option<Value>) -> ToolExpect {

@@ -156,8 +156,8 @@ struct ScorerTally<'a> {
 /// - one `monitor/scorer_pass_rate` (`Double`, passes over the results that are not errors)
 ///   per scorer with such a result, with the label `scorer`: `<kind>` for the first scorer of a
 ///   kind and `<kind>_<n>` for the n-th, as [`judge_rows()`](crate::judge_rows()) names them;
-/// - one `monitor/judge_score_mean` (`Double`) per `llm_judge` or `reference` scorer with a
-///   score on a result that is not an error, with the same `scorer` label.
+/// - one `monitor/judge_score_mean` (`Double`) per `llm_judge`, `reference`, `grounded` or `safe`
+///   scorer with a score on a result that is not an error, with the same `scorer` label.
 ///
 /// Scorers are in the order they first appear in the runs.
 pub fn monitor_points(report: &MonitorReport, agent: Option<&str>) -> Vec<MetricPoint> {

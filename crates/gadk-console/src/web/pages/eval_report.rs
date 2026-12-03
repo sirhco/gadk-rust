@@ -227,10 +227,9 @@ mod tests {
         s.score = Some(2);
         s.rationale = "too terse".to_owned();
         let args = json!({"city": "Paris"}).as_object().unwrap().clone();
-        r.runs[0].run.transcript.turns[0].calls.push(ToolCall {
-            name: "weather".to_owned(),
-            args,
-        });
+        r.runs[0].run.transcript.turns[0]
+            .calls
+            .push(ToolCall::new("weather", args));
         let out = render(NAME, &r).into_string();
         assert!(out.contains(r#"<td class="mono">llm_judge</td>"#), "{out}");
         assert!(

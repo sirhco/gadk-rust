@@ -133,8 +133,8 @@ impl Guard {
     /// [`MonitorError::Store`] when the prompt or the label is missing (naming the prompt
     /// and label), when the store fails (`prompt store: …`), and when it changed
     /// since it was read (`prompt store changed since it was read (v<B>, v<R> at <p>%): …`,
-    /// nothing written); [`MonitorError::Judge`] when an `eval` check has an `llm_judge`
-    /// scorer and `judge` is `None`; the source's errors.
+    /// nothing written); [`MonitorError::Judge`] when an `eval` check has an `llm_judge`,
+    /// `grounded` or `safe` scorer and `judge` is `None`; the source's errors.
     #[allow(clippy::too_many_arguments)]
     pub async fn run(
         &self,
@@ -155,8 +155,8 @@ impl Guard {
             .await
     }
 
-    /// [`Guard::run`] with any [`JudgeBackend`] grading the `eval` checks' `llm_judge` and
-    /// `reference` scorers; the backend bounds its own calls.
+    /// [`Guard::run`] with any [`JudgeBackend`] grading the `eval` checks' `llm_judge`,
+    /// `reference`, `grounded` and `safe` scorers; the backend bounds its own calls.
     ///
     /// # Errors
     ///
@@ -174,7 +174,8 @@ impl Guard {
     ) -> Result<Option<GuardReport>, MonitorError> {
         if spec.wants_judge() && judge.is_none() {
             return Err(MonitorError::Judge(
-                "the spec has llm_judge scorers but no judge model was given".into(),
+                "the spec has llm_judge, grounded or safe scorers but no judge model was given"
+                    .into(),
             ));
         }
         let (baseline, Some(read)) = read_rollout(store, &spec.prompt, &spec.label).await? else {

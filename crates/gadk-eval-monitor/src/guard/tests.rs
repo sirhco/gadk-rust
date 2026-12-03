@@ -1105,7 +1105,7 @@ async fn eval_uses_the_judge_and_requires_one() {
         .unwrap_err();
     assert_eq!(
         err.to_string(),
-        "judge: the spec has llm_judge scorers but no judge model was given"
+        "judge: the spec has llm_judge, grounded or safe scorers but no judge model was given"
     );
     assert!(source.log().is_empty());
     let verdict = r#"{"pass": true, "score": 5, "rationale": "polite"}"#;
@@ -1625,7 +1625,7 @@ async fn run_with_backend_grades_eval_checks_through_the_backend() {
         .unwrap_err();
     assert_eq!(
         err.to_string(),
-        "judge: the spec has llm_judge scorers but no judge model was given"
+        "judge: the spec has llm_judge, grounded or safe scorers but no judge model was given"
     );
     let backend = FakeBackend::new(5);
     let report = Guard::new()

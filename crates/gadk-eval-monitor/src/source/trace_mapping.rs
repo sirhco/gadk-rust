@@ -16,11 +16,11 @@
 //!
 //! gadk's telemetry gives each agent run an `invoke_agent` span (`gen_ai.agent.name`,
 //! `gen_ai.conversation.id`, `gcp.vertex.agent.invocation_id`), each model call a
-//! `generate_content` span (`gen_ai.input.messages`, `gen_ai.output.messages` when message
-//! content is captured on spans) and each tool call an `execute_tool` span (`gen_ai.tool.name`,
-//! with arguments in `gen_ai.tool.call.arguments`, or `gcp.vertex.agent.tool_call_args` in the
-//! legacy schema). The span kind is the `gen_ai.operation.name` label. [`build_runs`] rebuilds
-//! one run per invocation:
+//! `generate_content` span (`gen_ai.input.messages`, `gen_ai.output.messages` when message content
+//! is captured on spans) and each tool call an `execute_tool` span (`gen_ai.tool.name`, with
+//! arguments in `gen_ai.tool.call.arguments`, or `gcp.vertex.agent.tool_call_args` in the legacy
+//! schema, and the result in `gen_ai.tool.call.result`, or `gcp.vertex.agent.tool_response`). The
+//! span kind is the `gen_ai.operation.name` label. [`build_runs`] rebuilds one run per invocation:
 //!
 //! - the invocation's top-level spans are its `invoke_agent` spans with no `invoke_agent`
 //!   ancestor of the same invocation (several when a workflow agent runs sub-agents side by
@@ -63,6 +63,10 @@ const OUTPUT_MESSAGES: &str = "gen_ai.output.messages";
 const TOOL_NAME: &str = "gen_ai.tool.name";
 const TOOL_ARGUMENTS: &str = "gen_ai.tool.call.arguments";
 const LEGACY_TOOL_ARGUMENTS: &str = "gcp.vertex.agent.tool_call_args";
+const TOOL_RESULT: &str = "gen_ai.tool.call.result";
+const LEGACY_TOOL_RESULT: &str = "gcp.vertex.agent.tool_response";
+/// The legacy schema's value for an unknown tool response.
+const NOT_SPECIFIED: &str = "<not specified>";
 const ERROR_TYPE: &str = "error.type";
 
 /// Why a content attribute may be missing.
@@ -350,10 +354,23 @@ fn tool_call(span: &Span, capture: bool, notes: &mut Vec<String>) -> Option<Tool
             Map::new()
         }
     };
-    Some(ToolCall {
-        name: name.to_owned(),
-        args,
+    let call = ToolCall::new(name, args);
+    Some(match tool_result(span) {
+        Some(result) => call.with_response(result),
+        None => call,
     })
+}
+
+/// The result of an `execute_tool` span: `gen_ai.tool.call.result`, else
+/// `gcp.vertex.agent.tool_response`, parsed once as JSON when it is JSON text (a JSON string stays
+/// a string) and kept as a JSON string otherwise. `None` without either label or for the legacy
+/// `<not specified>`. A result never makes the run incomplete.
+fn tool_result(span: &Span) -> Option<Value> {
+    let text = label(span, TOOL_RESULT).or_else(|| label(span, LEGACY_TOOL_RESULT))?;
+    if text == NOT_SPECIFIED {
+        return None;
+    }
+    Some(serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.to_owned())))
 }
 
 /// `error.type: <value>` from the root, else from the earliest `invoke_agent` span that has one.
@@ -537,10 +554,7 @@ mod tests {
     }
 
     fn call(name: &str, a: Value) -> ToolCall {
-        ToolCall {
-            name: name.into(),
-            args: args(a),
-        }
+        ToolCall::new(name, args(a))
     }
 
     #[test]
@@ -1236,5 +1250,48 @@ mod tests {
             agent("a2", Some("a1"), "y", "inv-1", 1),
         ]);
         assert!(build_runs(&t).is_empty());
+    }
+
+    #[test]
+    fn tool_results_come_from_the_result_labels() {
+        let result_of = |labels: &[(&str, &str)]| {
+            let mut t = tool("t1", "a1", 2, "lookup_order");
+            for (k, v) in labels {
+                t = with(t, k, v);
+            }
+            let run = only(&trace(vec![
+                agent("a1", None, "support", "inv-1", 0),
+                model("m1", "a1", 1, Some(asked(&["q"])), Some(answered(&["a"]))),
+                t,
+            ]));
+            assert!(
+                run.content_complete && run.tools_complete,
+                "{:?}",
+                run.notes
+            );
+            run.transcript.turns[0].calls[0].response.clone()
+        };
+        assert_eq!(
+            result_of(&[
+                (TOOL_RESULT, r#"{"status":"shipped"}"#),
+                (LEGACY_TOOL_RESULT, r#"{"status":"legacy"}"#),
+            ]),
+            Some(json!({"status": "shipped"}))
+        );
+        assert_eq!(
+            result_of(&[(LEGACY_TOOL_RESULT, r#"{"status":"legacy"}"#)]),
+            Some(json!({"status": "legacy"}))
+        );
+        assert_eq!(
+            result_of(&[(TOOL_RESULT, "shipped today")]),
+            Some(json!("shipped today"))
+        );
+        // A JSON string holding JSON text is decoded once: it stays a string.
+        assert_eq!(
+            result_of(&[(TOOL_RESULT, r#""{\"a\":1}""#)]),
+            Some(json!("{\"a\":1}"))
+        );
+        assert_eq!(result_of(&[(LEGACY_TOOL_RESULT, "<not specified>")]), None);
+        assert_eq!(result_of(&[]), None);
     }
 }

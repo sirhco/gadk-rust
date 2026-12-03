@@ -112,10 +112,7 @@ mod tests {
             turns: vec![TurnRecord {
                 user: "I want a refund".into(),
                 reply: "Which order?".into(),
-                calls: vec![ToolCall {
-                    name: "lookup_order".into(),
-                    args: Default::default(),
-                }],
+                calls: vec![ToolCall::new("lookup_order", Default::default())],
             }],
             ..Default::default()
         }
