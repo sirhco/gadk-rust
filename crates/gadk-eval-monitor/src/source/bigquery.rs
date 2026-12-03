@@ -736,7 +736,7 @@ mod tests {
              WHERE invocation_id IN UNNEST(@invocation_ids)\n  \
              AND timestamp >= TIMESTAMP_SUB(@from, INTERVAL 10 MINUTE)\n  \
              AND event_type IN ('USER_MESSAGE_RECEIVED', 'AGENT_RESPONSE', 'TOOL_STARTING', \
-             'AGENT_ERROR', 'INVOCATION_ERROR')\n\
+             'TOOL_COMPLETED', 'AGENT_ERROR', 'INVOCATION_ERROR')\n\
              ORDER BY invocation_id, timestamp, event_id"
         );
         assert_eq!(
@@ -990,7 +990,7 @@ mod tests {
              WHERE invocation_id IN UNNEST(@invocation_ids)\n  \
              AND timestamp >= TIMESTAMP_SUB(@from, INTERVAL 10 MINUTE)\n  \
              AND event_type IN ('USER_MESSAGE_RECEIVED', 'AGENT_RESPONSE', 'TOOL_STARTING', \
-             'AGENT_ERROR', 'INVOCATION_ERROR')\n\
+             'TOOL_COMPLETED', 'AGENT_ERROR', 'INVOCATION_ERROR')\n\
              ORDER BY invocation_id, timestamp, event_id"
         );
         let sql = invocations_sql("`p.d.t`", false, &none);

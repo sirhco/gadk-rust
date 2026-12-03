@@ -54,8 +54,9 @@ pub struct ProductionRun {
     pub started_at: DateTime<Utc>,
     /// The turns, tool calls and run error rebuilt from the logged events.
     pub transcript: RunTranscript,
-    /// `false` when the logged content could not be fully rebuilt (see `notes`); scorers that
-    /// read text then report an error instead of grading a partial transcript.
+    /// `false` when the logged content could not be fully rebuilt (see `notes`; notes about
+    /// `TOOL_COMPLETED` rows do not count); scorers that read text then report an error instead
+    /// of grading a partial transcript.
     pub content_complete: bool,
     /// `false` when a `TOOL_STARTING` row could not be rebuilt into a tool call (NULL, unexpected,
     /// truncated or offloaded content, or logged before the first user message; see `notes`);
