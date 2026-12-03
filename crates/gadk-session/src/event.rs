@@ -352,7 +352,7 @@ pub struct EventActions {
     pub compaction: Option<EventCompaction>,
     /// Set only on a rewind event: the invocation the session was rewound to just before. The
     /// event and every event from that invocation's first event on are hidden from the agent
-    /// (see the `rewind` module). Written by the framework only (`gadk_engine::rewind`); tool,
+    /// (see [`crate::rewind`]). Written by the framework only (`gadk_engine::rewind`); tool,
     /// callback and REST actions cannot set it.
     pub rewind_before_invocation_id: Option<String>,
 }

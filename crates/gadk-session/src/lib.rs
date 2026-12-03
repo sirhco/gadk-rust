@@ -21,6 +21,7 @@ mod event;
 mod inmemory;
 mod legacy;
 mod requested_auth;
+pub mod rewind;
 mod service;
 pub mod state_util;
 pub mod stored;
