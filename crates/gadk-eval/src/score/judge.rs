@@ -292,10 +292,10 @@ mod tests {
                 TurnRecord {
                     user: "Order 123".into(),
                     reply: "Refunds close after 30 days; here is store credit.".into(),
-                    calls: vec![crate::result::ToolCall {
-                        name: "lookup_order".into(),
-                        args: Default::default(),
-                    }],
+                    calls: vec![crate::result::ToolCall::new(
+                        "lookup_order",
+                        Default::default(),
+                    )],
                 },
             ],
             error: None,

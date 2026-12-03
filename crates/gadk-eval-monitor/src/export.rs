@@ -852,10 +852,9 @@ mod tests {
     #[test]
     fn tools_keep_names_unless_args_are_asked_for() {
         let mut r = order_run();
-        r.transcript.turns[0].calls.push(ToolCall {
-            name: "issue_credit".into(),
-            args: map(json!({"order": "7"})),
-        });
+        r.transcript.turns[0]
+            .calls
+            .push(ToolCall::new("issue_credit", map(json!({"order": "7"}))));
         let up = || ctx(vec![score("thumbs", json!(true), "bool", 1)]);
         let c = run_to_case(&r, &[], &up(), &opts()).unwrap();
         match &c.case.expect[1] {

@@ -181,10 +181,7 @@ pub fn build_run(header: RunHeader, rows: &[EventRow]) -> ProductionRun {
                     Some(_) => None,
                 };
                 match (name, args) {
-                    (Some(name), Some(args)) => turn.calls.push(ToolCall {
-                        name: name.to_owned(),
-                        args,
-                    }),
+                    (Some(name), Some(args)) => turn.calls.push(ToolCall::new(name, args)),
                     _ => note("unexpected content (no `tool` string or `args` mapping)"),
                 }
             }
@@ -371,10 +368,7 @@ mod tests {
     }
 
     fn call(name: &str, args: Value) -> ToolCall {
-        ToolCall {
-            name: name.into(),
-            args: args.as_object().unwrap().clone(),
-        }
+        ToolCall::new(name, args.as_object().unwrap().clone())
     }
 
     #[test]

@@ -350,10 +350,7 @@ fn tool_call(span: &Span, capture: bool, notes: &mut Vec<String>) -> Option<Tool
             Map::new()
         }
     };
-    Some(ToolCall {
-        name: name.to_owned(),
-        args,
-    })
+    Some(ToolCall::new(name, args))
 }
 
 /// `error.type: <value>` from the root, else from the earliest `invoke_agent` span that has one.
@@ -537,10 +534,7 @@ mod tests {
     }
 
     fn call(name: &str, a: Value) -> ToolCall {
-        ToolCall {
-            name: name.into(),
-            args: args(a),
-        }
+        ToolCall::new(name, args(a))
     }
 
     #[test]

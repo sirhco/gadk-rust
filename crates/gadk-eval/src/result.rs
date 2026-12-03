@@ -17,13 +17,36 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-/// A function call the agent made.
+/// A function call the agent made, with its result when the source recorded one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ToolCall {
     /// The tool name.
     pub name: String,
     /// The call arguments.
     pub args: Map<String, Value>,
+    /// The tool's result: the function response of an eval run (a JSON object), the
+    /// `content.result` of a `TOOL_COMPLETED` row, or the result label of a Cloud Trace span.
+    /// `None` when the source has no result for the call; left out of JSON when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response: Option<Value>,
+}
+
+impl ToolCall {
+    /// A call of `name` with `args` and no recorded result.
+    pub fn new(name: impl Into<String>, args: Map<String, Value>) -> Self {
+        ToolCall {
+            name: name.into(),
+            args,
+            response: None,
+        }
+    }
+
+    /// This call with `response` as its result.
+    pub fn with_response(mut self, response: Value) -> Self {
+        self.response = Some(response);
+        self
+    }
 }
 
 /// One user turn and the agent's answer to it.
@@ -144,6 +167,7 @@ pub(crate) fn excerpt(s: &str, max: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn turn(reply: &str, calls: &[&str]) -> TurnRecord {
         TurnRecord {
@@ -151,10 +175,7 @@ mod tests {
             reply: reply.into(),
             calls: calls
                 .iter()
-                .map(|n| ToolCall {
-                    name: (*n).into(),
-                    args: Map::new(),
-                })
+                .map(|n| ToolCall::new(*n, Map::new()))
                 .collect(),
         }
     }
@@ -206,5 +227,25 @@ mod tests {
         let stored: RunTranscript =
             serde_json::from_str(r#"{"turns": [], "error": null}"#).unwrap();
         assert_eq!(stored.simulation_end, None);
+    }
+
+    #[test]
+    fn tool_call_response_round_trips_and_old_json_reads_as_none() {
+        let mut args = Map::new();
+        args.insert("id".into(), json!(7));
+        let call = ToolCall::new("t", args).with_response(json!({"ok": 1}));
+        let v = serde_json::to_value(&call).unwrap();
+        assert_eq!(
+            v,
+            json!({"name": "t", "args": {"id": 7}, "response": {"ok": 1}})
+        );
+        assert_eq!(serde_json::from_value::<ToolCall>(v).unwrap(), call);
+        let old: ToolCall = serde_json::from_str(r#"{"name":"t","args":{}}"#).unwrap();
+        assert_eq!(old, ToolCall::new("t", Map::new()));
+        assert_eq!(old.response, None);
+        assert_eq!(
+            serde_json::to_value(&old).unwrap(),
+            json!({"name": "t", "args": {}})
+        );
     }
 }
