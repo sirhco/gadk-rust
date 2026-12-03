@@ -936,7 +936,8 @@ mod tests {
         )
     }
 
-    /// The prebuilt metrics are sent without `autoraterConfig`: the service rejects a judge model for them (live-checked).
+    /// The prebuilt metrics are sent without `autoraterConfig`: the service rejects a judge model
+    /// for them (live-checked).
     #[tokio::test]
     async fn grounded_and_safety_use_the_prebuilt_metrics() {
         let client = ScriptedClient::json(
