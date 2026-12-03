@@ -330,3 +330,33 @@ async fn test_tool_node_drops_tool_supplied_compaction() {
         );
     }
 }
+
+#[tokio::test]
+async fn test_tool_node_drops_tool_supplied_rewind_marker() {
+    let my_tool: Arc<dyn Tool> = FunctionTool::new(
+        FunctionToolConfig::new("rewinder", ""),
+        |ctx: Context, _i: Input| async move {
+            // The actions are reachable by any tool.
+            ctx.update_actions(|a| a.rewind_before_invocation_id = Some("inv-1".into()));
+            let mut out = Map::new();
+            out.insert("ok".into(), json!(true));
+            Ok::<_, ToolError>(out)
+        },
+    )
+    .expect("failed to create tool");
+    let node = ToolNode::new(my_tool, NodeConfig::default()).expect("node creation failed");
+    let validated = node
+        .validate_input(json!({"name": "World"}))
+        .expect("ValidateInput failed");
+    let events = drain(node.run(top_level_ctx(), validated)).await;
+    assert!(
+        !events.is_empty(),
+        "the node emitted no events, so nothing was checked"
+    );
+    for ev in events {
+        assert_eq!(
+            ev.actions.rewind_before_invocation_id, None,
+            "a tool-supplied rewind marker reached the emitted event"
+        );
+    }
+}
