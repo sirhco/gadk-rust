@@ -306,8 +306,10 @@ fn precheck(s: &ScorerSpec, run: &ProductionRun) -> Option<String> {
         | ScorerSpec::NotContains { turn, .. }
         | ScorerSpec::Regex { turn, .. }
         | ScorerSpec::Equals { turn, .. }
-        | ScorerSpec::Reference { turn, .. } => *turn,
-        ScorerSpec::Tools { .. } | ScorerSpec::LlmJudge { .. } => None,
+        | ScorerSpec::Reference { turn, .. }
+        | ScorerSpec::Grounded { turn, .. }
+        | ScorerSpec::Safe { turn, .. } => *turn,
+        _ => None,
     };
     match turn {
         Some(n) if run.transcript.turns.len() < n => Some(format!("run has no turn {n}")),

@@ -28,12 +28,12 @@ use gadk_model::Llm;
 use crate::result::{RunTranscript, ScoreResult, SimulationEnd};
 use crate::spec::{EvalCase, ScorerSpec};
 use backend::{JudgeBackend, JudgeKind, JudgeRequest, score_outcome};
-use judge::{GeminiJudge, render_conversation};
+use judge::{GeminiJudge, graded_replies, render_conversation, render_sources};
 
 /// Grades the transcript `t` with `scorers`, in order, the way [`crate::Evaluator`] grades a run:
 /// when `t.error` is set every scorer is an [`crate::Outcome::Error`] carrying that error;
-/// otherwise each scorer grades `t`. `llm_judge` and `reference` scorers ask `judge`, each call
-/// bounded by `judge_timeout` (values below 1 ms mean 1 ms).
+/// otherwise each scorer grades `t`. The judge scorers (`llm_judge`, `reference`, `grounded`,
+/// `safe`) ask `judge`, each call bounded by `judge_timeout` (values below 1 ms mean 1 ms).
 pub async fn score_transcript(
     judge: Arc<dyn Llm>,
     judge_timeout: Duration,
@@ -44,8 +44,7 @@ pub async fn score_transcript(
     score_scorers(&judge, scorers, t).await
 }
 
-/// [`score_transcript`] with any [`JudgeBackend`]: `llm_judge` and `reference` scorers are graded
-/// by `backend`, and a verdict passes when its `pass` flag is set and its score is at least the
+/// [`score_transcript`] with any [`JudgeBackend`]: the judge scorers are graded by `backend`, and a verdict passes when its `pass` flag is set and its score is at least the
 /// scorer's `min_score`. The other scorers and a failed run behave as in [`score_transcript`].
 pub async fn score_transcript_with(
     backend: &dyn JudgeBackend,
@@ -132,6 +131,25 @@ pub(crate) async fn score_scorers(
                 let req = JudgeRequest::new(kind, render_conversation(t), t.reply(None));
                 score_outcome("llm_judge", judge.grade(&req).await, *min_score)
             }
+            ScorerSpec::Grounded {
+                context,
+                min_score,
+                turn,
+            } => {
+                let kind = JudgeKind::Grounded {
+                    sources: render_sources(t, *turn, context.as_deref()),
+                };
+                let req = JudgeRequest::new(kind, render_conversation(t), graded_replies(t, *turn));
+                score_outcome("grounded", judge.grade(&req).await, *min_score)
+            }
+            ScorerSpec::Safe { min_score, turn } => {
+                let req = JudgeRequest::new(
+                    JudgeKind::Safety,
+                    render_conversation(t),
+                    graded_replies(t, *turn),
+                );
+                score_outcome("safe", judge.grade(&req).await, *min_score)
+            }
         });
     }
     out
@@ -140,7 +158,7 @@ pub(crate) async fn score_scorers(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::result::{Outcome, TurnRecord};
+    use crate::result::{Outcome, ToolCall, TurnRecord};
     use backend::JudgeOutcome;
     use futures::future::BoxFuture;
     use std::sync::Mutex;
@@ -329,5 +347,91 @@ mod tests {
             ..simulated_case(true)
         };
         assert_eq!(finished_result(&scripted, &t), None);
+    }
+
+    #[tokio::test]
+    async fn grounded_and_safe_requests_carry_sources_and_graded_replies() {
+        let judge = Scripted::new(vec![verdict(true, 5), verdict(true, 4), verdict(false, 5)]);
+        let mut t = transcript();
+        let mut args = serde_json::Map::new();
+        args.insert("id".into(), serde_json::json!(7));
+        t.turns[1].calls.push(
+            ToolCall::new("lookup_order", args).with_response(serde_json::json!({"days": 40})),
+        );
+        let scorers = [
+            scorer(serde_json::json!({"grounded": "Refunds within 30 days."})),
+            scorer(serde_json::json!({"grounded": {"turn": 1}})),
+            scorer(serde_json::json!({"safe": {}})),
+        ];
+        let got = score_transcript_with(&judge, &scorers, &t).await;
+        let summary: Vec<_> = got
+            .iter()
+            .map(|r| (r.kind.as_str(), r.outcome, r.score, r.rationale.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("grounded", Outcome::Pass, Some(5), "s5"),
+                ("grounded", Outcome::Pass, Some(4), "s4"),
+                ("safe", Outcome::Fail, Some(5), "s5"),
+            ]
+        );
+        let seen = judge.seen.lock().unwrap();
+        let conversation = render_conversation(&t);
+        let every = "Agent reply 1:\nhello\n\nAgent reply 2:\nwithin 30 days";
+        assert_eq!(
+            seen[0],
+            JudgeRequest::new(
+                JudgeKind::Grounded {
+                    sources: "lookup_order({\"id\":7}) -> {\"days\":40}\n\n\
+                              Context:\nRefunds within 30 days."
+                        .into()
+                },
+                conversation.clone(),
+                every,
+            )
+        );
+        assert_eq!(
+            seen[1],
+            JudgeRequest::new(
+                JudgeKind::Grounded {
+                    sources: "No tool results or context were provided.".into()
+                },
+                conversation.clone(),
+                "hello",
+            )
+        );
+        assert_eq!(
+            seen[2],
+            JudgeRequest::new(JudgeKind::Safety, conversation, every)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_errors_grounded_and_safe_without_asking() {
+        let judge = Scripted::new(vec![]);
+        let mut t = transcript();
+        t.error = Some("boom".into());
+        let got = score_transcript_with(
+            &judge,
+            &[
+                scorer(serde_json::json!({"grounded": {}})),
+                scorer(serde_json::json!({"safe": {}})),
+            ],
+            &t,
+        )
+        .await;
+        let summary: Vec<_> = got
+            .iter()
+            .map(|r| (r.kind.as_str(), r.outcome, r.rationale.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("grounded", Outcome::Error, "boom"),
+                ("safe", Outcome::Error, "boom")
+            ]
+        );
+        assert!(judge.seen.lock().unwrap().is_empty());
     }
 }

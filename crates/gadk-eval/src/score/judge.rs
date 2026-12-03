@@ -307,6 +307,21 @@ pub fn render_sources(t: &RunTranscript, turn: Option<usize>, context: Option<&s
     }
 }
 
+/// The replies a `grounded` or `safe` judge grades: the reply of turn `n` for `Some(n)` (`""`
+/// past the last turn), else every turn's reply as `Agent reply <i>:` and the reply on the next
+/// line (`i` from 1), separated by a blank line.
+pub(crate) fn graded_replies(t: &RunTranscript, turn: Option<usize>) -> String {
+    if turn.is_some() {
+        return t.reply(turn).to_owned();
+    }
+    t.turns
+        .iter()
+        .enumerate()
+        .map(|(i, r)| format!("Agent reply {}:\n{}", i + 1, r.reply))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 /// Parses a verdict from the whole reply, else the first ```json (or ```) fenced block, else the
 /// first JSON object in the text. `None` when none of them is a valid verdict.
 pub(crate) fn parse_verdict(text: &str) -> Option<Verdict> {
@@ -759,5 +774,17 @@ mod tests {
             );
             assert_eq!(prompt_of(&model, 0), judge_prompt(req));
         }
+    }
+
+    #[test]
+    fn graded_replies_are_one_turn_or_every_turn() {
+        let t = transcript();
+        assert_eq!(graded_replies(&t, Some(1)), "Which order?");
+        assert_eq!(graded_replies(&t, Some(3)), "");
+        assert_eq!(
+            graded_replies(&t, None),
+            "Agent reply 1:\nWhich order?\n\n\
+             Agent reply 2:\nRefunds close after 30 days; here is store credit."
+        );
     }
 }

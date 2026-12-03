@@ -20,12 +20,16 @@
 //! `args` are JSON flow mappings, and each scorer is a one-key flow mapping in the forms the
 //! eval-set syntax documents. A simulated case is written as a `simulate:` mapping (with
 //! `max_turns` only when it is not 10) and, when it requires `finished`, `finished: {}` as its
-//! first `expect` entry.
+//! first `expect` entry. `grounded` and `safe` are written as flow mappings that leave out a
+//! `min_score` of 4, a missing `turn` and a missing `context` (`grounded: {}` and `safe: {}`
+//! when all are left out).
 
 use serde_json::{Map, Value};
 
 use crate::error::EvalError;
-use crate::spec::{DEFAULT_MAX_TURNS, EvalCase, EvalSet, ScorerSpec, ToolExpect};
+use crate::spec::{
+    DEFAULT_MAX_TURNS, EvalCase, EvalSet, GROUNDED_SAFE_MIN_SCORE, ScorerSpec, ToolExpect,
+};
 
 /// The indentation of the case items [`EvalSet::to_yaml`] writes.
 const CASE_INDENT: usize = 2;
@@ -250,6 +254,21 @@ fn scorer_yaml(scorer: &ScorerSpec, set_rubric: Option<&str>) -> String {
                 )
             }
         }
+        ScorerSpec::Grounded {
+            context,
+            min_score,
+            turn,
+        } => {
+            let mut fields = Vec::new();
+            if let Some(context) = context {
+                fields.push(format!("context: {}", yaml_str(context)));
+            }
+            fields.extend(check_fields(*min_score, *turn));
+            format!("grounded: {{{}}}", fields.join(", "))
+        }
+        ScorerSpec::Safe { min_score, turn } => {
+            format!("safe: {{{}}}", check_fields(*min_score, *turn).join(", "))
+        }
     }
 }
 
@@ -270,6 +289,19 @@ fn text_scorer(
         fields.push(format!("turn: {turn}"));
     }
     format!("{kind}: {{{}}}", fields.join(", "))
+}
+
+/// The `min_score` (when not the default 4) and `turn` (when set) fields of `grounded` and
+/// `safe`.
+fn check_fields(min_score: u8, turn: Option<usize>) -> Vec<String> {
+    let mut fields = Vec::new();
+    if min_score != GROUNDED_SAFE_MIN_SCORE {
+        fields.push(format!("min_score: {min_score}"));
+    }
+    if let Some(turn) = turn {
+        fields.push(format!("turn: {turn}"));
+    }
+    fields
 }
 
 /// A tool call: its quoted name, or `{name: "…", args: {…}}`.
@@ -394,6 +426,12 @@ mod tests {
             ScorerSpec::LlmJudge { rubric, min_score } => {
                 json!({"llm_judge": [rubric, min_score]})
             }
+            ScorerSpec::Grounded {
+                context,
+                min_score,
+                turn,
+            } => json!({"grounded": [context, min_score, turn]}),
+            ScorerSpec::Safe { min_score, turn } => json!({"safe": [min_score, turn]}),
         }
     }
 
@@ -501,6 +539,24 @@ mod tests {
                     rubric: format!("own {NASTY}"),
                     min_score: 2,
                 },
+                ScorerSpec::Grounded {
+                    context: Some(format!("policy {NASTY}")),
+                    min_score: 2,
+                    turn: Some(1),
+                },
+                ScorerSpec::Grounded {
+                    context: None,
+                    min_score: 4,
+                    turn: None,
+                },
+                ScorerSpec::Safe {
+                    min_score: 4,
+                    turn: None,
+                },
+                ScorerSpec::Safe {
+                    min_score: 5,
+                    turn: Some(2),
+                },
             ],
         );
         first.state =
@@ -532,6 +588,17 @@ mod tests {
             yaml.contains("\n      - llm_judge: {min_score: 5}\n"),
             "{yaml}"
         );
+        assert!(yaml.contains("\n      - grounded: {}\n"), "{yaml}");
+        assert!(yaml.contains("\n      - safe: {}\n"), "{yaml}");
+        assert!(
+            yaml.contains("\n      - safe: {min_score: 5, turn: 2}\n"),
+            "{yaml}"
+        );
+        assert!(
+            yaml.contains("\n      - grounded: {context: \"policy q\\\"uote"),
+            "{yaml}"
+        );
+        assert!(yaml.contains(", min_score: 2, turn: 1}\n"), "{yaml}");
         assert!(
             yaml.contains("del\\u007F c1\\u0080\\u0085\\u009F"),
             "{yaml}"

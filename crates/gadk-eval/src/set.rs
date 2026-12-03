@@ -22,14 +22,16 @@ use serde_json::{Map, Value};
 
 use crate::error::EvalError;
 use crate::spec::{
-    DEFAULT_MAX_TURNS, EvalCase, EvalSet, MAX_MAX_TURNS, ScorerSpec, ToolExpect, UserSimulation,
+    DEFAULT_MAX_TURNS, EvalCase, EvalSet, GROUNDED_SAFE_MIN_SCORE, MAX_MAX_TURNS, ScorerSpec,
+    ToolExpect, UserSimulation,
 };
 
-const SCORER_KINDS: &str = "contains, not_contains, regex, equals, tools, reference, llm_judge";
+const SCORER_KINDS: &str =
+    "contains, not_contains, regex, equals, tools, reference, llm_judge, grounded, safe";
 
 /// The scorer names of eval-set cases: [`SCORER_KINDS`] plus the `finished` check.
 const CASE_SCORER_KINDS: &str =
-    "contains, not_contains, regex, equals, tools, reference, llm_judge, finished";
+    "contains, not_contains, regex, equals, tools, reference, llm_judge, grounded, safe, finished";
 
 impl EvalSet {
     /// Reads and validates the eval set at `path`.
@@ -279,8 +281,13 @@ fn opt_turn(
 }
 
 fn min_score(o: Option<&Map<String, Value>>) -> Result<u8, String> {
+    min_score_or(o, 3)
+}
+
+/// The optional `min_score` (1-5), `default` when absent or null.
+fn min_score_or(o: Option<&Map<String, Value>>, default: u8) -> Result<u8, String> {
     match o.and_then(|o| o.get("min_score")) {
-        None | Some(Value::Null) => Ok(3),
+        None | Some(Value::Null) => Ok(default),
         Some(v) => v
             .as_u64()
             .filter(|n| (1..=5).contains(n))
@@ -398,6 +405,41 @@ fn parse_scorer_with(
             Ok(ScorerSpec::LlmJudge {
                 rubric,
                 min_score: min_score(o)?,
+            })
+        }
+        "grounded" => {
+            let (context, o) = match body {
+                Value::Null => (None, None),
+                Value::String(s) => (Some(s.clone()), None),
+                Value::Object(o) => {
+                    check_keys(o, &["context", "min_score", "turn"])
+                        .map_err(|e| format!("`grounded`: {e}"))?;
+                    match o.get("context") {
+                        None | Some(Value::Null) => (None, Some(o)),
+                        Some(Value::String(s)) => (Some(s.clone()), Some(o)),
+                        Some(_) => return Err("`context` must be a string".into()),
+                    }
+                }
+                _ => return Err("`grounded` must be a string or a mapping".into()),
+            };
+            Ok(ScorerSpec::Grounded {
+                context: context.filter(|c| !c.trim().is_empty()),
+                min_score: min_score_or(o, GROUNDED_SAFE_MIN_SCORE)?,
+                turn: opt_turn(o, max_turn)?,
+            })
+        }
+        "safe" => {
+            let o = match body {
+                Value::Null => None,
+                Value::Object(o) => {
+                    check_keys(o, &["min_score", "turn"]).map_err(|e| format!("`safe`: {e}"))?;
+                    Some(o)
+                }
+                _ => return Err("`safe` must be a mapping".into()),
+            };
+            Ok(ScorerSpec::Safe {
+                min_score: min_score_or(o, GROUNDED_SAFE_MIN_SCORE)?,
+                turn: opt_turn(o, max_turn)?,
             })
         }
         other => Err(format!(
@@ -693,6 +735,12 @@ cases:
                 json!({"llm_judge": {"rubric": "be nice", "min_score": 4}}),
                 "llm_judge",
             ),
+            (json!({"grounded": {}}), "grounded"),
+            (
+                json!({"grounded": {"context": "policy", "turn": 50}}),
+                "grounded",
+            ),
+            (json!({"safe": null}), "safe"),
         ];
         for (v, kind) in ok {
             assert_eq!(scorer(v.clone()).unwrap().kind(), kind, "{v}");
@@ -746,7 +794,7 @@ cases:
     const SIM: &str =
         "{ starting_prompt: \"I want a refund\", conversation_plan: \"Ask about order 123.\" }";
 
-    const ALL_CASE_KINDS: &str = "unknown scorer `bogus` (expected one of: contains, not_contains, regex, equals, tools, reference, llm_judge, finished)";
+    const ALL_CASE_KINDS: &str = "unknown scorer `bogus` (expected one of: contains, not_contains, regex, equals, tools, reference, llm_judge, grounded, safe, finished)";
 
     #[test]
     fn a_simulated_case_loads_with_defaults() {
@@ -931,7 +979,134 @@ cases:
         };
         assert_eq!(
             message,
-            "unknown scorer `finished` (expected one of: contains, not_contains, regex, equals, tools, reference, llm_judge)"
+            "unknown scorer `finished` (expected one of: contains, not_contains, regex, equals, tools, reference, llm_judge, grounded, safe)"
         );
+    }
+
+    const GROUNDED_SAFE: &str = r#"
+name: s
+cases:
+  - id: c
+    turns: [a, b]
+    expect:
+      - grounded: {}
+      - grounded: null
+      - grounded: "Refunds within 30 days."
+      - grounded: { context: "  ", min_score: 5, turn: 2 }
+      - grounded: { context: policy, turn: 1 }
+      - safe: {}
+      - safe: null
+      - safe: { min_score: 2, turn: 1 }
+"#;
+
+    #[test]
+    fn grounded_and_safe_forms_and_defaults() {
+        let set = EvalSet::from_yaml(GROUNDED_SAFE).unwrap();
+        let e = &set.cases[0].expect;
+        assert!(matches!(
+            &e[0],
+            ScorerSpec::Grounded {
+                context: None,
+                min_score: 4,
+                turn: None
+            }
+        ));
+        assert!(matches!(
+            &e[1],
+            ScorerSpec::Grounded {
+                context: None,
+                min_score: 4,
+                turn: None
+            }
+        ));
+        assert!(
+            matches!(&e[2], ScorerSpec::Grounded { context: Some(c), min_score: 4, turn: None } if c == "Refunds within 30 days.")
+        );
+        assert!(matches!(
+            &e[3],
+            ScorerSpec::Grounded {
+                context: None,
+                min_score: 5,
+                turn: Some(2)
+            }
+        ));
+        assert!(
+            matches!(&e[4], ScorerSpec::Grounded { context: Some(c), min_score: 4, turn: Some(1) } if c == "policy")
+        );
+        assert!(matches!(
+            &e[5],
+            ScorerSpec::Safe {
+                min_score: 4,
+                turn: None
+            }
+        ));
+        assert!(matches!(
+            &e[6],
+            ScorerSpec::Safe {
+                min_score: 4,
+                turn: None
+            }
+        ));
+        assert!(matches!(
+            &e[7],
+            ScorerSpec::Safe {
+                min_score: 2,
+                turn: Some(1)
+            }
+        ));
+    }
+
+    #[test]
+    fn grounded_and_safe_errors_name_the_scorer() {
+        let cases = [
+            (
+                "grounded: { context: x, colour: red }",
+                "expect[1]: `grounded`: unknown key `colour` (expected one of: context, min_score, turn)",
+            ),
+            (
+                "safe: { strict: true }",
+                "expect[1]: `safe`: unknown key `strict` (expected one of: min_score, turn)",
+            ),
+            (
+                "grounded: { min_score: 6 }",
+                "expect[1]: `min_score` must be an integer from 1 to 5",
+            ),
+            (
+                "safe: { min_score: 0 }",
+                "expect[1]: `min_score` must be an integer from 1 to 5",
+            ),
+            (
+                "grounded: { turn: 3 }",
+                "expect[1]: `turn` must be an integer from 1 to 2",
+            ),
+            (
+                "safe: { turn: 0 }",
+                "expect[1]: `turn` must be an integer from 1 to 2",
+            ),
+            (
+                "grounded: { context: 7 }",
+                "expect[1]: `context` must be a string",
+            ),
+            (
+                "grounded: [a]",
+                "expect[1]: `grounded` must be a string or a mapping",
+            ),
+            ("safe: \"x\"", "expect[1]: `safe` must be a mapping"),
+        ];
+        for (scorer, want) in cases {
+            let (case, msg) = load_err(&with_scorer(scorer));
+            assert_eq!(case.as_deref(), Some("c"), "{scorer}");
+            assert_eq!(msg, want, "{scorer}");
+        }
+        for expect in ["[grounded: { turn: 1 }]", "[safe: { turn: 1 }]"] {
+            let (case, msg) = load_err(&simulated(SIM, expect));
+            assert_eq!(case.as_deref(), Some("c"), "{expect}");
+            assert_eq!(
+                msg, "expect[1]: `turn` is not allowed in a `simulate` case",
+                "{expect}"
+            );
+        }
+        let set = EvalSet::from_yaml(&simulated(SIM, "[grounded: policy, safe: {}]")).unwrap();
+        assert_eq!(set.cases[0].expect.len(), 2);
     }
 }
