@@ -17,7 +17,10 @@
 
 use std::collections::HashMap;
 
-use gadk_eval::{JudgeKind, JudgeOutcome, JudgeRequest, judge_prompt, parse_judge_reply};
+use gadk_eval::{
+    JudgeKind, JudgeOutcome, JudgeRequest, RunTranscript, ToolCall, TurnRecord, judge_prompt,
+    parse_judge_reply, render_sources,
+};
 
 fn rubric(text: &str) -> JudgeRequest {
     JudgeRequest::new(
@@ -57,5 +60,25 @@ fn requests_are_map_keys() {
     assert_eq!(
         outcomes[&rubric("Polite")],
         JudgeOutcome::Error("second".into())
+    );
+}
+
+#[test]
+fn render_sources_is_at_the_crate_root() {
+    let mut args = serde_json::Map::new();
+    args.insert("id".into(), serde_json::json!(7));
+    let t = RunTranscript {
+        turns: vec![TurnRecord {
+            user: "How old is order 7?".into(),
+            reply: "40 days.".into(),
+            calls: vec![
+                ToolCall::new("lookup_order", args).with_response(serde_json::json!({"days": 40})),
+            ],
+        }],
+        ..Default::default()
+    };
+    assert_eq!(
+        render_sources(&t, None, Some("Refunds within 30 days.")),
+        "lookup_order({\"id\":7}) -> {\"days\":40}\n\nContext:\nRefunds within 30 days."
     );
 }

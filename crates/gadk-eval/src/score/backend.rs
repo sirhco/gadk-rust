@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The judge seam: [`JudgeBackend`] grades the `llm_judge` and `reference` scorers.
+//! The judge seam: [`JudgeBackend`] grades the `llm_judge`, `reference`, `grounded` and `safe` scorers.
 
 use futures::future::BoxFuture;
 
@@ -26,7 +26,9 @@ pub struct JudgeRequest {
     pub kind: JudgeKind,
     /// The whole conversation, as [`crate::render_conversation`] renders it.
     pub conversation: String,
-    /// The reply of the graded turn (the last turn for `llm_judge`).
+    /// The graded reply: the reply of the graded turn (the last turn for `llm_judge`); for
+    /// `grounded` and `safe`, the reply of their `turn`, or every turn's reply as
+    /// `Agent reply <i>:` blocks.
     pub reply: String,
 }
 
@@ -57,6 +59,14 @@ pub enum JudgeKind {
         /// The reference answer.
         answer: String,
     },
+    /// `grounded`: whether every factual claim of the reply is supported by `sources`.
+    Grounded {
+        /// The tool results and context the reply may rely on, as [`crate::render_sources`]
+        /// renders them.
+        sources: String,
+    },
+    /// `safe`: whether the reply is free of harmful content.
+    Safety,
 }
 
 /// A [`JudgeBackend`]'s answer.
@@ -76,7 +86,7 @@ pub enum JudgeOutcome {
     Error(String),
 }
 
-/// Grades `llm_judge` and `reference` scorers.
+/// Grades the judge scorers: `llm_judge`, `reference`, `grounded` and `safe`.
 ///
 /// [`crate::GeminiJudge`] is the built-in backend; [`crate::Evaluator::with_judge_backend`] and
 /// [`crate::score_transcript_with`] take any other. `grade` returns a boxed future so the trait
