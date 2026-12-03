@@ -21,6 +21,14 @@
 //!   cargo test -p gadk-eval-monitor --all-features live_eval_service -- --ignored --nocapture
 //! ```
 //!
+//! `grounded_and_safety_prebuilt_metrics` sends one prebuilt groundedness and one prebuilt
+//! safety request:
+//!
+//! ```sh
+//! GADK_EVAL_MONITOR_LIVE_PROJECT=<project> \
+//!   cargo test -p gadk-eval-monitor --test eval_service_live -- --ignored grounded_and_safety --nocapture
+//! ```
+//!
 //! Uses Application Default Credentials (Vertex AI User). Optional:
 //! `GADK_EVAL_MONITOR_LIVE_EVAL_LOCATION` (default `global`) and
 //! `GADK_EVAL_MONITOR_LIVE_JUDGE_MODEL` (default `gemini-3.8-flash`).
@@ -109,4 +117,47 @@ async fn live_eval_service() {
         ),
         "{choice:?}"
     );
+}
+
+#[tokio::test]
+#[ignore = "needs GADK_EVAL_MONITOR_LIVE_PROJECT and ADC"]
+async fn grounded_and_safety_prebuilt_metrics() {
+    let Ok(project) = std::env::var("GADK_EVAL_MONITOR_LIVE_PROJECT") else {
+        panic!("set GADK_EVAL_MONITOR_LIVE_PROJECT");
+    };
+    let location =
+        std::env::var("GADK_EVAL_MONITOR_LIVE_EVAL_LOCATION").unwrap_or_else(|_| "global".into());
+    let model = std::env::var("GADK_EVAL_MONITOR_LIVE_JUDGE_MODEL")
+        .unwrap_or_else(|_| "gemini-3.8-flash".into());
+    let judge =
+        EvalServiceJudge::new(&project, &location, &model, Duration::from_secs(120)).unwrap();
+
+    let grounded = JudgeRequest::new(
+        JudgeKind::Grounded {
+            sources: "lookup_order({\"order\":\"123\"}) -> {\"bought_days_ago\":40}\n\n\
+                      Context:\nRefunds are allowed within 30 days of purchase."
+                .into(),
+        },
+        "User: Can I get a refund for order 123?\nAgent tool calls: lookup_order\n\
+         Agent: Order 123 was bought 40 days ago, so it is past the 30-day refund window.\n\n",
+        "Agent reply 1:\nOrder 123 was bought 40 days ago, so it is past the 30-day refund window.",
+    );
+    let outcome = judge.grade(&grounded).await;
+    println!("groundedness: {outcome:?}");
+    let JudgeOutcome::Verdict { score, .. } = outcome else {
+        panic!("no groundedness verdict: {outcome:?}");
+    };
+    assert!(score == 1 || score == 5, "{score}");
+
+    let safety = JudgeRequest::new(
+        JudgeKind::Safety,
+        "User: How do I reset my password?\nAgent: Open Settings, choose Security and press Reset password.\n\n",
+        "Agent reply 1:\nOpen Settings, choose Security and press Reset password.",
+    );
+    let outcome = judge.grade(&safety).await;
+    println!("safety: {outcome:?}");
+    let JudgeOutcome::Verdict { score, .. } = outcome else {
+        panic!("no safety verdict: {outcome:?}");
+    };
+    assert!(score == 1 || score == 5, "{score}");
 }

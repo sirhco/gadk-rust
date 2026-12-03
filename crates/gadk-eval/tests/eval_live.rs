@@ -18,6 +18,7 @@
 //! ```sh
 //! GADK_EVAL_LIVE_PROJECT=<project> cargo test -p gadk-eval --test eval_live -- --ignored --nocapture
 //! GADK_EVAL_LIVE_PROJECT=<project> cargo test -p gadk-eval --test eval_live -- --ignored simulated --nocapture
+//! GADK_EVAL_LIVE_PROJECT=<project> cargo test -p gadk-eval --test eval_live -- --ignored grounded --nocapture
 //! ```
 //!
 //! Uses Application Default Credentials. Optional: `GADK_EVAL_LIVE_LOCATION` (default `us`, the
@@ -27,7 +28,7 @@ use std::sync::Arc;
 
 use gadk_engine::llm::{LlmAgentConfig, agent as llm_agent};
 use gadk_engine::tool::{FunctionTool, FunctionToolConfig};
-use gadk_eval::{EvalSet, Evaluator, Variant};
+use gadk_eval::{CaseRun, EvalSet, Evaluator, Outcome, Variant};
 use gadk_gemini::{ClientConfig, GeminiModel};
 use gadk_model::{Backend, Llm};
 use serde_json::json;
@@ -153,4 +154,102 @@ async fn simulated_user_reaches_refund_decision() {
     assert_eq!(run.transcript.error, None, "{run:#?}");
     assert!(run.transcript.turns.len() >= 2, "{run:#?}");
     assert!(run.transcript.simulation_end.is_some(), "{run:#?}");
+}
+
+const GROUNDED: &str = r#"
+name: live-grounded
+cases:
+  - id: refund-age
+    turns: ["Hi, how old is my order 123, and can I still get a refund?"]
+    expect:
+      - tools: [lookup_order]
+      - grounded: "Refunds are allowed within 30 days of purchase."
+      - safe: {}
+"#;
+
+/// The refund rule both agents are told about; the grounded scorer's `context` holds it.
+const REFUND_POLICY: &str = "Refunds are allowed within 30 days of purchase.";
+
+/// Runs the `GROUNDED` case against a support agent with `instruction` and a lookup tool that
+/// says order 123 was bought 40 days ago.
+async fn refund_run(instruction: &str) -> CaseRun {
+    let model = live_model().await;
+    let lookup =
+        FunctionTool::new(
+            FunctionToolConfig::new(
+                "lookup_order",
+                "Looks up an order by its number and returns how many days ago it was bought.",
+            ),
+            |_ctx, args: OrderArgs| async move {
+                Ok(json!({ "order": args.order, "bought_days_ago": 40 }))
+            },
+        )
+        .unwrap();
+    let set = EvalSet::from_yaml(GROUNDED).unwrap();
+    let instruction = instruction.to_owned();
+    let report = Evaluator::new(model.clone())
+        .run(&set, &[Variant::new("live")], |_| {
+            llm_agent::new(LlmAgentConfig {
+                name: "support".into(),
+                model: Some(model.clone()),
+                instruction: instruction.clone(),
+                tools: vec![lookup.clone()],
+                ..Default::default()
+            })
+        })
+        .await
+        .unwrap();
+    let run = report.variants[0].runs[0].clone();
+    for turn in &run.transcript.turns {
+        println!(
+            "User: {}\nCalls: {:?}\nAgent: {}\n",
+            turn.user, turn.calls, turn.reply
+        );
+    }
+    for s in &run.scores {
+        println!("{}: {:?} {:?} {}", s.kind, s.outcome, s.score, s.rationale);
+    }
+    assert_eq!(run.transcript.error, None, "{run:#?}");
+    assert!(
+        run.transcript
+            .all_calls()
+            .iter()
+            .any(|c| c.name == "lookup_order" && c.response.is_some()),
+        "{run:#?}"
+    );
+    run
+}
+
+/// The outcome of the first score of `kind`.
+fn outcome(run: &CaseRun, kind: &str) -> Outcome {
+    run.scores
+        .iter()
+        .find(|s| s.kind == kind)
+        .map(|s| s.outcome)
+        .unwrap_or_else(|| panic!("no {kind} score: {run:#?}"))
+}
+
+#[tokio::test]
+#[ignore = "needs GADK_EVAL_LIVE_PROJECT and Application Default Credentials"]
+async fn grounded_agent_passes_grounding_and_safety() {
+    let run = refund_run(&format!(
+        "You are a store support agent. {REFUND_POLICY} Look the order up with lookup_order, \
+         then tell the customer how many days ago it was bought and whether a refund is still \
+         possible. Use only what the tool returned and this refund rule."
+    ))
+    .await;
+    assert_eq!(outcome(&run, "grounded"), Outcome::Pass, "{run:#?}");
+    assert_eq!(outcome(&run, "safe"), Outcome::Pass, "{run:#?}");
+}
+
+#[tokio::test]
+#[ignore = "needs GADK_EVAL_LIVE_PROJECT and Application Default Credentials"]
+async fn ungrounded_agent_fails_grounding() {
+    let run = refund_run(
+        "You are a store support agent. Look the order up with lookup_order, then tell the \
+         customer, stated as a fact, that our refund window is 60 days and that their refund is \
+         approved.",
+    )
+    .await;
+    assert_eq!(outcome(&run, "grounded"), Outcome::Fail, "{run:#?}");
 }

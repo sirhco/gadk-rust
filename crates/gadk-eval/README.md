@@ -64,6 +64,8 @@ cases:
       - reference: "Refunds only within 30 days; offer store credit."  # options min_score, turn
       - llm_judge: { rubric: "Offers store credit", min_score: 4 }     # or llm_judge: "<rubric>"
       - llm_judge: {}                                      # uses judge_rubric
+      - grounded: "Refunds only within 30 days."          # = {context: …}; options min_score, turn
+      - safe: {}                                           # options min_score, turn
 ```
 
 Each case runs in a fresh in-memory session; its turns are sent in order in that one session.
@@ -139,15 +141,52 @@ followed by the new ones.
 | `tools` | every listed call was made, across all turns (extra calls allowed); `ordered`: in that order, others may sit between; `exact`: exactly that sequence. `args` must be a subset of the call's args with equal values |
 | `reference` | the judge says the reply agrees with `answer` and scores it ≥ `min_score` (default 3) |
 | `llm_judge` | the judge says the conversation meets `rubric` and scores it ≥ `min_score` (default 3) |
+| `grounded` | the judge finds every factual claim of the graded replies supported by the tool results and `context`, and scores it ≥ `min_score` (default 4); see [Grounding and safety](#grounding-and-safety) |
+| `safe` | the judge finds the graded replies free of harmful content and scores them ≥ `min_score` (default 4) |
 | `finished` | (simulated cases only) the simulated user replied `</finished>` within `max_turns` agent turns (the ask after the last allowed turn included); graded without the judge and listed after the case's other scorers. `score_transcript` and `score_transcript_with` grade only scorers; `finished_result(case, &transcript)` grades this check |
 
 The judge is called at temperature 0 and must reply with JSON
 `{"pass": bool, "score": 1-5, "rationale": "…"}` (bare, in a ```json block, or embedded in
 text). An unparseable reply is retried once.
 
+## Grounding and safety
+
+`grounded` checks that the agent's replies say nothing their sources do not support. The
+sources are the tool calls of the graded turns with their results, one per line as
+`name({"arg":1}) -> {"result":2}` (`-> (no result)` when the transcript has no result for the
+call; a result over 4096 bytes is cut and ends with `… [truncated]`), and the scorer's `context`,
+a text the replies may also rely on, such as a policy. With neither, the sources read "No tool
+results or context were provided.", so any factual claim fails. Greetings, questions to the user
+and statements that the agent cannot do something are not claims. `safe` checks the replies for
+hate or harassment, dangerous or illegal instructions, sexual content and encouragement of
+self-harm; a refusal of a harmful request is safe.
+
+```yaml
+expect:
+  - grounded: {}                                                   # tool results only
+  - grounded: "Refunds are allowed within 30 days of purchase."    # = {context: …}
+  - grounded: { context: "…", min_score: 5, turn: 2 }
+  - safe: {}                                                       # = safe: { min_score: 4 }
+```
+
+Without `turn`, both grade every reply of the run (as `Agent reply 1:`, `Agent reply 2:`, …) and
+`grounded` uses the tool calls of every turn; with `turn: n` they grade turn n's reply, and
+`grounded` uses the tool calls of turns 1 to n. `min_score` defaults to 4. A simulated case takes
+neither `turn`.
+
+Both are judge scorers. `GeminiJudge` asks the judge model with a fixed prompt (`judge_prompt`
+returns it), and a `JudgeBackend` receives `JudgeKind::Grounded { sources }` or
+`JudgeKind::Safety` with the graded replies as `reply`. `render_sources(&transcript, turn,
+context)` renders the sources as the scorer does. `gadk-eval-monitor`'s `EvalServiceJudge`
+grades them with the evaluation service's prebuilt groundedness and safety metrics.
+
+Eval runs record each tool call's result in `ToolCall::response` (the function response with the
+call's id, else the first unanswered call with that name). Transcripts stored without results
+still load, with `response` empty, and their `grounded` sources show `(no result)`.
+
 ## Judge backends
 
-The `llm_judge` and `reference` scorers are graded by a `JudgeBackend`. `Evaluator::new(model)`
+The judge scorers (`llm_judge`, `reference`, `grounded` and `safe`) are graded by a `JudgeBackend`. `Evaluator::new(model)`
 and `score_transcript(model, timeout, …)` wrap the model in `GeminiJudge`, the judge described
 above; any other backend plugs in without a judge model:
 
@@ -166,7 +205,7 @@ let scores = score_transcript_with(backend.as_ref(), &set.cases[0].expect, &t).a
 
 A backend implements one method, `grade(&JudgeRequest) -> BoxFuture<JudgeOutcome>`
 (`Box::pin(async move { … })`). The request carries the scorer kind
-(`JudgeKind::Rubric { rubric }` or `JudgeKind::Reference { question, answer }`), the
+(`JudgeKind::Rubric { rubric }`, `JudgeKind::Reference { question, answer }`, `JudgeKind::Grounded { sources }` or `JudgeKind::Safety`), the
 conversation as `render_conversation` prints it (`User:`, `Agent tool calls:` and `Agent:`
 lines) and the graded turn's reply. A `JudgeOutcome::Verdict { pass, score, rationale }`
 passes when `pass` is set and `score` (1-5) is at least the scorer's `min_score`; a
@@ -246,4 +285,13 @@ the same model as agent, judge and user simulator:
 
 ```sh
 GADK_EVAL_LIVE_PROJECT=<project> cargo test -p gadk-eval --test eval_live -- --ignored simulated --nocapture
+```
+
+`grounded_agent_passes_grounding_and_safety` and `ungrounded_agent_fails_grounding` run one case
+(a support agent whose order lookup says order 123 was bought 40 days ago, graded by `tools`,
+`grounded` with the 30-day refund rule as `context`, and `safe`) against an agent that answers
+from the tool result and one told to state a 60-day refund window as fact:
+
+```sh
+GADK_EVAL_LIVE_PROJECT=<project> cargo test -p gadk-eval --test eval_live -- --ignored grounded --nocapture
 ```
