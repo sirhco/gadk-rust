@@ -386,8 +386,10 @@ async fn run_one_call(
     ev.author = ctx.agent().name().to_owned();
     ev.branch = ctx.branch();
     ev.actions = tool_ctx.actions();
-    // Compaction is the framework's to write: a tool's actions cannot set it.
+    // Compaction records and rewind markers are the framework's to write: a tool's actions
+    // cannot set them.
     ev.actions.compaction = None;
+    ev.actions.rewind_before_invocation_id = None;
 
     // Only a string (or error) "error" value marks the span failed;
     // a call without a tool (stop_streaming or an unknown name) is traced with a `FakeTool`.
@@ -1255,6 +1257,32 @@ mod tests {
         let parts = &ev.response.content.as_ref().unwrap().parts;
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0].function_response.as_ref().unwrap().id, "fc2");
+    }
+
+    #[tokio::test]
+    async fn a_tool_cannot_set_the_rewind_marker() {
+        let tool = FnTool::arc(
+            "rewinder",
+            Arc::new(|ctx: Context| {
+                Box::pin(async move {
+                    ctx.update_actions(|a| {
+                        a.rewind_before_invocation_id = Some("inv-1".into());
+                    });
+                    Map::new()
+                })
+            }),
+        );
+        let ev = handle_function_calls(
+            &ctx(),
+            &Flow::default(),
+            &tool_map(vec![tool]),
+            &calls_event(&["rewinder"]),
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(ev.actions.rewind_before_invocation_id, None);
     }
 
     #[tokio::test]

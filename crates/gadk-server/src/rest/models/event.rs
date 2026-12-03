@@ -198,7 +198,8 @@ impl Event {
     /// The session event for this REST event. `actions.compaction` is deliberately dropped: a
     /// client-supplied compaction record would let it erase history and speak into the gap.
     /// `actions.requested_auth_configs` is dropped too: only a tool writes a credential
-    /// request. Fails when the timestamp is not a plausible date (see
+    /// request. A rewind marker (`actions.rewind_before_invocation_id`) is dropped as well.
+    /// Fails when the timestamp is not a plausible date (see
     /// [`timestamp_from_epoch_seconds`]).
     pub fn to_session_event(&self) -> Result<gadk_session::Event, String> {
         let timestamp = timestamp_from_epoch_seconds(self.timestamp)?;
@@ -242,6 +243,8 @@ impl Event {
             // call.
             requested_auth_configs: Default::default(),
             compaction: None,
+            // A rewind marker is written only by a rewind (`gadk_engine::rewind`).
+            rewind_before_invocation_id: None,
         };
         Ok(ev)
     }
