@@ -58,7 +58,7 @@ use serde_json::{Map, Value};
 
 use crate::error::MonitorError;
 use crate::spec::{
-    JudgeSpec, SourceSpec, check_keys, has_llm_judge, is_monitor_name, parse_bigquery, parse_judge,
+    JudgeSpec, SourceSpec, check_keys, is_monitor_name, needs_judge, parse_bigquery, parse_judge,
     parse_scorer, parse_window, required, yaml_value,
 };
 
@@ -111,7 +111,8 @@ pub struct GuardSpec {
     pub ramp: Vec<u8>,
     /// The checks, in spec order (at least one).
     pub checks: Vec<Check>,
-    /// The judge model; set exactly when an `eval` check has an `llm_judge` scorer.
+    /// The judge model; set exactly when an `eval` check has an `llm_judge`, `grounded` or `safe`
+    /// scorer.
     pub judge: Option<JudgeSpec>,
     /// Whether the `error_rate`, `feedback` and `eval` checks use anytime-valid intervals over
     /// the rollout's calls since its first call in the window (default false).
@@ -235,10 +236,11 @@ impl GuardSpec {
             .or(self.sequential.then_some(DEFAULT_SEQUENTIAL_CONFIDENCE))
     }
 
-    /// Whether an `eval` check has an `llm_judge` scorer (and so a judge model is needed).
+    /// Whether an `eval` check has an `llm_judge`, `grounded` or `safe` scorer (and so a judge
+    /// model is needed).
     pub fn wants_judge(&self) -> bool {
         self.checks.iter().any(|c| match c {
-            Check::Eval { scorers, .. } => has_llm_judge(scorers),
+            Check::Eval { scorers, .. } => needs_judge(scorers),
             _ => false,
         })
     }
@@ -346,11 +348,17 @@ fn parse(doc: &Value) -> Result<GuardSpec, String> {
         (None | Some(Value::Null), false) => None,
         (None | Some(Value::Null), true) => {
             return Err(
-                "`judge` is required when an `eval` check has an `llm_judge` scorer".into(),
+                "`judge` is required when an `eval` check has an `llm_judge`, \
+                        `grounded` or `safe` scorer"
+                    .into(),
             );
         }
         (Some(_), false) => {
-            return Err("`judge` is set but no `eval` check has an `llm_judge` scorer".into());
+            return Err(
+                "`judge` is set but no `eval` check has an `llm_judge`, `grounded` or \
+                        `safe` scorer"
+                    .into(),
+            );
         }
         (Some(v), true) => Some(parse_judge(v, "judge", spec.source.project())?),
     };
@@ -1029,7 +1037,7 @@ judge:
                 "[eval: { scorers: [contains: x, llm_judge: be nice], max_decrease: 0.1 }]"
             ),
             "monitor spec: guard spec: `judge` is required when an `eval` check has an \
-             `llm_judge` scorer"
+             `llm_judge`, `grounded` or `safe` scorer"
         );
     }
 
@@ -1037,15 +1045,15 @@ judge:
     fn rejects_a_judge_that_is_not_needed() {
         assert_eq!(
             printed(&with("judge: { model: gemini-3.8-flash }")),
-            "monitor spec: guard spec: `judge` is set but no `eval` check has an `llm_judge` \
-             scorer"
+            "monitor spec: guard spec: `judge` is set but no `eval` check has an `llm_judge`, \
+             `grounded` or `safe` scorer"
         );
         assert_eq!(
             check_error(
                 "[eval: { scorers: [contains: x], max_decrease: 0.1 }]\njudge: { model: m }"
             ),
-            "monitor spec: guard spec: `judge` is set but no `eval` check has an `llm_judge` \
-             scorer"
+            "monitor spec: guard spec: `judge` is set but no `eval` check has an `llm_judge`, \
+             `grounded` or `safe` scorer"
         );
     }
 
@@ -1381,5 +1389,20 @@ judge:
             GuardSpec::from_yaml("- a").unwrap_err().to_string(),
             "monitor spec: guard spec: the document must be a mapping"
         );
+    }
+
+    #[test]
+    fn grounded_and_safe_scorers_want_a_judge() {
+        assert_eq!(
+            check_error("[eval: { scorers: [safe: {}], max_decrease: 0.1 }]"),
+            "monitor spec: guard spec: `judge` is required when an `eval` check has an \
+             `llm_judge`, `grounded` or `safe` scorer"
+        );
+        let s = GuardSpec::from_yaml(&with(
+            "checks: [eval: { scorers: [grounded: \"Refunds within 30 days.\"], max_decrease: 0.1 }]\n\
+             judge: { model: m }",
+        ))
+        .unwrap();
+        assert!(s.wants_judge());
     }
 }

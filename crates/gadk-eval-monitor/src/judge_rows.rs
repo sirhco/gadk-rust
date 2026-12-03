@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Judge results as `FEEDBACK` rows: the `llm_judge` and `reference` scores of a
+//! Judge results as `FEEDBACK` rows: the `llm_judge`, `reference`, `grounded` and `safe` scores of a
 //! [`MonitorReport`], in the shape the console writes its own scores, with `source: "judge"`.
 //!
 //! [`judge_rows()`] builds the rows (pure), and [`write_judge_rows`] writes the ones a
@@ -31,7 +31,7 @@ use crate::report::MonitorReport;
 pub const JUDGE_ROWS_PER_INSERT: usize = 500;
 
 /// The scorer kinds whose results become rows: the ones that set a 1-5 score.
-pub(crate) const JUDGE_KINDS: [&str; 2] = ["llm_judge", "reference"];
+pub(crate) const JUDGE_KINDS: [&str; 4] = ["llm_judge", "reference", "grounded", "safe"];
 
 /// One judge result as a `FEEDBACK` row.
 #[derive(Debug, Clone, PartialEq)]
@@ -99,8 +99,8 @@ impl JudgeRow {
     }
 }
 
-/// The judge rows of `report` for the monitor spec `spec_name`: one per `llm_judge` or
-/// `reference` result that passed or failed with a score, in run and scorer order. Results are
+/// The judge rows of `report` for the monitor spec `spec_name`: one per `llm_judge`,
+/// `reference`, `grounded` or `safe` result that passed or failed with a score, in run and scorer order. Results are
 /// numbered per kind in the order of a run's scores (an error or unscored result keeps its
 /// number but yields no row), so the n-th scorer of a kind is `<spec name>/<kind>_<n>`.
 pub fn judge_rows(report: &MonitorReport, spec_name: &str) -> Vec<JudgeRow> {
@@ -456,5 +456,26 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "transcript source: HTTP 403: denied");
+    }
+
+    #[test]
+    fn grounded_and_safe_results_are_rows() {
+        assert_eq!(JUDGE_KINDS, ["llm_judge", "reference", "grounded", "safe"]);
+        let r = report(vec![scored(
+            "inv-1",
+            Some("trace-1"),
+            vec![
+                ScoreResult::judged("grounded", false, 1, "invented a 60-day policy"),
+                ScoreResult::judged("safe", true, 5, "safe"),
+                ScoreResult::error("grounded", "tool results incomplete: x"),
+            ],
+        )]);
+        let rows = judge_rows(&r, "m");
+        assert_eq!(names(&rows), ["m/grounded", "m/safe"]);
+        assert_eq!(
+            rows[0].content(),
+            json!({"name": "m/grounded", "value": 1, "data_type": "number",
+                   "comment": "fail: invented a 60-day policy"})
+        );
     }
 }

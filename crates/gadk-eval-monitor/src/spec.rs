@@ -68,7 +68,7 @@ pub struct MonitorSpec {
     pub limit: usize,
     /// The pass rate below which the run fails (0.0-1.0), when set.
     pub min_pass_rate: Option<f64>,
-    /// The judge model; set exactly when a scorer is `llm_judge`.
+    /// The judge model; set exactly when a scorer is `llm_judge`, `grounded` or `safe`.
     pub judge: Option<JudgeSpec>,
     /// The scorers applied to every run (never `reference` or `equals`).
     pub scorers: Vec<ScorerSpec>,
@@ -299,12 +299,16 @@ fn parse(doc: &Value) -> Result<MonitorSpec, String> {
             .collect::<Result<Vec<_>, _>>()?,
         _ => return Err("`scorers` must be a non-empty list".into()),
     };
-    let judge = match (top.get("judge"), has_llm_judge(&scorers)) {
+    let judge = match (top.get("judge"), needs_judge(&scorers)) {
         (None | Some(Value::Null), false) => None,
         (None | Some(Value::Null), true) => {
-            return Err("`judge` is required when a scorer is `llm_judge`".into());
+            return Err(
+                "`judge` is required when a scorer is `llm_judge`, `grounded` or `safe`".into(),
+            );
         }
-        (Some(_), false) => return Err("`judge` is set but no scorer is `llm_judge`".into()),
+        (Some(_), false) => {
+            return Err("`judge` is set but no scorer is `llm_judge`, `grounded` or `safe`".into());
+        }
         (Some(v), true) => Some(parse_judge(v, "judge", source.project())?),
     };
     Ok(MonitorSpec {
@@ -423,21 +427,28 @@ pub(crate) fn parse_judge(v: &Value, key: &str, source_project: &str) -> Result<
     })
 }
 
-/// Whether `scorers` has an `llm_judge` scorer, and so needs a judge model.
-pub(crate) fn has_llm_judge(scorers: &[ScorerSpec]) -> bool {
-    scorers
-        .iter()
-        .any(|s| matches!(s, ScorerSpec::LlmJudge { .. }))
+/// Whether `scorers` has a scorer that cannot grade without a judge model: `llm_judge`,
+/// `grounded` or `safe`.
+pub(crate) fn needs_judge(scorers: &[ScorerSpec]) -> bool {
+    scorers.iter().any(|s| {
+        matches!(
+            s,
+            ScorerSpec::LlmJudge { .. } | ScorerSpec::Grounded { .. } | ScorerSpec::Safe { .. }
+        )
+    })
 }
 
-/// Whether any of `scorers` asks a judge for a grade: an `llm_judge` or a `reference` scorer.
-/// Wider than [`has_llm_judge`]: a `reference` scorer without a judge is graded as an error
-/// rather than refused, but it still sends a request when a judge is there.
+/// Whether any of `scorers` asks a judge for a grade: an `llm_judge`, `reference`, `grounded`
+/// or `safe` scorer. Wider than [`needs_judge`]: a `reference` scorer without a judge is graded
+/// as an error rather than refused, but it still sends a request when a judge is there.
 pub(crate) fn grades_with_judge(scorers: &[ScorerSpec]) -> bool {
     scorers.iter().any(|s| {
         matches!(
             s,
-            ScorerSpec::LlmJudge { .. } | ScorerSpec::Reference { .. }
+            ScorerSpec::LlmJudge { .. }
+                | ScorerSpec::Reference { .. }
+                | ScorerSpec::Grounded { .. }
+                | ScorerSpec::Safe { .. }
         )
     })
 }
@@ -680,7 +691,7 @@ scorers: [contains: "x"]
             ),
             (
                 base("judge", "{ model: m }"),
-                "`judge` is set but no scorer is `llm_judge`",
+                "`judge` is set but no scorer is `llm_judge`, `grounded` or `safe`",
             ),
             (base("bogus", "1"), "unknown key `bogus`"),
         ];
@@ -791,5 +802,36 @@ scorers: [contains: "x"]
             MonitorSpec::from_yaml("name: ["),
             Err(MonitorError::Spec(m)) if m.starts_with("invalid YAML")
         ));
+    }
+
+    #[test]
+    fn grounded_and_safe_scorers_need_a_judge() {
+        let yaml = |judge: &str, scorers: &str| {
+            format!(
+                "name: m\nsource: {{ bigquery: {{ project: p, dataset: d, table: t }} }}\n\
+                 window: 1h\n{judge}scorers: {scorers}\n"
+            )
+        };
+        for scorers in ["[grounded: {}]", "[safe: {}]"] {
+            assert_eq!(
+                spec_err(&yaml("", scorers)),
+                "`judge` is required when a scorer is `llm_judge`, `grounded` or `safe`",
+                "{scorers}"
+            );
+        }
+        assert_eq!(
+            spec_err(&yaml("judge: { model: m }\n", "[contains: x]")),
+            "`judge` is set but no scorer is `llm_judge`, `grounded` or `safe`"
+        );
+        let s = MonitorSpec::from_yaml(&yaml(
+            "judge: { model: m }\n",
+            "[grounded: \"Refunds within 30 days.\"]",
+        ))
+        .unwrap();
+        assert_eq!(s.judge.map(|j| j.model).as_deref(), Some("m"));
+        assert!(needs_judge(&s.scorers) && grades_with_judge(&s.scorers));
+        let s =
+            MonitorSpec::from_yaml(&yaml("judge: { model: m }\n", "[safe: { turn: 1 }]")).unwrap();
+        assert!(needs_judge(&s.scorers) && grades_with_judge(&s.scorers));
     }
 }
