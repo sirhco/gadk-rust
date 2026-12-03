@@ -25,6 +25,7 @@ pub mod error;
 pub mod llm;
 pub mod planner;
 pub mod plugin;
+pub mod rewind;
 pub mod runner;
 pub mod telemetry;
 pub mod tool;
