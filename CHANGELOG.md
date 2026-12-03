@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.45] - 2026-12-03
+
 ### Added
 
 - Grounding and safety scorers.
@@ -21,10 +23,9 @@ the public API.
     source reads `gen_ai.tool.call.result` (or `gcp.vertex.agent.tool_response`), so production
     runs carry tool results. `EvalServiceJudge` grades `grounded` and `safe` with the evaluation
     service's prebuilt groundedness and safety metrics (a 0/1 score becomes 1 or 5), which use
-    the service's own judge: the request carries no judge model. Monitors
-    and guards treat both as judge scorers: they need a `judge`, `grounded` errors on runs whose
-    tool calls or results are incomplete, and `--write-scores` writes their results as
-    `FEEDBACK` rows.
+    the service's own judge: the request carries no judge model. Monitors and guards treat both
+    as judge scorers: they need a `judge`, `grounded` errors on runs whose tool calls or results
+    are incomplete, and `--write-scores` writes their results as `FEEDBACK` rows.
 
 ### Changed
 
@@ -1409,7 +1410,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.44...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.45...HEAD
+[0.5.45]: https://github.com/sirhco/gadk-rust/compare/v0.5.44...v0.5.45
 [0.5.44]: https://github.com/sirhco/gadk-rust/compare/v0.5.43...v0.5.44
 [0.5.43]: https://github.com/sirhco/gadk-rust/compare/v0.5.42...v0.5.43
 [0.5.42]: https://github.com/sirhco/gadk-rust/compare/v0.5.41...v0.5.42
