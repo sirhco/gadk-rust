@@ -17,6 +17,8 @@
 
 use std::sync::Arc;
 
+use gadk_artifact::ArtifactService;
+use gadk_engine::rewind::{RewindError, RewindRequest};
 use gadk_model::to_go_json;
 use gadk_platform::go_quote;
 use gadk_session::{
@@ -24,6 +26,7 @@ use gadk_session::{
     ListRequest, SessionService, State,
 };
 use http::{Method, StatusCode};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::handlers::{
@@ -33,28 +36,39 @@ use super::handlers::{
 use crate::authz::{self, Authorizer};
 use crate::rest::http_error::{encode_json_response, http_error};
 use crate::rest::models::{
-    CreateSessionRequest, Session, SessionId, UpdateSessionRequest, session_id_from_http_parameters,
+    CreateSessionRequest, Event, Session, SessionId, UpdateSessionRequest,
+    session_id_from_http_parameters,
 };
 use crate::rest::routing::{Request, Response, Route, controller_handler, route};
 
-/// Serves the session CRUD endpoints.
+/// Serves the session CRUD endpoints and the rewind endpoint.
 pub struct SessionsApiController {
     service: Arc<dyn SessionService>,
     authorizer: Arc<dyn Authorizer>,
+    artifact_service: Option<Arc<dyn ArtifactService>>,
 }
 
 impl SessionsApiController {
-    /// A controller over `service` (authorizer: [`authz::noop`]).
+    /// A controller over `service` (authorizer: [`authz::noop`]; no artifact service).
     pub fn new(service: Arc<dyn SessionService>) -> Self {
         Self {
             service,
             authorizer: authz::noop(),
+            artifact_service: None,
         }
     }
 
     /// This controller with `a` deciding whether the caller may act as the path's user.
     pub fn with_authorizer(mut self, a: Arc<dyn Authorizer>) -> Self {
         self.authorizer = a;
+        self
+    }
+
+    /// This controller with `a` as the artifact service a rewind restores session artifacts
+    /// with; without one, a rewind whose session artifacts changed after the rewind point
+    /// answers 500.
+    pub fn with_artifact_service(mut self, a: Option<Arc<dyn ArtifactService>>) -> Self {
+        self.artifact_service = a;
         self
     }
 
@@ -263,6 +277,45 @@ impl SessionsApiController {
         }
         encode_json_response(&sessions, StatusCode::OK)
     }
+
+    /// Rewinds the session to just before the body's `invocationId` (see
+    /// [`gadk_engine::rewind`]) and answers the appended rewind event: 200 with the event, 400
+    /// for a body that is not JSON or has no (or an empty) `invocationId`, 404 when the session
+    /// or the invocation does not exist, 409 when the invocation was already rewound, 500
+    /// otherwise.
+    pub async fn rewind_session_handler(&self, req: Request) -> Response {
+        let sid = match session_id_from_http_parameters(&path_vars(&req)) {
+            Ok(sid) => sid,
+            Err(e) => return http_error(StatusCode::BAD_REQUEST, &e),
+        };
+        if sid.id.is_empty() {
+            return http_error(StatusCode::BAD_REQUEST, "session_id parameter is required");
+        }
+        if let Some(resp) =
+            forbid_unless_can_act_as(&*self.authorizer, req.extensions(), &sid.user_id)
+        {
+            return resp;
+        }
+        let platform = request_platform(&req);
+        let body: RewindSessionRequest = match decode_optional_json_body(req.into_body()).await {
+            Ok(b) => b,
+            Err(e) => return http_error(StatusCode::BAD_REQUEST, &e),
+        };
+        if body.invocation_id.is_empty() {
+            return http_error(StatusCode::BAD_REQUEST, "invocationId is required");
+        }
+        let rewound = gadk_engine::rewind::rewind(
+            self.service.as_ref(),
+            self.artifact_service.as_deref(),
+            &platform,
+            RewindRequest::new(sid.app_name, sid.user_id, sid.id, body.invocation_id),
+        )
+        .await;
+        match rewound {
+            Ok(ev) => encode_json_response(&Event::from_session_event(&ev), StatusCode::OK),
+            Err(e) => http_error(rewind_error_status(&e), &e.to_string()),
+        }
+    }
 }
 
 /// The session-service get request for the path's session ID.
@@ -272,6 +325,23 @@ fn get_request(sid: &SessionId) -> GetRequest {
         user_id: sid.user_id.clone(),
         session_id: sid.id.clone(),
         ..Default::default()
+    }
+}
+
+/// The body of the rewind route.
+#[derive(Debug, Default, Deserialize)]
+struct RewindSessionRequest {
+    /// The invocation to rewind to just before; empty when the body has none.
+    #[serde(rename = "invocationId", default)]
+    invocation_id: String,
+}
+
+/// The status a rewind error answers with.
+fn rewind_error_status(err: &RewindError) -> StatusCode {
+    match err {
+        RewindError::SessionNotFound | RewindError::InvocationNotFound(_) => StatusCode::NOT_FOUND,
+        RewindError::AlreadyRewound(_) => StatusCode::CONFLICT,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 
@@ -331,6 +401,7 @@ fn matches_stored_value(stored: &dyn State, key: &str, value: &Value) -> bool {
 pub(crate) fn sessions_routes(c: Arc<SessionsApiController>) -> Vec<Route> {
     const SESSION: &str = "/apps/{app_name}/users/{user_id}/sessions/{session_id}";
     const SESSIONS: &str = "/apps/{app_name}/users/{user_id}/sessions";
+    const REWIND: &str = "/apps/{app_name}/users/{user_id}/sessions/{session_id}/rewind";
     vec![
         route(
             "GetSession",
@@ -367,6 +438,12 @@ pub(crate) fn sessions_routes(c: Arc<SessionsApiController>) -> Vec<Route> {
             &[Method::GET],
             SESSIONS,
             controller_handler!(c, list_sessions_handler),
+        ),
+        route(
+            "RewindSession",
+            &[Method::POST],
+            REWIND,
+            controller_handler!(c, rewind_session_handler),
         ),
     ]
 }
