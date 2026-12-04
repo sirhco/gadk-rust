@@ -52,7 +52,8 @@ pub(crate) fn graph_resume_indexes(ctx: &InvocationContext) -> Option<Vec<usize>
     if responses.is_empty() {
         return None;
     }
-    let events = ctx.session().events();
+    // A function response naming a call from a rewound turn is not matched to it.
+    let events = gadk_session::rewind::visible(&ctx.session().events());
     let agent = ctx.agent();
     let mut selected = BTreeSet::new();
     let mut in_graph = false;
@@ -83,4 +84,96 @@ fn called_from_graph(a: &Arc<dyn Agent>, author: &str, in_graph: bool) -> bool {
     a.sub_agents()
         .iter()
         .any(|sub| called_from_graph(sub, author, in_graph))
+}
+
+#[cfg(test)]
+mod rewind_tests {
+    use gadk_agent::{AgentConfig, AgentState, AgentType, InvocationContext};
+    use gadk_genai::{Content, FunctionCall, FunctionResponse, Part, ROLE_USER};
+    use gadk_model::LlmResponse;
+    use gadk_session::Event;
+
+    use super::graph_resume_indexes;
+    use crate::compaction::test_support::StaticSession;
+
+    fn authored(author: &str, invocation_id: &str) -> Event {
+        Event {
+            author: author.into(),
+            invocation_id: invocation_id.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_call_from_a_rewound_turn_does_not_pick_sub_agents() {
+        let b = gadk_agent::new_agent(AgentConfig {
+            name: "b".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let graph = gadk_agent::new_with_state(
+            AgentConfig {
+                name: "graph".into(),
+                sub_agents: vec![b],
+                ..Default::default()
+            },
+            AgentState {
+                agent_type: AgentType::WorkflowAgent,
+                config: None,
+                on_before_agent_callback_event: None,
+                live: None,
+            },
+        )
+        .unwrap();
+        let other = gadk_agent::new_agent(AgentConfig {
+            name: "other".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let seq = gadk_agent::new_agent(AgentConfig {
+            name: "seq".into(),
+            sub_agents: vec![other, graph],
+            ..Default::default()
+        })
+        .unwrap();
+        let mut call = authored("b", "inv-2");
+        call.response = LlmResponse {
+            content: Some(Content::from_parts(
+                vec![Part {
+                    function_call: Some(FunctionCall {
+                        id: "c-1".into(),
+                        name: "f".into(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }],
+                "model",
+            )),
+            ..Default::default()
+        };
+        let mut rewind = authored("user", "rw");
+        rewind.actions.rewind_before_invocation_id = Some("inv-2".into());
+        let answer = Content::from_parts(
+            vec![Part {
+                function_response: Some(FunctionResponse {
+                    id: "c-1".into(),
+                    name: "f".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ROLE_USER,
+        );
+        let ctx = |events: Vec<Event>| {
+            InvocationContext::builder()
+                .session(StaticSession::new(events))
+                .agent(seq.clone())
+                .user_content(answer.clone())
+                .build_invocation()
+        };
+        let kept = ctx(vec![authored("user", "inv-2"), call.clone()]);
+        assert_eq!(graph_resume_indexes(&kept), Some(vec![1]));
+        let rewound = ctx(vec![authored("user", "inv-2"), call, rewind]);
+        assert_eq!(graph_resume_indexes(&rewound), None);
+    }
 }

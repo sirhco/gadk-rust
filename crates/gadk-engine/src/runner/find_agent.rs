@@ -36,7 +36,8 @@ pub(crate) fn find_active_task_isolation_scope(sess: Option<&dyn Session>) -> St
     let Some(sess) = sess else {
         return String::new();
     };
-    let events = sess.events();
+    // A scope opened in a rewound turn is not active.
+    let events = gadk_session::rewind::visible(&sess.events());
     let mut finished: HashSet<String> = HashSet::new();
     for ev in events.iter().rev() {
         if ev.isolation_scope.is_empty() {
@@ -218,5 +219,25 @@ mod rewind_tests {
             let got = runner.find_agent_to_run(&*sess, msg).unwrap();
             assert_eq!(got.name(), "root", "msg = {msg:?}");
         }
+    }
+
+    #[test]
+    fn a_rewound_turn_does_not_set_the_task_isolation_scope() {
+        let mut scoped = authored("task", "inv-2");
+        scoped.isolation_scope = "task-scope".into();
+        let mut rewind = authored("user", "rw");
+        rewind.actions.rewind_before_invocation_id = Some("inv-2".into());
+        let rewound = StaticSession::new(vec![
+            authored("user", "inv-1"),
+            authored("user", "inv-2"),
+            scoped.clone(),
+            rewind,
+        ]);
+        assert_eq!(super::find_active_task_isolation_scope(Some(&*rewound)), "");
+        let kept = StaticSession::new(vec![authored("user", "inv-1"), scoped]);
+        assert_eq!(
+            super::find_active_task_isolation_scope(Some(&*kept)),
+            "task-scope"
+        );
     }
 }
