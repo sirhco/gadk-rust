@@ -23,7 +23,8 @@
 //! agent: support_bot                # optional: only runs of this root agent
 //! limit: 100                        # 1-1000, default 100: the newest runs in the window
 //! min_pass_rate: 0.9                # optional, 0.0-1.0
-//! judge:                            # required if and only if a scorer is llm_judge
+//! judge:                            # required exactly when a scorer is llm_judge, grounded
+//!                                   #   or safe
 //!   model: gemini-3.8-flash
 //!   project: my-proj                # default: the source project
 //!   location: us                    # default us (the US multi-region)
@@ -126,7 +127,8 @@ impl SourceSpec {
     }
 }
 
-/// The Gemini model on Vertex AI that grades `llm_judge` scorers.
+/// The Gemini model on Vertex AI that grades the judge scorers (`llm_judge`, `reference`,
+/// `grounded` and `safe`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JudgeSpec {
     /// The model name, for example `gemini-3.8-flash`.
