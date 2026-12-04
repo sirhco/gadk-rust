@@ -1231,6 +1231,42 @@ mod message_and_card {
             );
         }
     }
+
+    /// A turn a rewind hides is neither sent to the remote agent again nor the source of the
+    /// context ID.
+    #[tokio::test]
+    async fn rewound_turns_are_not_sent_to_the_remote_agent() {
+        let remote = "remote-agent";
+        let turn = |author: &str, text: &str, invocation_id: &str| {
+            let mut ev = event_from_parts(author, vec![Part::from_text(text)]);
+            ev.invocation_id = invocation_id.into();
+            ev
+        };
+        let mut kept_reply = turn(remote, "first answer", "inv-1");
+        kept_reply.response.custom_metadata = to_custom_metadata(&a2a::new_task_id(), "ctx-kept");
+        let mut rewound_reply = turn(remote, "second answer", "inv-2");
+        rewound_reply.response.custom_metadata =
+            to_custom_metadata(&a2a::new_task_id(), "ctx-rewound");
+        let mut rewind = event_from_parts("user", vec![]);
+        rewind.invocation_id = "rw".into();
+        rewind.actions.rewind_before_invocation_id = Some("inv-2".into());
+        let ictx = test_invocation_context(
+            remote,
+            vec![
+                turn("user", "first question", "inv-1"),
+                kept_reply,
+                turn("user", "second question", "inv-2"),
+                rewound_reply,
+                turn("user", "third question", "inv-3"),
+                rewind,
+                turn("user", "new question", "inv-4"),
+            ],
+        )
+        .await;
+        let msg = new_message(&ictx, &A2AConfig::default()).await.unwrap();
+        assert_eq!(msg.context_id.as_deref(), Some("ctx-kept"));
+        assert_eq!(texts(&msg), ["new question"]);
+    }
 }
 
 /// Tests that run the remote agent against an in-process A2A server.

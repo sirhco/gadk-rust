@@ -364,6 +364,31 @@ impl Runner {
     pub async fn close(&self) -> Result<(), AgentError> {
         self.inner.plugin_manager.close().await
     }
+
+    /// Rolls session `session_id` of `user_id` back to just before invocation `invocation_id`
+    /// with this runner's app name, session service, artifact service and platform, and returns
+    /// the appended rewind event as stored. See [`crate::rewind`] for what is restored, the
+    /// errors and the limitations.
+    pub async fn rewind(
+        &self,
+        user_id: &str,
+        session_id: &str,
+        invocation_id: &str,
+    ) -> Result<Event, crate::rewind::RewindError> {
+        let inner = &self.inner;
+        crate::rewind::rewind(
+            inner.session_service.as_ref(),
+            inner.artifact_service.as_deref(),
+            &inner.platform,
+            crate::rewind::RewindRequest::new(
+                inner.app_name.clone(),
+                user_id,
+                session_id,
+                invocation_id,
+            ),
+        )
+        .await
+    }
 }
 
 impl RunnerInner {
@@ -389,7 +414,7 @@ impl RunnerInner {
         stored: &dyn Session,
         msg: Option<&Content>,
     ) -> (Arc<dyn Agent>, String, bool) {
-        let events = stored.events();
+        let events = gadk_session::rewind::visible(&stored.events());
         if let Some(ev) = find_agent::handle_user_function_call_response(&events, msg)
             && let Some(sub) = self.root_agent.find_agent(&ev.author)
             && !self.is_in_graph_workflow(&sub)

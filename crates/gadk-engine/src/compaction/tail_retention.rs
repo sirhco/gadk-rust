@@ -82,7 +82,8 @@ pub(crate) async fn tail_retention(
         return Ok((None, Finish::noop()));
     };
 
-    let events = sess.events();
+    // Events a rewind hides are neither counted nor summarized.
+    let events = gadk_session::rewind::visible(&sess.events());
     let Some(tokens) = prompt_token_count(&events, scope, estimate) else {
         return Ok((None, Finish::noop()));
     };

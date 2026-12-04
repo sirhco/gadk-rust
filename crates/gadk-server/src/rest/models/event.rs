@@ -70,6 +70,11 @@ pub struct EventActions {
     /// it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub compaction: Option<EventCompaction>,
+    /// Set only on a rewind event: the invocation the session was rewound to just before.
+    /// Omitted from the JSON when absent; read-only over REST: [`Event::to_session_event`] drops
+    /// it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rewind_before_invocation_id: Option<String>,
 }
 
 /// The REST view of a session event. Serialization writes the fields in a fixed order with
@@ -186,6 +191,7 @@ impl Event {
                 requested_tool_confirmations: ev.actions.requested_tool_confirmations.clone(),
                 requested_auth_configs: ev.actions.requested_auth_configs.clone(),
                 compaction: ev.actions.compaction.clone(),
+                rewind_before_invocation_id: ev.actions.rewind_before_invocation_id.clone(),
             },
             output: ev.output.clone(),
             node_info: ev.node_info.clone(),
@@ -198,7 +204,8 @@ impl Event {
     /// The session event for this REST event. `actions.compaction` is deliberately dropped: a
     /// client-supplied compaction record would let it erase history and speak into the gap.
     /// `actions.requested_auth_configs` is dropped too: only a tool writes a credential
-    /// request. Fails when the timestamp is not a plausible date (see
+    /// request. A rewind marker (`actions.rewind_before_invocation_id`) is dropped as well.
+    /// Fails when the timestamp is not a plausible date (see
     /// [`timestamp_from_epoch_seconds`]).
     pub fn to_session_event(&self) -> Result<gadk_session::Event, String> {
         let timestamp = timestamp_from_epoch_seconds(self.timestamp)?;
@@ -242,6 +249,8 @@ impl Event {
             // call.
             requested_auth_configs: Default::default(),
             compaction: None,
+            // A rewind marker is written only by a rewind (`gadk_engine::rewind`).
+            rewind_before_invocation_id: None,
         };
         Ok(ev)
     }
@@ -495,5 +504,29 @@ mod tests {
             Some(BTreeMap::from([("f".into(), 2)]))
         );
         assert_eq!(ev.content.unwrap().parts[0].text, "x");
+    }
+
+    #[test]
+    fn a_rewind_marker_is_shown_but_not_accepted() {
+        let mut ev = gadk_session::Event::default();
+        ev.actions.rewind_before_invocation_id = Some("inv-2".into());
+        let rest = Event::from_session_event(&ev);
+        assert_eq!(
+            rest.actions.rewind_before_invocation_id.as_deref(),
+            Some("inv-2")
+        );
+        let v = serde_json::to_value(&rest).unwrap();
+        assert_eq!(v["actions"]["rewindBeforeInvocationId"], json!("inv-2"));
+        assert_eq!(
+            rest.to_session_event()
+                .unwrap()
+                .actions
+                .rewind_before_invocation_id,
+            None
+        );
+        let plain =
+            serde_json::to_value(Event::from_session_event(&gadk_session::Event::default()))
+                .unwrap();
+        assert!(plain["actions"].get("rewindBeforeInvocationId").is_none());
     }
 }

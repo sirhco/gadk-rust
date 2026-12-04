@@ -288,7 +288,7 @@ fn find_unresolved_task_delegations(
     let mut pending: Vec<FunctionCall> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let mut resolved: HashSet<String> = HashSet::new();
-    for ev in session.events() {
+    for ev in gadk_session::rewind::visible(&session.events()) {
         let Some(content) = ev.response.content.as_ref() else {
             continue;
         };

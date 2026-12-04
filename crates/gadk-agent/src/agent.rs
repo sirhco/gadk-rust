@@ -462,6 +462,7 @@ fn author_for_event(agent: &CustomAgent, ev: &Event) -> String {
 fn event_actions_from(a: &EventActions) -> EventActions {
     EventActions {
         compaction: None,
+        rewind_before_invocation_id: None,
         ..a.clone()
     }
 }
@@ -1092,5 +1093,34 @@ mod attempt_tests {
             })
             .await;
         assert_eq!(seen.lock()[2], ("a", Some(AttemptSite::Node)));
+    }
+}
+
+#[cfg(test)]
+mod event_actions_tests {
+    use gadk_session::{EventActions, EventCompaction, zero_time};
+
+    use super::event_actions_from;
+
+    #[test]
+    fn callback_actions_drop_the_framework_only_fields() {
+        let a = EventActions {
+            escalate: true,
+            compaction: Some(EventCompaction {
+                start_timestamp: zero_time(),
+                end_timestamp: zero_time(),
+                compacted_content: None,
+                excluded_events: Vec::new(),
+            }),
+            rewind_before_invocation_id: Some("inv-1".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            event_actions_from(&a),
+            EventActions {
+                escalate: true,
+                ..Default::default()
+            }
+        );
     }
 }

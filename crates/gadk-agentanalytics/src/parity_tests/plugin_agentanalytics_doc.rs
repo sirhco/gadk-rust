@@ -578,7 +578,7 @@ async fn test_doc_parity_hitl_input_request_from_requested_input() {
     .unwrap_or_else(|e| panic!("{e}"));
 }
 
-// parity: adapted: Go's closing reflect.TypeFor check that session.Event / EventActions define no RenderUIWidgets or RewindBeforeInvocationID field has no Rust counterpart (gadk's types have neither field); the row checks are kept
+// parity: adapted: Go's closing reflect.TypeFor check that session.Event / EventActions define no RenderUIWidgets or RewindBeforeInvocationID field has no Rust counterpart (gadk's Event has no render_ui_widgets field, and the plugin never writes rewind_before_invocation_id to a row); the row checks are kept
 #[tokio::test]
 async fn test_doc_parity_adk_node_attributes_and_omissions() {
     let tp = setup_test_plugin().await;

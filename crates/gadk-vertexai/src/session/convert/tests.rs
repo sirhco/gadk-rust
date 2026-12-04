@@ -947,6 +947,30 @@ fn plain_events_send_no_raw_event_and_always_send_event_metadata() {
     );
 }
 
+#[test]
+fn a_rewind_marker_travels_as_raw_event() {
+    let event = Event {
+        id: "evt-rw".into(),
+        author: "user".into(),
+        invocation_id: "e-rw".into(),
+        timestamp: utc(2026, 3, 4, 5, 6, 7, 0),
+        actions: EventActions {
+            rewind_before_invocation_id: Some("inv-2".into()),
+            state_delta: Some(obj(json!({"k": "v1"}))),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert!(event_needs_raw_event(&event));
+    let mut wire = event_to_session_event(&event).unwrap();
+    assert_eq!(
+        wire["rawEvent"]["actions"]["rewindBeforeInvocationId"],
+        json!("inv-2")
+    );
+    wire["name"] = json!("projects/p/locations/l/reasoningEngines/e/sessions/s/events/evt-rw");
+    assert_eq!(session_event_to_event(&wire).unwrap(), event);
+}
+
 // ---- Recorded conversations ----
 
 fn fixture(stem: &str) -> Value {

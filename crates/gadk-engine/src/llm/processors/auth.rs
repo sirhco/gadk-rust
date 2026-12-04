@@ -69,6 +69,7 @@ pub(crate) fn auth_preprocessor<'a>(
         if reveal(&*agent).is_none() {
             return Ok(Vec::new());
         }
+        // `collect_auth_batches` leaves out the events a rewind hides.
         let events = ctx.session().events();
         let batches = collect_auth_batches(agent.name(), &events);
         if batches.is_empty() {
@@ -118,8 +119,10 @@ pub(crate) fn auth_preprocessor<'a>(
 /// The credential answers in the newest user event, each with the calls it completes. Answers
 /// with no matching `adk_request_credential` call by `agent_name`, answers that do not decode,
 /// and answers whose calls were all answered after the user's response are skipped. Only the first
-/// answer for a state key is kept.
+/// answer for a state key is kept. Events a rewind hides are skipped.
 pub(crate) fn collect_auth_batches(agent_name: &str, events: &[Event]) -> Vec<AuthBatch> {
+    let visible = gadk_session::rewind::visible(events);
+    let events = visible.as_slice();
     let Some(k) = events.iter().rposition(|e| e.author == "user") else {
         return Vec::new();
     };
@@ -593,5 +596,26 @@ mod tests {
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0]["oauth2"]["authResponseUri"], URI);
         assert_eq!(ctx.session().state().get("temp:k").unwrap(), Value::Null);
+    }
+
+    #[test]
+    fn a_request_from_a_rewound_turn_is_not_run_again() {
+        let mut events = history(reply_body("k", "k"));
+        let answer = events.pop().unwrap();
+        for ev in &mut events {
+            ev.invocation_id = "inv-2".into();
+        }
+        let mut kept = events.clone();
+        kept.push(answer.clone());
+        assert_eq!(collect_auth_batches(AGENT, &kept).len(), 1);
+        let mut rewind = Event {
+            invocation_id: "rw".into(),
+            author: "user".into(),
+            ..Default::default()
+        };
+        rewind.actions.rewind_before_invocation_id = Some("inv-2".into());
+        events.push(rewind);
+        events.push(answer);
+        assert!(collect_auth_batches(AGENT, &events).is_empty());
     }
 }

@@ -225,7 +225,8 @@ impl Server {
 
         let sessions = Arc::new(
             SessionsApiController::new(Arc::clone(&cfg.session_service))
-                .with_authorizer(Arc::clone(&authorizer)),
+                .with_authorizer(Arc::clone(&authorizer))
+                .with_artifact_service(cfg.artifact_service.clone()),
         );
         let artifacts = Arc::new(
             ArtifactsApiController::new(cfg.artifact_service.clone())

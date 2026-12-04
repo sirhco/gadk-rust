@@ -350,6 +350,11 @@ pub struct EventActions {
     pub escalate: bool,
     /// Marks this event as a context-compaction summary; written by the framework only.
     pub compaction: Option<EventCompaction>,
+    /// Set only on a rewind event: the invocation the session was rewound to just before. The
+    /// event and every event from that invocation's first event on are hidden from the agent
+    /// (see [`crate::rewind`]). Written by the framework only (`gadk_engine::rewind`); tool,
+    /// callback and REST actions cannot set it.
+    pub rewind_before_invocation_id: Option<String>,
 }
 
 /// JSON names of `EventActions`, for case-insensitive decoding.
@@ -362,6 +367,7 @@ const ACTIONS_KEYS: &[&str] = &[
     "transferToAgent",
     "escalate",
     "compaction",
+    "rewindBeforeInvocationId",
 ];
 
 impl Serialize for EventActions {
@@ -390,6 +396,9 @@ impl Serialize for EventActions {
         if let Some(c) = &self.compaction {
             m.serialize_entry("compaction", c)?;
         }
+        if let Some(id) = &self.rewind_before_invocation_id {
+            m.serialize_entry("rewindBeforeInvocationId", id)?;
+        }
         if let Some(d) = &self.state_delta {
             m.serialize_entry("stateDelta", d)?;
         }
@@ -411,6 +420,7 @@ struct EventActionsWire {
     transfer_to_agent: String,
     escalate: bool,
     compaction: Option<EventCompaction>,
+    rewind_before_invocation_id: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for EventActions {
@@ -429,6 +439,7 @@ impl<'de> Deserialize<'de> for EventActions {
             transfer_to_agent: w.transfer_to_agent,
             escalate: w.escalate,
             compaction: w.compaction,
+            rewind_before_invocation_id: w.rewind_before_invocation_id,
         })
     }
 }
@@ -548,5 +559,53 @@ mod tests {
             excluded_events: Vec::new(),
         });
         assert!(!e.is_final_response());
+    }
+
+    #[test]
+    fn rewind_marker_is_written_after_compaction_and_before_state_delta() {
+        let a = EventActions {
+            state_delta: Some(Map::new()),
+            artifact_delta: Some(BTreeMap::new()),
+            escalate: true,
+            compaction: Some(EventCompaction {
+                start_timestamp: zero_time(),
+                end_timestamp: zero_time(),
+                compacted_content: None,
+                excluded_events: Vec::new(),
+            }),
+            rewind_before_invocation_id: Some("inv-2".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&a).ok().as_deref(),
+            Some(
+                r#"{"escalate":true,"compaction":{"startTimestamp":"0001-01-01T00:00:00Z","endTimestamp":"0001-01-01T00:00:00Z","compactedContent":null},"rewindBeforeInvocationId":"inv-2","stateDelta":{},"artifactDelta":{}}"#
+            )
+        );
+    }
+
+    #[test]
+    fn rewind_marker_is_omitted_when_unset_and_read_back_in_any_case() {
+        assert_eq!(
+            serde_json::to_string(&EventActions::default())
+                .ok()
+                .as_deref(),
+            Some("{}")
+        );
+        let set = EventActions {
+            rewind_before_invocation_id: Some("inv-2".into()),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&set).unwrap();
+        assert_eq!(json, r#"{"rewindBeforeInvocationId":"inv-2"}"#);
+        assert_eq!(serde_json::from_str::<EventActions>(&json).unwrap(), set);
+        let legacy: EventActions =
+            serde_json::from_str(r#"{"RewindBeforeInvocationID":"inv-2"}"#).unwrap();
+        assert_eq!(legacy, set);
+        let old: EventActions = serde_json::from_str(r#"{"stateDelta":{"k":1}}"#).unwrap();
+        assert_eq!(old.rewind_before_invocation_id, None);
+        let null: EventActions =
+            serde_json::from_str(r#"{"rewindBeforeInvocationId":null}"#).unwrap();
+        assert_eq!(null.rewind_before_invocation_id, None);
     }
 }

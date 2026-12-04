@@ -664,7 +664,8 @@ pub(crate) async fn new_message(
     ctx: &InvocationContext,
     cfg: &A2AConfig,
 ) -> Result<a2a::Message, Error> {
-    let events = ctx.session().events();
+    // A rewound turn is neither sent again, a source of the context ID, nor a call to resume.
+    let events = gadk_session::rewind::visible(&ctx.session().events());
     let agent = ctx.agent();
     let scope = ctx.isolation_scope();
     let last = isize::try_from(events.len()).map_or(-1, |n| n - 1);

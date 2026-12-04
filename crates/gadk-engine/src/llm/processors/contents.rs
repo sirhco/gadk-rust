@@ -76,9 +76,9 @@ pub(crate) fn contents_request_processor<'a>(
         // content in its place. Tool code and plugins can write EventActions, so records are only
         // honored when this run actually has compaction configured.
         let compaction_enabled = runtime::configured(ctx);
-        let events: Vec<Event> = ctx
-            .session()
-            .events()
+        // Events a rewind hides go first, so a rewound turn, its function calls and responses,
+        // its compaction records and the rewind event itself never reach the model.
+        let events: Vec<Event> = gadk_session::rewind::visible(&ctx.session().events())
             .into_iter()
             .filter(|e| compaction_enabled || e.actions.compaction.is_none())
             .collect();

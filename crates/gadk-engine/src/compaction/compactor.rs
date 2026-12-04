@@ -104,7 +104,8 @@ pub(crate) async fn sliding_window(
     let Some(s) = sess else {
         return Ok((None, Finish::noop()));
     };
-    let events = s.events();
+    // Events a rewind hides are neither counted nor summarized.
+    let events = gadk_session::rewind::visible(&s.events());
     let window = select_sliding_window(&events, cfg.compaction_interval, cfg.overlap_size);
     if window.is_empty() {
         return Ok((None, Finish::noop()));
@@ -182,7 +183,9 @@ pub(crate) async fn summarize_traced(
             match &r.content {
                 None => declined = true,
                 Some(c) => {
-                    let all = sess.map(|s| s.events()).unwrap_or_default();
+                    let all = sess
+                        .map(|s| gadk_session::rewind::visible(&s.events()))
+                        .unwrap_or_default();
                     match new_summary_event(window, &all, c, r.usage.as_ref()) {
                         Ok(ev) => summary = Some(ev),
                         Err(e) => failure = Some(e),
@@ -334,6 +337,7 @@ pub(crate) fn summarizer_backend(s: Option<&Arc<dyn Summarizer>>) -> Option<Back
 
 /// The invocation of the newest event that has one; `""` when none does.
 pub(crate) fn latest_invocation_id(sess: Option<&dyn Session>) -> String {
+    // Every event: this only names the turn in telemetry, so a rewound one may label the span.
     sess.map(|s| s.events())
         .unwrap_or_default()
         .into_iter()

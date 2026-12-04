@@ -296,14 +296,15 @@ fn build_resume_responses(
     out
 }
 
-/// Long-running call IDs in history without a matching function response.
+/// Long-running call IDs in history without a matching function response. Events a rewind hides
+/// are skipped.
 fn open_long_running_call_ids(sess: Option<&dyn Session>) -> HashSet<String> {
     let mut open = HashSet::new();
     let Some(sess) = sess else {
         return open;
     };
     let mut answered = HashSet::new();
-    for ev in sess.events() {
+    for ev in gadk_session::rewind::visible(&sess.events()) {
         open.extend(ev.long_running_tool_ids.iter().cloned());
         for fr in function_responses(ev.response.content.as_ref()) {
             if !fr.id.is_empty() {
@@ -370,23 +371,32 @@ pub(super) fn resolve_invocation_id(
     (id.unwrap_or_default(), spans_invocations)
 }
 
-/// The most recent event carrying a function call with `id` (reverse scan).
+/// The most recent event carrying a function call with `id` (reverse scan). Events a rewind hides
+/// are skipped.
 fn find_event_by_function_call_id(sess: Option<&dyn Session>, id: &str) -> Option<Event> {
     let sess = sess?;
     if id.is_empty() {
         return None;
     }
-    sess.events().into_iter().rev().find(|ev| {
-        function_calls(ev.response.content.as_ref())
-            .iter()
-            .any(|fc| fc.id == id)
-    })
+    gadk_session::rewind::visible(&sess.events())
+        .into_iter()
+        .rev()
+        .find(|ev| {
+            function_calls(ev.response.content.as_ref())
+                .iter()
+                .any(|fc| fc.id == id)
+        })
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
+    use crate::compaction::test_support::{StaticSession, call_event};
+    use crate::runner::agent_node::answered_interrupts;
+    use gadk_genai::Part;
     use serde_json::json;
 
     fn fr(response: Value) -> FunctionResponse {
@@ -422,6 +432,65 @@ mod tests {
         assert_eq!(
             decode_resume_response(&fr(json!({"x": 1}))),
             json!({"x": 1})
+        );
+    }
+
+    /// A long-running call `lr-1` in invocation `inv-1`, then a rewind to just before `inv-1`.
+    fn rewound_long_running_call() -> Vec<Event> {
+        let mut call = call_event("e1", "inv-1", 1, "lr-1");
+        call.long_running_tool_ids = vec!["lr-1".into()];
+        let mut rewind = Event {
+            id: "r1".into(),
+            invocation_id: "rw".into(),
+            author: "user".into(),
+            ..Default::default()
+        };
+        rewind.actions.rewind_before_invocation_id = Some("inv-1".into());
+        vec![call, rewind]
+    }
+
+    fn answer_to_lr_1() -> Content {
+        Content {
+            role: "user".into(),
+            parts: vec![Part {
+                function_response: Some(FunctionResponse {
+                    id: "lr-1".into(),
+                    name: "tool_lr-1".into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        }
+    }
+
+    #[test]
+    fn calls_in_a_rewound_turn_are_neither_open_nor_found() {
+        let events = rewound_long_running_call();
+        let msg = answer_to_lr_1();
+
+        let kept_session = StaticSession::new(events[..1].to_vec());
+        let kept = Some(&*kept_session as &dyn Session);
+        assert_eq!(
+            open_long_running_call_ids(kept),
+            HashSet::from(["lr-1".to_owned()])
+        );
+        assert!(find_event_by_function_call_id(kept, "lr-1").is_some());
+        assert_eq!(
+            answered_interrupts(kept, Some(&msg)),
+            Some(BTreeSet::from(["lr-1".to_owned()]))
+        );
+
+        let rewound_session = StaticSession::new(events);
+        let rewound = Some(&*rewound_session as &dyn Session);
+        assert!(open_long_running_call_ids(rewound).is_empty());
+        assert!(find_event_by_function_call_id(rewound, "lr-1").is_none());
+        assert_eq!(
+            resolve_invocation_id(rewound, Some(&msg)),
+            (String::new(), false)
+        );
+        assert_eq!(
+            answered_interrupts(rewound, Some(&msg)),
+            Some(BTreeSet::new())
         );
     }
 }

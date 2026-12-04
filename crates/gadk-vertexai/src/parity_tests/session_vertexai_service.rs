@@ -36,7 +36,7 @@ const USER_ID: &str = "test-user";
 
 /// The shared-suite cases Go skips for lack of a matching recording (Go `casesWithoutReplay`);
 /// they run on [`FakeAgentEngine`] instead.
-const CASES_WITHOUT_REPLAY: [&str; 4] = [
+const CASES_WITHOUT_REPLAY: [&str; 5] = [
     // Pinned offline in Go by TestAppendEvent_missingSession_wrapsErrNotFound.
     "append_event/when_session_deleted_returns_not_found",
     // Go's recording predates trimming temp: keys before AppendEvent.
@@ -46,13 +46,15 @@ const CASES_WITHOUT_REPLAY: [&str; 4] = [
     // Pinned offline in Go by TestVertexAiClientRejectsRequestedAuthConfigThatDoesNotEncode and
     // TestAppendEvent_requestedAuthConfigThatDoesNotDecode_leavesSessionUntouched.
     "append_event/requested_auth_config_that_does_not_decode_is_refused",
+    // Added after the recordings were made; the fake engine keeps rawEvent as sent.
+    "append_event/rewind_marker_round_trips",
 ];
 
 fn service(url: &str) -> Arc<dyn SessionService> {
     Arc::new(VertexAiSessionService::new(session_config(url)).unwrap())
 }
 
-// parity: adapted: each case replays Go's recording of it on a strict 127.0.0.1 REST fake (ReplayServer); the two cases Go skips (casesWithoutReplay) run on FakeAgentEngine
+// parity: adapted: each case replays Go's recording of it on a strict 127.0.0.1 REST fake (ReplayServer); the cases in CASES_WITHOUT_REPLAY run on FakeAgentEngine
 #[tokio::test]
 async fn test_vertexai_service() {
     let replays: Arc<Mutex<Vec<(&'static str, ReplayServer)>>> = Arc::default();
@@ -83,7 +85,7 @@ async fn test_vertexai_service() {
     .await;
     let replays = replays.lock();
     assert_eq!(replays.len(), 22, "replayed cases");
-    assert_eq!(engines.lock().len(), 4, "cases on FakeAgentEngine");
+    assert_eq!(engines.lock().len(), 5, "cases on FakeAgentEngine");
     let unmatched: Vec<String> = replays
         .iter()
         .flat_map(|(name, replay)| {

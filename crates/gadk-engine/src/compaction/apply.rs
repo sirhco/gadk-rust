@@ -286,6 +286,7 @@ pub(crate) fn range_raced(
 
 /// The reference keys ([`ref_key`]) of the session's events now.
 pub(crate) fn known_event_ids(sess: &dyn Session) -> HashSet<String> {
+    // Every event, rewound ones included: this detects appends, not what the model sees.
     sess.events().iter().map(ref_key).collect()
 }
 
@@ -298,6 +299,7 @@ pub(crate) fn range_raced_since(
     let Some(rng) = summary.actions.compaction.as_ref() else {
         return false;
     };
+    // Every event, rewound ones included: a racer is any append since the window was selected.
     for ev in latest.events() {
         // Already present when the window was selected, so not a racer.
         if known.contains(&ref_key(&ev)) {
@@ -440,6 +442,7 @@ pub(crate) fn repair_after_append(
     let rng = stored.actions.compaction.as_ref()?;
     let mut stragglers: Vec<EventRef> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
+    // Every event, rewound ones included: the repair matches what was appended in the range.
     for ev in latest.events() {
         if has_compaction(&ev) {
             continue;

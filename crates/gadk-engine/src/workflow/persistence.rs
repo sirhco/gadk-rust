@@ -235,6 +235,7 @@ pub(crate) fn reconstruct_run_state(
     invocation_id: &str,
 ) -> Result<Option<RunState>, WorkflowError> {
     let nodes_by_name = build_nodes_by_name(&wf.graph);
+    // Every event: the scan is scoped to the current invocation, which a rewind never hides.
     let events = session.events();
     let scans = scan_history(&events, &nodes_by_name, invocation_id, &wf.name);
     let (node_outputs, mut completed) =
