@@ -21,7 +21,8 @@ the public API.
   - `gadk-server`: `POST /apps/{app_name}/users/{user_id}/sessions/{session_id}/rewind` with
     `{"invocationId": "…"}` (200, 400, 404, 409, 500), and
     `SessionsApiController::with_artifact_service`. Session events in REST responses show
-    `actions.rewindBeforeInvocationId`.
+    `actions.rewindBeforeInvocationId`, and Agent Engine events show
+    `actions.rewind_before_invocation_id`.
   - `gadk-vertexai`: a rewind event is stored with `rawEvent`.
   - Example `session_rewind`.
 

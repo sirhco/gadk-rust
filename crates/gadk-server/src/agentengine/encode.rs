@@ -974,6 +974,26 @@ mod tests {
         assert!(lines.lock().is_empty(), "{:?}", lines.lock());
     }
 
+    /// A rewind event shows its marker; an event without one leaves the key out.
+    #[test]
+    fn emit_json_shows_the_rewind_marker() {
+        let (log, lines) = recording_log();
+        let mut ev = Event::default();
+        ev.actions.rewind_before_invocation_id = Some("inv-2".into());
+        assert_eq!(
+            line(&emit_json(&ev, &log).unwrap()),
+            "{\"actions\":{\"artifact_delta\":{},\"rewind_before_invocation_id\":\"inv-2\",\
+             \"state_delta\":{}},\"author\":\"\",\"avg_logprobs\":0,\"finish_reason\":\"\",\
+             \"id\":\"\",\"invocation_id\":\"\",\"timestamp\":-62135596800}\n"
+        );
+        ev.actions.rewind_before_invocation_id = Some(String::new());
+        assert!(
+            !line(&emit_json(&ev, &log).unwrap()).contains("rewind"),
+            "an empty marker is left out"
+        );
+        assert!(lines.lock().is_empty(), "{:?}", lines.lock());
+    }
+
     #[test]
     fn convert_name_path_exception_is_path_exact() {
         assert_eq!(

@@ -864,6 +864,7 @@ pub(crate) const SESSION_EVENT_ACTIONS: GoStruct = GoStruct {
         GoField { name: "TransferToAgent", tag: "transferToAgent,omitempty", embedded: false, exported: true, go_type: "string", kind: GoKind::String },
         GoField { name: "Escalate", tag: "escalate,omitempty", embedded: false, exported: true, go_type: "bool", kind: GoKind::Bool },
         GoField { name: "Compaction", tag: "compaction,omitempty", embedded: false, exported: true, go_type: "*session.EventCompaction", kind: GoKind::Pointer(&GoKind::Struct("session.EventCompaction")) },
+        GoField { name: "RewindBeforeInvocationID", tag: "rewindBeforeInvocationId,omitempty", embedded: false, exported: true, go_type: "string", kind: GoKind::String },
     ],
 };
 
