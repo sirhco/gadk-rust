@@ -338,8 +338,8 @@ fn tool_call_note(run: &ProductionRun) -> &str {
         .map_or("", String::as_str)
 }
 
-/// The judge used when no `llm_judge` scorer needs one: every grade is an error (a
-/// `reference` scorer without a judge), with the text the judge model error had.
+/// The judge used when no scorer needs one (no `llm_judge`, `grounded` or `safe`): every grade is
+/// an error (a `reference` scorer without a judge), with the text the judge model error had.
 struct NoJudge;
 
 impl JudgeBackend for NoJudge {

@@ -9,17 +9,17 @@ writes YAML exactly as ADK does. Its only dependent is the internal `gadk-config
   construction and handlers), `reader.rs`, `scanner.rs`, `parser.rs`, `emitter.rs` and
   `writer.rs` (the libyaml-derived pipeline), `resolve.rs` (scalar tag resolution), `sorter.rs`
   (key ordering), `encode.rs` (the node encoder), `node.rs` (`Node` and the composer),
-  `de.rs` / `value.rs` (decoding), `ser.rs` (encoding of serde values), `lib.rs` (the public
-  API).
+  `de.rs` / `value.rs` (decoding), `ser.rs` (encoding of serde values), `inline.rs`
+  (`InlineMap`), `error.rs`, `lib.rs` (the public API).
 - Public API: `unmarshal_node` / `marshal_node` over the `Document` node arena, serde
   `unmarshal` / `marshal` / `from_node` / `from_node_partial` / `to_node` with `Options` key
-  naming, `Encoder` / `Decoder`, `GoValue` (a dynamically typed YAML value), `InlineMap` (a catch-all
-  map for the keys no other field matched).
+  naming, `Encoder` / `Decoder`, `GoValue` (a dynamically typed YAML value), `InlineMap` (a
+  catch-all map for the keys no other field matched).
 - A struct variant's keys are looked up as `Options::key_for(<variant name>, field)` on both
   encode and decode. Untagged, internally tagged and adjacently tagged enums decode through
   serde's `deserialize_any` (raw YAML keys, no `key_for`), so their struct variants round-trip
-  only when the field names already are yaml.v3's default keys (lowercase, no `_`) or the variant is in
-  `verbatim_structs`; prefer externally tagged enums.
+  only when the field names already are yaml.v3's default keys (lowercase, no `_`) or the
+  variant is in `verbatim_structs`; prefer externally tagged enums.
 - Node trees, error texts and emitted bytes match yaml.v3 v3.0.1 except for the accepted
   deviations, each explained in a comment in the source. Error texts name Rust types: type
   errors say `into i64`, `into String`, `into Vec<u8>`, the serde

@@ -67,6 +67,8 @@ let plugin = new_bigquery_agent_analytics_plugin_with_config(&Context::backgroun
   `Serializer` that walks a value with depth and node budgets and writes JSON text, with
   sensitive-key, URI and credential redaction. The crate-internal parts collector, content
   summaries and redaction entry points serve the batch processor and the plugin's rows.
+- `score` — `Score`, `ScoreValue`, `ScoreTarget` and `ScoreError` for
+  `BigQueryAgentAnalyticsPlugin::record_score` (see [Scores](#scores)).
 - `row` — `Row` (a `BTreeMap<String, RowValue>` with a closed `RowValue` enum) and `QueuedRow` (a
   row with its typed side-channel data: content-parts summary builders and pending uploads).
 - `storagepb` — the generated prost/tonic code of `google.cloud.bigquery.storage.v1` (googleapis
@@ -77,9 +79,9 @@ let plugin = new_bigquery_agent_analytics_plugin_with_config(&Context::backgroun
   Application Default Credentials), `arrow_batch` (the Arrow record batch encoder, size estimates
   and splits) and `stream_writer` (AppendRows requests, the trace id; the crate-internal stream
   writer with rotation, exactly-once offsets and retired-stream finalization).
-- `batch_processor` — `BatchProcessor`: bounded queue with drop counters, ticker and size-triggered
-  flushes, run-end flushes with a deferred batch, appends split by estimated and serialized size,
-  close with drain and finalization.
+- `batch_processor` — `BatchProcessor`: bounded queue with drop counters, ticker and
+  size-triggered flushes, run-end flushes with a deferred batch, appends split by estimated and
+  serialized size, close with drain and finalization.
 - `offload` — `gcs::GcsOffloader` (the GCS offloader, following the Cloud Storage client library's
   HTTP upload path: multipart below 16 MiB, resumable 16 MiB chunks, CRC32C, retries, a 412 counted
   as success) and the crate-internal upload orchestration (resolving a batch's uploads: concurrent
@@ -90,22 +92,7 @@ let plugin = new_bigquery_agent_analytics_plugin_with_config(&Context::backgroun
 - Feature `testutil`: `bigquery::fake` (in-memory table ops, view runner, offloader and logger),
   `testutil::fake_write_server` (an in-process tonic BigQuery Write server over an in-memory
   duplex connector), `testutil::arrow_rows` (decodes the rows of an AppendRows request) and the
-  probe's row specs (`testutil::row_from_spec`).
-
-Upgrade note: the public field `gadk_agent::PluginConfig::state` (the state slot
-`as_bigquery_agent_analytics_plugin` reads) is new, so a full `PluginConfig { .. }` literal
-without `..PluginConfig::default()` now needs `state: None`.
-
-Upgrade note (engine-wide; all public API changes are additive): early stop now unwinds instead
-of aborting. When a consumer drops a `Runner::run` stream, work the run
-already started (tool calls, ParallelAgent branches, workflow node tasks) is cancelled plainly
-and finished before the after-run callbacks, so a tool that ignores cancellation runs to
-completion and delays after-run until it returns. The live runner detaches its session task, so
-an in-flight live tool call also finishes. New in `gadk-agent`: `fiber`, `CancelCause`,
-`InvocationContext::{cancel_with_cause, cause}`, `Context::context_path`, `CancelGuard::release`,
-`SharedCauseError` and the `teardown` registry (`Teardowns`,
-`InvocationContext::{teardowns, register_teardown, spawn_teardown}`, `ContextBuilder::teardowns`);
-in `gadk-engine`: `llm::run_llm_agent_as_node` and `testutil::live`.
+  row specs of the recorded fixtures (`testutil::row_from_spec`).
 
 Behavior, SQL, schemas, request bytes and error texts follow ADK's BigQuery Agent Analytics
 plugin, so tables and rows written by this crate match those written by ADK. The few accepted
@@ -151,8 +138,8 @@ analytics.record_score(&target, &score, user_id);
 - The row has `event_type` `FEEDBACK`, the target's `session_id`, `invocation_id`, `user_id` and
   (when given) `trace_id`, and no `agent`. `content` is
   `{"name": "<name>", "value": true | 4.5 | "<category>", "data_type": "bool" | "number" | "category", "comment": "<comment>"}`
-  (`comment` only when set and not blank); `attributes` holds `"source": "app"` and `"author": "<author>"`
-  next to the usual `adk` envelope and the plugin's other attributes.
+  (`comment` only when set and not blank); `attributes` holds `"source": "app"` and
+  `"author": "<author>"` next to the usual `adk` envelope and the plugin's other attributes.
 - `FEEDBACK` content goes through the same pipeline as every other row: a configured
   `content_formatter`, sensitive-key redaction and `max_content_len` truncation apply to it too,
   so a formatter that reshapes content changes what `gadk-console` reads.

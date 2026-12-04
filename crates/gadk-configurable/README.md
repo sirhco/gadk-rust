@@ -12,7 +12,8 @@ re-exports it.
   `Registry::from_config(path)` loads an agent YAML file (`LlmAgent`, `LoopAgent`,
   `ParallelAgent`, `SequentialAgent`, `Workflow`) with ADK's defaults, validation and error texts.
 - Modules: `lib.rs` (the registry), `agents.rs` and `config.rs` (agent configs and factories),
-  `builtin_tools.rs`, `workflow.rs`, `conformance/{loader,callbacks,functions,nodes}.rs`,
+  `builtin_tools.rs`, `workflow.rs`, `error.rs`, `govalue.rs` (free-form YAML values and their
+  JSON conversions), `conformance/{loader,callbacks,functions,nodes}.rs`,
   `conformance/record/`, `conformance/replay/` and `conformance/recording.rs`.
 - `conformance/gonode/` builds the yaml.v3 node tree ADK's recorder builds when it encodes its
   recordings, from gadk's serde types (through `gadk-goyaml`), with the type-path fixups and
@@ -37,7 +38,8 @@ directory.
 
 ## Tests and goldens
 
-- Unit tests per module and the loader's own test files (19 tests) in `src/parity_tests/`.
+- Unit tests per module, and ports of ADK's loader and plugin test files in
+  `src/parity_tests/`.
 - `tests/recordings_differential.rs` replays the recorded corpus in `tests/fixtures/`
   (44 recording cases: record bytes, replay decoding or the decode error, round trip; the fixup
   table and shapes against `fixups.json`; `canonicalize.json` for replay matching).

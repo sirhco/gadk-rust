@@ -12,8 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A local web console for gadk: stored traces from Cloud Trace and Cloud Logging, the prompt
-//! registry, and the reports of gadk-eval-monitor monitors, experiments and rollout guards.
+//! A local web console for gadk: stored traces from Cloud Trace and Cloud Logging (or, with
+//! `--traces bigquery://…`, from the agent-analytics BigQuery table), the prompt registry, and
+//! the reports of gadk-eval-monitor monitors, experiments and rollout guards. With the BigQuery
+//! source it also shows usage and cost, scores, review queues, sessions and users, and serves a
+//! read-only JSON API under `/api/v1`.
 
 use std::fmt::Write as _;
 use std::net::{Ipv4Addr, SocketAddr};

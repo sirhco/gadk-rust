@@ -40,6 +40,15 @@
 //! `gadk-eval alerts <source>...` ([`cli`]) checks every rule, posts to a webhook when one fires
 //! and exits 1, so a scheduled run can page someone when usage goes over budget.
 //!
+//! [`export_runs`] turns runs logged in the agent-analytics table into eval-set cases
+//! ([`ExportedCase`]), so production failures and good answers become offline regression cases;
+//! `gadk-eval export` ([`cli`]) writes them to a file.
+//!
+//! Judge scorers are graded by the spec's Gemini judge model, or by [`EvalServiceJudge`] through
+//! the Vertex AI Gen AI evaluation service, which also compares experiment variants pairwise
+//! ([`run_pairwise`]). [`judge_in_batch`] grades every judge request of a command in one Vertex
+//! AI batch prediction job ([`VertexBatchPredictor`]) instead of one live call each.
+//!
 //! [`judge_rows()`] turns a report's `llm_judge`, `reference`, `grounded` and `safe` results into
 //! [`JudgeRow`]s (console `FEEDBACK` rows with source `judge`), and [`write_judge_rows`] writes the
 //! ones a [`ScoreSink`] does not hold yet, so the console's review queue can show them.

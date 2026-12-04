@@ -148,6 +148,9 @@ curl -H "Authorization: Bearer $TOKEN" "$BASE/ragEngineConfig"
   each request's app name (a numeric ID, or a full `projects/…/reasoningEngines/{id}` name).
 - With `VertexAiMemoryServiceConfig::state_key_session_last_update_time` set, only events newer
   than the time stored under that session-state key are sent for memory generation.
+- Events whose data has no Agent Engine event field (a context-compaction summary, a rewind
+  marker, workflow node output, among others) are also stored whole as `rawEvent`, so they read
+  back unchanged.
 - Endpoints default to `https://aiplatform.googleapis.com` for sessions and to the regional
   `https://{location}-aiplatform.googleapis.com` for memory and the Example Store; each config
   has an `endpoint` override.

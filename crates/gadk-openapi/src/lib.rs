@@ -15,17 +15,23 @@
 //! gadk-openapi: an OpenAPI 3.0 and 3.1 toolset for gadk agents.
 //!
 //! Load a document with [`OpenApiSpec`] (from a string with [`str::parse`], a file with
-//! [`OpenApiSpec::from_file`], or a URL with [`OpenApiSpec::fetch`]), then build an
-//! [`OpenApiToolset`] with an [`OpenApiConfig`]. Each operation becomes one tool, named after
-//! its `operationId` in snake_case. A tool's arguments are the operation's path, query and
-//! header parameters plus `body` for an `application/json` request body; a call returns
+//! [`OpenApiSpec::from_file`], a URL with [`OpenApiSpec::fetch`], a Google Discovery document
+//! with [`OpenApiSpec::fetch_discovery`] or [`OpenApiSpec::from_discovery`], Google API Hub with
+//! [`OpenApiSpec::fetch_api_hub`], or Application Integration with
+//! [`OpenApiSpec::fetch_integration`]), then build an [`OpenApiToolset`] with an
+//! [`OpenApiConfig`]. Each operation becomes one tool, named after its `operationId` in
+//! snake_case. A tool's arguments are the operation's path, query and header parameters plus
+//! `body` for an `application/json` request body; a call returns
 //! `{"status": <u16>, "body": <body>}` for any HTTP status. Redirects are not followed: a 3xx
 //! response is returned as a result.
 //!
 //! Calls of `post`, `put`, `patch` and `delete` operations need the user's confirmation by
 //! default ([`RequireConfirmation::Mutating`]). Credentials come from a `gadk_auth` credential
 //! provider ([`OpenApiConfig::auth`]) or an API key in the query string
-//! ([`OpenApiConfig::query_api_key`]).
+//! ([`OpenApiConfig::query_api_key`]). With a provider that needs the end user's consent (such
+//! as `gadk_auth::OAuth2UserProvider`), a call returns a pending result and asks the client
+//! through `adk_request_credential`; after the user's answer it completes the consent and
+//! repeats its request once.
 //!
 //! ```no_run
 //! # async fn example() -> Result<(), gadk_openapi::Error> {

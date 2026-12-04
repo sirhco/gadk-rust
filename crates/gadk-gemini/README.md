@@ -28,6 +28,11 @@ on by default).
 client (ADC is then not looked up); `env` replaces the environment source, for tests. Setting both
 `credentials` and an API key is an error.
 
+The base URL is `http_options.base_url`, else `GOOGLE_VERTEX_BASE_URL` (Vertex AI) or
+`GOOGLE_GEMINI_BASE_URL` (Gemini API), else the backend's default host. On Vertex AI a custom
+base URL (for example a proxy) is enough on its own: unless the config itself sets a project and
+location, the request paths leave them out and Application Default Credentials are not looked up.
+
 ## Example
 
 ```rust

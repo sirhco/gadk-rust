@@ -42,25 +42,24 @@ pub enum ArtifactError {
 /// The artifact storage service.
 #[async_trait::async_trait]
 pub trait ArtifactService: Send + Sync {
-    /// Save saves an artifact to the artifact service storage.
-    /// The artifact is a file identified by the app name, user ID, session ID, and fileName.
-    /// After saving the artifact, a revision ID is returned to identify the artifact version.
+    /// Saves an artifact as a new version and returns that version's number.
+    /// The artifact is a file identified by the app name, user ID, session ID and file name.
     /// Implementations that assign versions optimistically may fail to claim one
     /// while other writers save the same artifact; that failure is transient and
     /// the call can be retried.
     async fn save(&self, req: SaveRequest) -> Result<SaveResponse, ArtifactError>;
-    /// Load loads an artifact from the storage.
-    /// The artifact is a file identified by the appName, userID, sessionID and fileName.
+    /// Loads one version of an artifact (the latest when `req.version` is 0).
+    /// The artifact is a file identified by the app name, user ID, session ID and file name.
     async fn load(&self, req: LoadRequest) -> Result<LoadResponse, ArtifactError>;
-    /// Delete deletes an artifact. If `req.version` is 0, all versions are deleted,
+    /// Deletes an artifact. If `req.version` is 0, all versions are deleted,
     /// and deleting an artifact that does not exist is not an error. If `req.version`
     /// is set and that version does not exist, implementations may return an error.
     async fn delete(&self, req: DeleteRequest) -> Result<(), ArtifactError>;
-    /// List lists all the artifact filenames within a session.
+    /// Lists the artifact file names of a session.
     async fn list(&self, req: ListRequest) -> Result<ListResponse, ArtifactError>;
-    /// Versions lists all versions of an artifact.
+    /// Lists the version numbers of an artifact.
     async fn versions(&self, req: VersionsRequest) -> Result<VersionsResponse, ArtifactError>;
-    /// GetArtifactVersion gets the metadata for a specific version of an artifact.
+    /// Returns the metadata of one version of an artifact (the latest when `req.version` is 0).
     async fn get_artifact_version(
         &self,
         req: GetArtifactVersionRequest,

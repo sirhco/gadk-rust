@@ -17,8 +17,10 @@
 //! An [`EvalSet`] (YAML) holds test cases: user turns, or a plan that an LLM playing the user
 //! follows, plus the scorers that grade the agent's replies. An [`Evaluator`] runs every case
 //! against an agent built once per [`Variant`] — typically one per prompt-registry `Selector` —
-//! and grades each run with deterministic checks, tool-trajectory checks and an LLM judge,
-//! returning an [`EvalReport`].
+//! and grades each run with deterministic checks, tool-trajectory checks and an LLM judge
+//! (rubric, reference answer, grounding and safety scorers), returning an [`EvalReport`]. The
+//! judge is any gadk model asked with a fixed prompt ([`GeminiJudge`]) or any [`JudgeBackend`];
+//! [`Evaluator::run_measured`] also returns each run's duration and tokens ([`RunMetrics`]).
 
 mod error;
 mod evaluator;

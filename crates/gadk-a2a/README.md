@@ -13,7 +13,8 @@ texts are the ones ADK uses.
   header bridge (`IDENTITY_HEADER`, `a2a_identity_layer`).
 - `remoteagent` (feature `client`): `new_a2a` builds a gadk agent backed by a remote A2A agent
   from an `A2AConfig`, with agent-card resolution (`new_agent_card_provider`), credential scoping
-  and cleanup of abandoned remote tasks.
+  and cleanup of abandoned remote tasks. Turns removed by a session rewind are not sent to the
+  remote agent again; the remote side's own conversation context is not rewound.
 
 The a2a-rs crates are re-exported as `gadk_a2a::a2a`, `a2a_client` and `a2a_server`. Through the
 `gadk` facade this crate is `gadk::a2a` (feature `a2a`, not on by default).
@@ -47,6 +48,7 @@ let weather = new_a2a(A2AConfig {
 // `weather` is an `Arc<dyn Agent>`: add it to a parent agent's sub-agents.
 ```
 
-To serve an agent, wrap a `gadk_engine::runner::RunnerConfig` in `server::Executor` and put it
-behind a2a-rs's `DefaultRequestHandler` and JSON-RPC router; the `Executor` rustdoc has a
-complete example.
+To serve an agent, put a `gadk_engine::runner::RunnerConfig` in `server::ExecutorConfig`
+(`runner_config`), build a `server::Executor` from it with `Executor::new`, and put it behind
+a2a-rs's `DefaultRequestHandler` and JSON-RPC router; the `Executor` rustdoc has a complete
+example.

@@ -6,8 +6,9 @@ The gadk runtime. It implements the agents defined by `gadk-agent` and runs them
   instruction provider, tools and toolsets, sub-agents and transfer, input and output schemas,
   callbacks) and the flow that drives model calls, tool calls and agent transfer.
 - `agents`: workflow agents: `sequential_agent`, `parallel_agent`, `loop_agent` and
-  `workflow_agent`, which runs a graph from `workflow` (function, agent, join and parallel-worker
-  nodes, `Edge`s from `START`, routes, retries, human input requests).
+  `workflow_agent`, which runs a graph from `workflow` (function, dynamic, agent, tool, nested
+  workflow, join and parallel-worker nodes, `Edge`s from `START`, routes, retries, human input
+  requests).
 - `runner`: `Runner` runs an agent against a session service (plus optional artifact and memory
   services, plugins and context compaction), appends its events to the session and streams them
   back; `run_live` runs a live (bidirectional streaming) session.
@@ -22,7 +23,8 @@ The gadk runtime. It implements the agents defined by `gadk-agent` and runs them
   `rewind::rewind` with your own services).
 
 Dropping a runner stream early unwinds rather than aborts: started work (tool calls, parallel
-branches, workflow nodes) finishes before the after-run callbacks. Most applications use this
+branches, workflow nodes) finishes before the after-run callbacks, so a tool that ignores
+cancellation holds up the after-run callbacks until it returns. Most applications use this
 crate through the `gadk` façade (`gadk::engine`, and the common types in `gadk::prelude`).
 
 ## Example
@@ -71,6 +73,31 @@ runner.close().await?;
 
 `Runner::in_memory` uses in-memory session, artifact and memory services and creates the
 session on its first run; `Runner::new` takes a `RunnerConfig` with your own services.
+
+## Context compaction
+
+`RunnerConfig::compaction` takes a `gadk_session::compaction::Config` (`None` turns it off).
+Sliding-window compaction (`compaction_interval`, `overlap_size`) summarizes groups of finished
+invocations after each run; tail retention (`token_threshold`, `event_retention_size`)
+summarizes all but the most recent events before a model call once the prompt passes the token
+budget. A summary is one appended event, so history is never changed. A config without a
+`summarizer` uses an `LlmSummarizer` over the root agent's model, so the root agent must then be
+an LLM agent (`Runner::new` fails otherwise).
+
+## Tool consent, confirmations and code execution
+
+- A tool that needs the end user's OAuth consent (see `gadk-auth`) answers with an
+  `adk_request_credential` call. When the user's next message answers it, the engine stores the
+  credential under its `temp:` key and runs every tool call that waited for it again; a call
+  that asks again gets its new request in the same step.
+- The tools of a toolset wrapped with `gadk_agent::with_confirmation`, and function tools built
+  with `require_confirmation` set in their `FunctionToolConfig`, ask with an
+  `adk_request_confirmation` call; the user's answer runs the call again with that decision (a
+  rejected call returns an error to the model).
+- With Gemini's built-in code execution (`gadk_tools::gemini::CodeExecution`) and an artifact
+  service on the runner, files in the model's response (charts, CSVs) are saved as artifacts
+  named `code_execution_<event id>_<n>.<ext>`, listed in the event's `artifact_delta` and
+  replaced by the note `Saved as artifact: <name>.`.
 
 ## Rewinding a session
 

@@ -10,7 +10,7 @@ gathers the common types for building and running agents in `gadk::prelude`.
 
 ```toml
 [dependencies]
-gadk = "0.4"   # default features: gemini, gcp, mcp
+gadk = "0.5"   # default features: gemini, gcp, mcp
 tokio = { version = "1", features = ["full"] }
 futures = "0.3"
 ```
@@ -52,9 +52,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `gadk::prelude` also brings in the agent and tool traits, tools (`FunctionTool`, `AgentTool`,
 `StreamingFunctionTool`, `exit_loop`), workflow agents (`sequential_agent`, `parallel_agent`,
-`loop_agent`), graph workflows (`workflow_agent`, `function_node`, `Edge`, `START`) and the
-in-memory session, artifact and memory services. More programs are in `examples/` (`cargo run -p
-gadk --example workflow` needs no model or credentials).
+`loop_agent`), graph workflows (`workflow_agent`, `function_node`, `Edge`, `START`), planners
+(`Planner`, `BuiltInPlanner`, `PlanReActPlanner`) and the in-memory session, artifact and memory
+services. More programs are in `examples/` (`cargo run -p gadk --example workflow` needs no
+model or credentials).
 
 ## Modules and features
 
@@ -72,6 +73,7 @@ Always present: `agent`, `artifact`, `auth`, `compaction`, `engine`, `genai`, `m
 | `session-firestore` | | Sessions in Google Cloud Firestore (`gadk::session_firestore`) |
 | `gcs` | | Artifacts in Google Cloud Storage (`gadk::artifact_gcs`) |
 | `vertexai` | | Sessions and memory in Vertex AI Agent Engine (`gadk::vertexai`) |
+| `memory-bigquery` | | Long-term memory in BigQuery, searched with embeddings and `VECTOR_SEARCH` (`gadk::memory_bigquery`) |
 | `prompts` | | Versioned, labelled prompt registry (`gadk::prompts`) |
 | `prompts-firestore` | | The prompt registry's Firestore store (`gadk::prompts_firestore`); enables `prompts` |
 | `server` | | ADK REST API server with authn/authz (`gadk::server`) |

@@ -13,8 +13,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! gadk-engine: the LLM agent and flow, workflow engine, workflow agents, runner and built-in
-//! tools.
+//! gadk-engine: the LLM agent and flow, workflow engine, workflow agents, runner, built-in
+//! tools, planners ([`planner`]), built-in plugins ([`plugin`]) and session rewind ([`rewind`]).
 //!
 //! Dropping a runner stream early unwinds rather than aborts: started work (tool calls, parallel
 //! branches, workflow nodes) finishes before the after-run callbacks — see [`runner::Runner::run`].

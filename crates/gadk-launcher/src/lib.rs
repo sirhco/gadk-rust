@@ -22,7 +22,9 @@
 //! first argument to a sub-launcher.
 //!
 //! Features: `web` (the web server and the REST API sub-launcher), `a2a`, `webui`, `triggers`,
-//! `prod` (`web` + `a2a`) and `full` (all of them, the default). The console is always built.
+//! `prod` (`web` + `a2a`) and `full` (all of them, the default). `agentengine` (not in `full`)
+//! adds the Vertex AI Agent Engine sub-launcher and `agentengine::new_launcher`. The console is
+//! always built.
 
 #[cfg(feature = "agentengine")]
 pub mod agentengine;

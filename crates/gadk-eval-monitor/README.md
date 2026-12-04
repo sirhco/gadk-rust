@@ -8,10 +8,14 @@ monitor spec, writes a JSON report to a local directory or `gs://`, and fails be
 threshold, so it runs from CI or a scheduler.
 
 It also runs experiments: one eval set against several variants of an agent, stored next to the
-It also runs experiments: one eval set against several variants of an agent, stored next to the
 monitor reports and compared in `gadk-console` ([Experiments](#experiments)), and guards prompt
 rollouts: it compares a rollout's two prompt versions on production signals and ramps, promotes
-or aborts the rollout ([Guards](#guards)).
+or aborts the rollout ([Guards](#guards)). It exports production runs as eval cases
+([Exporting runs as eval cases](#exporting-runs-as-eval-cases)), checks usage limits
+([Alerts](#alerts)), grades through Gemini or the Vertex AI evaluation service, live or in a
+batch job ([Judge backends](#judge-backends), [Batch judging](#batch-judging)), writes results
+to Cloud Monitoring ([Cloud Monitoring metrics](#cloud-monitoring-metrics)) and deploys its
+commands as scheduled Cloud Run jobs ([Scheduling](#scheduling)).
 
 The command-line tool is the `gadk-eval` binary of this crate (the `gadk-eval` crate is the
 library it builds on):
@@ -29,6 +33,9 @@ gadk-eval guard guards/support.yaml --prices prices.yaml --apply --out gs://my-b
 gadk-eval guards gs://my-bucket/guards/ --prices gs://my-bucket/prices.yaml --apply \
   --out gs://my-bucket/monitors
 gadk-eval alerts gs://my-bucket/alerts/ --prices gs://my-bucket/prices.yaml
+gadk-eval schedule guards-hourly --schedule "0 * * * *" --region us-central1 \
+  --service-account guard@my-proj.iam.gserviceaccount.com --repository tools \
+  -- guards gs://my-bucket/guards/ --apply
 ```
 
 ## Monitor spec
@@ -1474,7 +1481,7 @@ Each monitor run reads the table schema (free) and issues two BigQuery queries: 
 that started in the window, then the rows of at most `limit` of them. Both filter on `timestamp`, so a table partitioned by
 `timestamp` (the analytics plugin's default) scans only the window's partitions; keep the window
 short and the event types filtered. Judge cost grows with `limit` times the number of
-`llm_judge` scorers; runs are graded 8 at a time.
+`llm_judge`, `grounded` and `safe` scorers; runs are graded 8 at a time.
 With `--write-scores` a run adds one dedupe query over the window's `FEEDBACK` rows and one
 `INSERT` per 500 judge rows, each billed at least 10 MiB.
 `export` issues up to eight queries per call (the trace's invocations or the matching ones,
@@ -1497,6 +1504,9 @@ With the Cloud Trace source, each monitor run makes up to 50 `COMPLETE` `traces.
 GADK_EVAL_MONITOR_LIVE_PROJECT=<project> GADK_EVAL_MONITOR_LIVE_DATASET=<dataset> \
   cargo test -p gadk-eval-monitor --test bigquery_live -- --ignored --nocapture
 ```
+
+`GADK_EVAL_MONITOR_LIVE_TABLE` (default `agent_events`) and `GADK_EVAL_MONITOR_LIVE_DAYS`
+(default 7, also read by the Cloud Trace test) override the table and the window.
 
 The Cloud Trace source has its own read-only live test:
 

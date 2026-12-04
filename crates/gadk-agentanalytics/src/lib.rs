@@ -33,7 +33,8 @@
 //! counted as a dropped row. Rows carry trace and span IDs from the crate's trace manager (which
 //! attributes workflow nodes, parallel branches and worker items to fibers read from the
 //! callback's `gadk_agent::fiber`) and the session-event signal rows of the crate's `events`
-//! module.
+//! module. [`BigQueryAgentAnalyticsPlugin::record_score`] writes an app's end-user feedback
+//! ([`Score`] on a [`ScoreTarget`]) as a `FEEDBACK` row ([`score`]).
 //!
 //! The foundations: configuration ([`Config`]), the events table's BigQuery and Arrow
 //! schemas, table creation and additive schema upgrade, the per-event-type analytics views, the

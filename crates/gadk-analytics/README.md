@@ -78,10 +78,9 @@ the billing project.
 statement that inserts `FEEDBACK` rows into the table (`insert_scores` inserts all its rows or
 none). Rows are written with `attributes.source = "console"`, so they count as console scores,
 including for the review queue. They need `roles/bigquery.dataEditor` on the table
-(`scores::BQ_EDITOR_HINT`), and
-BigQuery bills every DML statement at least 10 MiB, so their byte cap is raised to
-`scores::DML_MIN_BYTES` when it is lower. `NewScore::new` checks a score as the console's form
-does: a non-blank name, a non-blank category, a finite number.
+(`scores::BQ_EDITOR_HINT`), and BigQuery bills every DML statement at least 10 MiB, so their
+byte cap is raised to `scores::DML_MIN_BYTES` when it is lower. `NewScore::new` checks a score as
+the console's form does: a non-blank name, a non-blank category, a finite number.
 
 ## Testing
 

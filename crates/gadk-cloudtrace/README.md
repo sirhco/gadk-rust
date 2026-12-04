@@ -65,8 +65,9 @@ ids are returned as Cloud Trace sent them; callers validate them.
 
 Every request carries the headers of an `AuthHeaders` implementation and
 `x-goog-user-project: <project>` (replacing any quota project the credentials carry).
-`Adc::lazy()` builds Application Default Credentials (cloud-platform scope) on first use;
-`Adc::resolve()` builds them at once and fails when no credentials can be built; some failures
-(such as metadata-server credentials with no metadata server) only show on the first request
-(call it inside a Tokio runtime); `NoAuth` sends none; `CloudTraceClient::with_auth` and `with_parts` take any
-implementation. Reading traces needs Cloud Trace User (`roles/cloudtrace.user`) on the project.
+`Adc::lazy()` builds Application Default Credentials (cloud-platform scope) on first use.
+`Adc::resolve()` builds them at once (call it inside a Tokio runtime) and fails when no
+credentials can be built; some failures (such as metadata-server credentials with no metadata
+server) still only show on the first request. `NoAuth` sends none. `CloudTraceClient::with_auth`
+and `with_parts` take any implementation. Reading traces needs Cloud Trace User
+(`roles/cloudtrace.user`) on the project.

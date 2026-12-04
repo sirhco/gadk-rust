@@ -73,6 +73,21 @@ login`, a service account, or the metadata server). Pass your own credentials wi
 The credentials need **BigQuery Data Viewer** on the data and **BigQuery Job User** on the
 compute project; **BigQuery Data Editor** too when writes are allowed.
 
+## Client and identifiers
+
+`BigQueryClient` is the small BigQuery v2 REST client under the tools, public for other crates
+(`gadk-analytics`, `gadk-console` and `gadk-memory-bigquery` run their queries with it):
+`list_datasets`, `get_dataset`, `list_tables`, `get_table`, `dry_run` and `query` (a query job
+with `QueryOptions`, polled up to 30 times until it completes, then `BigQueryError::Job`).
+`BigQueryClient::new` uses Application Default
+Credentials; `with_auth` takes any `AuthHeaders` (`Adc`, `NoAuth`, or your own) and
+`with_client` an HTTP client too.
+
+The `ident` module has the identifier checks done before any request is sent:
+`valid_project` (`[A-Za-z0-9.:_-]+`, so `example.com:proj` passes), `valid_dataset`
+(`[A-Za-z0-9_]+`) and `valid_table` (`[A-Za-z0-9_-]+`; partition decorators such as `t$1` are
+rejected).
+
 ## Live test
 
 ```sh

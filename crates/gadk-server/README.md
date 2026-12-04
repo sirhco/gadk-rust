@@ -50,6 +50,28 @@ axum::serve(
 .await?;
 ```
 
+## Routes
+
+`S` is `/apps/{app_name}/users/{user_id}/sessions` and `D` is `/dev/apps/{app_name}`.
+
+| Route | Serves |
+|---|---|
+| `GET /health`, `GET /version` | `{"status":"ok"}` and gadk's version (`language` is `rust`), without authentication |
+| `GET /list-apps` | the agent loader's app names |
+| `GET`, `POST S`; `GET`, `POST`, `PATCH`, `DELETE S/{session_id}` | list, create, get, update and delete sessions |
+| `POST S/{session_id}/rewind` | session rewind (below) |
+| `GET S/{session_id}/artifacts`, `GET`, `DELETE …/artifacts/{artifact_name}`, `GET …/{artifact_name}/versions/{version}` | session artifacts (503 without an artifact service) |
+| `POST /run`, `POST /run_sse`, `GET /run_live` | a run as one JSON array, as server-sent events, or over a WebSocket |
+| `GET /debug/trace/{event_id}`, `GET /debug/trace/session/{session_id}`, `GET S/{session_id}/events/{event_id}/graph` (and their `D/…` forms), `GET D/build_graph`, `GET D/build_graph_image` | debug traces and agent graphs, only with `include_debug_api` |
+| `GET D/metrics-info` | an empty eval metrics list |
+| `D/builder…`, `D/tests…`, `D/eval_sets…`, `D/eval_results…`, `/apps/{app_name}/eval_sets…`, `/apps/{app_name}/eval_results` | 501 with a body naming the missing feature (`GET D/builder` answers an empty 200); run evals with `gadk-eval` |
+
+Paths are relative to where the router is mounted; the launcher's `api` sublauncher puts it under
+`/api` by default (`-path_prefix`). The Pub/Sub and Eventarc controllers in `rest::triggers` are
+not in this table: the launcher mounts them at `POST /apps/{app_name}/trigger/pubsub` and
+`…/trigger/eventarc`, also under `/api` by default (each trigger sublauncher has its own
+`-path_prefix`).
+
 ## Session rewind
 
 `POST /apps/{app_name}/users/{user_id}/sessions/{session_id}/rewind` with the body
