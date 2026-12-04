@@ -7,6 +7,31 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- Session rewind: roll a session back to just before one of its invocations by appending one
+  event; nothing is deleted, so it works on every session service.
+  - `gadk-session`: `EventActions::rewind_before_invocation_id` (JSON `rewindBeforeInvocationId`)
+    marks a rewind event; the new `rewind` module has `hidden` and `visible`.
+  - `gadk-engine`: `Runner::rewind(user_id, session_id, invocation_id)` and
+    `gadk_engine::rewind::rewind` (with `RewindRequest` and `RewindError`). The agent no longer
+    sees the rewound invocation or anything after it; session-scoped state and session artifacts
+    get their values at the rewind point back (artifacts are saved again as new versions). Prompt
+    assembly, context compaction, agent selection and function-call lookups skip hidden events.
+  - `gadk-server`: `POST /apps/{app_name}/users/{user_id}/sessions/{session_id}/rewind` with
+    `{"invocationId": "…"}` (200, 400, 404, 409, 500), and
+    `SessionsApiController::with_artifact_service`. Session events in REST responses show
+    `actions.rewindBeforeInvocationId`.
+  - `gadk-vertexai`: a rewind event is stored with `rawEvent`.
+  - Example `session_rewind`.
+
+### Changed
+
+- `gadk_session::EventActions` and `gadk_server::rest::models::EventActions` have a new public
+  field `rewind_before_invocation_id`. Code that builds either with a struct literal naming every
+  field adds it (or ends the literal with `..Default::default()`). Tool and callback actions and
+  REST events sent in cannot set it.
+
 ## [0.5.45] - 2026-12-03
 
 ### Added

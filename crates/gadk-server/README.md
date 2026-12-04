@@ -50,6 +50,18 @@ axum::serve(
 .await?;
 ```
 
+## Session rewind
+
+`POST /apps/{app_name}/users/{user_id}/sessions/{session_id}/rewind` with the body
+`{"invocationId": "<id>"}` rolls the session back to just before that invocation
+(`gadk_engine::rewind`): it appends one rewind event and answers it as JSON (`200`). It answers
+`400` when the body is not JSON or `invocationId` is missing or empty, `404` when the session or
+the invocation does not exist, `409` when the invocation was already rewound and `500` otherwise
+(for example, session artifacts changed after the rewind point and the server has no artifact
+service). It applies the same authorizer check as the other session routes. In session
+responses, a rewind event carries `actions.rewindBeforeInvocationId`; an event sent in cannot
+set it.
+
 ## Configuration notes
 
 - `ServerConfig::new` sets the session service and leaves every other field at its default.

@@ -18,6 +18,8 @@ The gadk runtime. It implements the agents defined by `gadk-agent` and runs them
   (a plan, act and reason prompt whose planning text is marked as thought parts).
 - `plugin`: built-in plugins: `logging_plugin`, `new_retry_and_reflect_plugin` and
   `new_function_call_modifier_plugin`.
+- `rewind`: rolls a session back to just before one of its invocations (`Runner::rewind`, or
+  `rewind::rewind` with your own services).
 
 Dropping a runner stream early unwinds rather than aborts: started work (tool calls, parallel
 branches, workflow nodes) finishes before the after-run callbacks. Most applications use this
@@ -69,6 +71,32 @@ runner.close().await?;
 
 `Runner::in_memory` uses in-memory session, artifact and memory services and creates the
 session on its first run; `Runner::new` takes a `RunnerConfig` with your own services.
+
+## Rewinding a session
+
+```rust
+// `second_turn` is the invocation ID of the turn to undo (every event of that turn carries it).
+let rewind_event = runner.rewind("user", "s1", &second_turn).await?;
+```
+
+A rewind appends one event and deletes nothing, so it works on every session service. From then
+on prompts, context compaction, agent selection and function-call lookups skip the invocation
+and everything after it. The rewind event also restores:
+
+- session state: each session-scoped key (no `app:`, `user:` or `temp:` prefix) changed at or
+  after the rewind point gets the value the earlier events left it with, or `null` when none set
+  it;
+- session artifacts: each file (not `user:`) changed at or after the rewind point is saved again
+  with its version at that point, or as an empty part when it did not exist yet. This needs an
+  artifact service (`RewindError::NoArtifactService` otherwise).
+
+Errors: `SessionNotFound`, `InvocationNotFound` (also for an empty ID), `AlreadyRewound`,
+`NoArtifactService`, `Session`, `Artifact`; all checks run before anything is written.
+Limitations: state given at session creation that no event recorded becomes `null` when changed
+after the rewind point; `app:`/`user:` state and `user:` artifacts are not restored; a failed
+artifact save leaves the versions already saved; code outside the engine (evaluation transcripts,
+analytics, the console) still sees hidden events; memory ingestion and other side effects of the
+rewound turns are not undone.
 
 ## Features
 
