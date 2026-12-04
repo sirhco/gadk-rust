@@ -414,7 +414,7 @@ impl RunnerInner {
         stored: &dyn Session,
         msg: Option<&Content>,
     ) -> (Arc<dyn Agent>, String, bool) {
-        let events = stored.events();
+        let events = gadk_session::rewind::visible(&stored.events());
         if let Some(ev) = find_agent::handle_user_function_call_response(&events, msg)
             && let Some(sub) = self.root_agent.find_agent(&ev.author)
             && !self.is_in_graph_workflow(&sub)

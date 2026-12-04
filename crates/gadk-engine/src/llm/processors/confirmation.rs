@@ -106,11 +106,14 @@ async fn dispatch_resume_batches(
 
 /// Collects the batches of confirmed calls to resume, without dispatching them. The scan reads
 /// only the `events` snapshot, so collecting the batches first and dispatching them in order
-/// afterwards is equivalent to dispatching each batch as it is found.
+/// afterwards is equivalent to dispatching each batch as it is found. Events a rewind hides are
+/// skipped, so a rewound turn's requests and answers are not acted on.
 pub(crate) fn collect_resume_batches(
     agent_name: &str,
     events: &[Event],
 ) -> Result<Vec<ResumeBatch>, AgentError> {
+    let visible = gadk_session::rewind::visible(events);
+    let events = visible.as_slice();
     let Some(confirmation_responses) = confirmation_responses(events)? else {
         return Ok(Vec::new());
     };
@@ -562,5 +565,24 @@ mod tests {
             confirmed.load(Ordering::SeqCst),
             "tool must see the confirmation"
         );
+    }
+
+    #[test]
+    fn requests_from_a_rewound_turn_are_not_resumed() {
+        let request_event = Event {
+            invocation_id: "inv-2".into(),
+            ..event(AGENT, "model", vec![request("c1", &original("a"))])
+        };
+        let mut rewind = Event {
+            invocation_id: "rw".into(),
+            author: "user".into(),
+            ..Default::default()
+        };
+        rewind.actions.rewind_before_invocation_id = Some("inv-2".into());
+        let answer = event("user", "user", vec![confirm("c1")]);
+        let kept = vec![request_event.clone(), answer.clone()];
+        assert_eq!(collect_resume_batches(AGENT, &kept).unwrap().len(), 1);
+        let rewound = vec![request_event, rewind, answer];
+        assert!(collect_resume_batches(AGENT, &rewound).unwrap().is_empty());
     }
 }
