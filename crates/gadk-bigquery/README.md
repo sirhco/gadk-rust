@@ -78,7 +78,8 @@ compute project; **BigQuery Data Editor** too when writes are allowed.
 `BigQueryClient` is the small BigQuery v2 REST client under the tools, public for other crates
 (`gadk-analytics`, `gadk-console` and `gadk-memory-bigquery` run their queries with it):
 `list_datasets`, `get_dataset`, `list_tables`, `get_table`, `dry_run` and `query` (a query job
-with `QueryOptions`, polled until it completes). `BigQueryClient::new` uses Application Default
+with `QueryOptions`, polled up to 30 times until it completes, then `BigQueryError::Job`).
+`BigQueryClient::new` uses Application Default
 Credentials; `with_auth` takes any `AuthHeaders` (`Adc`, `NoAuth`, or your own) and
 `with_client` an HTTP client too.
 

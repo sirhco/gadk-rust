@@ -69,4 +69,5 @@ Every request carries the headers of an `AuthHeaders` implementation and
 `Adc::resolve()` builds them at once (call it inside a Tokio runtime) and fails when no
 credentials can be built; some failures (such as metadata-server credentials with no metadata
 server) still only show on the first request. `NoAuth` sends none. `CloudTraceClient::with_auth`
-and `with_parts` take any implementation. Reading traces needs Cloud Trace User (`roles/cloudtrace.user`) on the project.
+and `with_parts` take any implementation. Reading traces needs Cloud Trace User
+(`roles/cloudtrace.user`) on the project.

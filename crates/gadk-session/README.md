@@ -11,8 +11,8 @@ and the storage interface behind it.
   Engine).
 - `Event` is one interaction: a model response plus author, invocation ID, timestamp and
   `EventActions` (state delta, artifact delta, agent transfer, escalation, compaction, rewind
-  marker). `ToolConfirmation` (hint, decision, payload) is the confirmation a tool asks of the
-  user before it runs, carried in `EventActions::requested_tool_confirmations`.
+  marker). `ToolConfirmation` (`hint`, `confirmed`, `payload`) is the confirmation a tool asks
+  of the user before it runs, carried in `EventActions::requested_tool_confirmations`.
 - Session state keys are scoped by prefix: `app:` (shared by every user of an app), `user:`
   (shared by a user's sessions) and `temp:` (dropped after the current invocation).
 - `compaction` summarizes older events so the prompt stays small as a conversation grows;

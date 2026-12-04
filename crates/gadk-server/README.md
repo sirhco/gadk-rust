@@ -66,8 +66,11 @@ axum::serve(
 | `GET D/metrics-info` | an empty eval metrics list |
 | `D/builder…`, `D/tests…`, `D/eval_sets…`, `D/eval_results…`, `/apps/{app_name}/eval_sets…`, `/apps/{app_name}/eval_results` | 501 with a body naming the missing feature (`GET D/builder` answers an empty 200); run evals with `gadk-eval` |
 
-The Pub/Sub and Eventarc controllers in `rest::triggers` are not in this table: the launcher
-mounts them at `POST /apps/{app_name}/trigger/pubsub` and `…/trigger/eventarc`.
+Paths are relative to where the router is mounted; the launcher's `api` sublauncher puts it under
+`/api` by default (`-path_prefix`). The Pub/Sub and Eventarc controllers in `rest::triggers` are
+not in this table: the launcher mounts them at `POST /apps/{app_name}/trigger/pubsub` and
+`…/trigger/eventarc`, also under `/api` by default (each trigger sublauncher has its own
+`-path_prefix`).
 
 ## Session rewind
 

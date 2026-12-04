@@ -26,9 +26,9 @@ let provider = registry
   `Selector::Latest`.
 - `PromptStore`: `load_all`, `load_all_with_rollouts` and `load_prompt(name)` (one prompt and
   its rollouts) read; `create_version` (`create_version_reporting` also says whether a version
-  was written), `set_label` (compare-and-set on the label's current version), `remove_label`
-  and the rollout calls below write. A version whose content hash equals the latest one's is
-  not written again.
+  was written), `set_label` (checks the label's current version first when an expected one is
+  given), `remove_label` and the rollout calls below write. A version whose content hash equals
+  the latest one's is not written again.
 - `PromptRegistryBuilder::refresh_interval` sets the polling interval
   (`DEFAULT_REFRESH_INTERVAL` by default, `Duration::ZERO` to disable background refresh);
   `meter_provider` sets where the refresh metrics go. Without it the instruments bind to the

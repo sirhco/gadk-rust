@@ -46,8 +46,9 @@ my-agent web -port 9000 api a2a
 my-agent -h                 # every command line and flag
 ```
 
-The console prints the agent's replies without their thought parts (`-streaming_mode sse`
-streams them as they arrive). When the agent waits for the user (a tool confirmation, an
+The console prints the agent's replies without their thought parts. It streams them as they
+arrive when stdout is a terminal (the default is `sse` there and `none` otherwise; set
+`-streaming_mode` to choose). When the agent waits for the user (a tool confirmation, an
 `adk_request_credential` consent request, a workflow input request), it prompts for the answer;
 for a consent request it prints the consent URL and sends back the pasted redirect address.
 

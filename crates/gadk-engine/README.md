@@ -23,7 +23,8 @@ The gadk runtime. It implements the agents defined by `gadk-agent` and runs them
   `rewind::rewind` with your own services).
 
 Dropping a runner stream early unwinds rather than aborts: started work (tool calls, parallel
-branches, workflow nodes) finishes before the after-run callbacks. Most applications use this
+branches, workflow nodes) finishes before the after-run callbacks, so a tool that ignores
+cancellation holds up the after-run callbacks until it returns. Most applications use this
 crate through the `gadk` façade (`gadk::engine`, and the common types in `gadk::prelude`).
 
 ## Example
@@ -89,9 +90,10 @@ an LLM agent (`Runner::new` fails otherwise).
   `adk_request_credential` call. When the user's next message answers it, the engine stores the
   credential under its `temp:` key and runs every tool call that waited for it again; a call
   that asks again gets its new request in the same step.
-- Tools wrapped with `gadk_agent::with_confirmation` ask with an `adk_request_confirmation`
-  call; the user's answer runs the call again with that decision (a rejected call returns an
-  error to the model).
+- The tools of a toolset wrapped with `gadk_agent::with_confirmation`, and function tools built
+  with `require_confirmation` set in their `FunctionToolConfig`, ask with an
+  `adk_request_confirmation` call; the user's answer runs the call again with that decision (a
+  rejected call returns an error to the model).
 - With Gemini's built-in code execution (`gadk_tools::gemini::CodeExecution`) and an artifact
   service on the runner, files in the model's response (charts, CSVs) are saved as artifacts
   named `code_execution_<event id>_<n>.<ext>`, listed in the event's `artifact_delta` and
