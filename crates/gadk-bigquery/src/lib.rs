@@ -18,7 +18,8 @@
 //! `list_table_ids`, `get_table_info` and `execute_sql`. `execute_sql` is read-only by default
 //! ([`WriteMode::Blocked`]); [`WriteMode::Protected`] also allows writes to the temporary tables
 //! of a BigQuery session that belongs to the agent session, and [`WriteMode::Allowed`] runs any
-//! statement. [`BigQueryClient`] is the small BigQuery v2 REST client the tools use.
+//! statement. [`BigQueryClient`] is the small BigQuery v2 REST client the tools use; other
+//! crates run their queries with it too. [`ident`] has the project, dataset and table id checks.
 //!
 //! Query results are JSON objects per row: INT64 values are numbers up to 2^53 and strings
 //! beyond, FLOAT64 values are numbers (NaN and infinities are strings), NUMERIC and BIGNUMERIC

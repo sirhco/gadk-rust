@@ -38,6 +38,12 @@
 //! [`to_mcp_tool`] goes the other way: it turns a gadk tool into an MCP tool definition for an
 //! MCP server.
 //!
+//! When [`Config::auth`] is a provider that needs the end user's consent (such as
+//! `gadk_auth::OAuth2UserProvider`), a user who has not granted access yet gets one authorize
+//! tool (`<prefix>_authorize`, or `mcp_authorize`) instead of the server's tools; it asks for
+//! consent through `adk_request_credential`. A call whose credential needs consent again returns
+//! `authorization_required` naming that tool.
+//!
 //! Close a toolset with [`McpToolset::close`] when it is no longer used; dropping it cancels its
 //! sessions without waiting.
 

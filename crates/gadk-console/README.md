@@ -2,15 +2,15 @@
 
 `gadk-console`, a local web console for gadk agents. It shows the traces your agents exported to
 Cloud Trace, with each span's Cloud Logging entries attached, and it browses the `gadk-prompts`
-registry: versions, diffs and labels. With `--reports`, it also shows the reports of
+registry: versions, diffs, labels and rollouts. With `--reports`, it also shows the reports of
 `gadk-eval-monitor` monitors, compares the variants of its experiments and shows the decisions of
 its rollout guards. With a price file (`--prices`) it prices token counts. With the BigQuery trace
 source it also shows usage and cost by model, agent, prompt version and trace, lists and adds
 scores, walks a review queue of the traces not yet scored, browses sessions and users (each
 session's turns as a conversation, with tokens, cost, errors and thumbs), serves the same data as
 a read-only JSON API under `/api/v1`, and, with `--datasets`, adds a trace's runs to an eval set.
-It runs on your machine, listens on 127.0.0.1 only, and reads
-Google Cloud with your Application Default Credentials.
+It runs on your machine, listens on 127.0.0.1 only, and reads Google Cloud with your Application
+Default Credentials.
 
 ```sh
 cargo install gadk-console
@@ -28,6 +28,8 @@ The console prints its URL and serves until you stop it (Ctrl-C).
 | `--store <url>` | none | Prompt store: `file://<dir>` or `firestore://<project>/<database>[/<root>]`. Without it the prompt pages say "no store configured" and the label and rollout routes return 404. |
 | `--reports <url>` | none | Monitor report store: `file://<dir>`, a directory, or `gs://<bucket>[/<prefix>]` (the `--out` of `gadk-eval monitor`, or the `<url>` of `gadk-eval report`). Experiments are read from its `experiments/` and guard reports from its `guards/` (the `--out` of `gadk-eval guard`). Without it the Evals, Experiments and Guards pages answer 404 "no report store configured". |
 | `--port <n>` | `8765` | Port on 127.0.0.1; `0` picks a free one (the printed URL shows it) |
+| `--traces <url>` | Cloud Trace + Cloud Logging | Trace source: `bigquery://<project>.<dataset>.<table>` reads the agent-analytics table instead, and turns on the BigQuery-only pages. See [BigQuery traces](#bigquery-traces). |
+| `--bigquery-max-bytes <n>` | `1073741824` (1 GiB) | Most bytes one BigQuery query may bill (with `--traces bigquery://…`) |
 | `--log-id <id>` | `gadk` | Cloud Logging log id the agents write (`with_cloud_log_name` in `gadk-telemetry`) |
 | `--prices <file>` | none | Price file (YAML, USD per 1,000,000 tokens per model). Without it, cost cells show `—`; token counts still show. See [Usage and cost](#usage-and-cost). |
 | `--author <name>` | `$USER`, else `$USERNAME`, else `console` | Author of the scores you add on `/traces/{id}` (BigQuery source). See [Scores](#scores). |
@@ -37,8 +39,8 @@ The console prints its URL and serves until you stop it (Ctrl-C).
 
 Exit codes: 2 for a usage error (clap's message), 1 when startup fails (a bad store URL, a bad
 report store URL, a bad price file, a bad rubric file, a `--datasets` directory that does not
-exist, an `--api-origin` that is not an exact origin, missing credentials for a `gs://` report store or for `--datasets`, or a port already in
-use), with a one-line `gadk-console: …` message.
+exist, an `--api-origin` that is not an exact origin, missing credentials for a `gs://` report
+store or for `--datasets`, or a port already in use), with a one-line `gadk-console: …` message.
 
 ## Prerequisites
 
@@ -163,8 +165,9 @@ The console is for one developer on their own machine:
   too, and the API has no write routes. List only apps you trust: a listed origin's pages can
   read everything the API serves.
 - There is no login. Anyone who can reach the port on your machine (other local users, or
-  processes you run) can read your traces, logs and monitor reports, which may include prompts, completions and
-  production user messages, and change prompt labels with your credentials. Don't run it on a shared host.
+  processes you run) can read your traces, logs and monitor reports, which may include prompts,
+  completions and production user messages, and change prompt labels with your credentials.
+  Don't run it on a shared host.
 
 ## BigQuery traces
 
@@ -248,9 +251,10 @@ leaves out calls to models without a price.
 cost per bucket (without `--prices`, the input + output + reasoning tokens per bucket), labeled
 with the largest and the latest bucket's value and the first and last buckets' start times in
 UTC. With a price file, calls to models without a price count as 0, and when the range has any,
-a note under the chart says so. The Totals, By model, By agent and By prompt tables end with a `Trend` column: a
-sparkline of the same metric per bucket for each row, scaled to the row's own largest bucket
-(the row's size is in its other columns). The buckets are aligned to the start of the range:
+a note under the chart says so. The Totals, By model, By agent and By prompt tables end with a
+`Trend` column: a sparkline of the same metric per bucket for each row, scaled to the row's own
+largest bucket (the row's size is in its other columns). The buckets are aligned to the start of
+the range:
 
 | Range | Bucket | Buckets |
 |---|---|---|
@@ -308,8 +312,8 @@ answer 404 with a note.
   without judge scores is left out; any other non-blank `judge` value is a 400,
   `judge: must be fail`) and a range (`1h`, `6h`, `24h` or `7d`, the default). Review links,
   the review bar and the score, rubric and dataset forms keep the filter. A trace is in the
-  window when it has an `LLM_RESPONSE` row in it, and pending while no console score with exactly that name is on it
-  (by `trace_id`, or by one of its invocations).
+  window when it has an `LLM_RESPONSE` row in it, and pending while no console score with exactly
+  that name is on it (by `trace_id`, or by one of its invocations).
 - The page lists at most 100 pending traces, newest first by their first LLM response: the time,
   the trace, its prompt versions (`name@version`) and its app thumbs-down count. With more it
   says `100+ pending (showing 100)`.
@@ -427,14 +431,14 @@ The Sessions tab groups the agent-analytics rows by session and by user. It need
 `--traces bigquery://…`; with the Cloud Trace source `/sessions`, `/sessions/{id}` and `/users`
 answer 404 with a note.
 
-- A session's activity rows are its rows in the window other than `FEEDBACK` rows. Its user and root
-  agent come from its earliest `INVOCATION_STARTING` row in the window (the user shows `(none)` when
-  it has none, and the agent cell is left empty). Turns are its distinct invocations; errors are its
-  `LLM_ERROR` and `TOOL_ERROR` rows and rows with status `ERROR`; tokens are input + output +
-  reasoning of its `LLM_RESPONSE` rows, and the cost prices them per model (`—` without prices,
-  `$x*` when some models have none). 👍 and 👎 count the latest boolean score per invocation, name and
-  source. Every count covers the window only, so a session that started before it shows only its
-  later turns.
+- A session's activity rows are its rows in the window other than `FEEDBACK` rows. Its user and
+  root agent come from its earliest `INVOCATION_STARTING` row in the window (the user shows
+  `(none)` when it has none, and the agent cell is left empty). Turns are its distinct
+  invocations; errors are its `LLM_ERROR` and `TOOL_ERROR` rows and rows with status `ERROR`;
+  tokens are input + output + reasoning of its `LLM_RESPONSE` rows, and the cost prices them per
+  model (`—` without prices, `$x*` when some models have none). 👍 and 👎 count the latest
+  boolean score per invocation, name and source. Every count covers the window only, so a
+  session that started before it shows only its later turns.
 - `/sessions` lists at most 100 sessions per page, newest last activity first, with a `Next →`
   link to the following ones. `range` is `1h`, `6h`, `24h` (the default) or `7d`; `user` and
   `agent` (at most 128 bytes each, trimmed) keep only the sessions of that user or root agent.
@@ -448,9 +452,9 @@ answer 404 with a note.
   the window) shows `(no content logged)`, and a transcript that could not be fully rebuilt says
   `content incomplete` with the reasons.
   If the transcripts cannot be read, the page keeps the metrics and says why in a banner.
-- `/users` (`range` defaults to `7d`, optional `agent`) lists at most 100 users, most recent first,
-  with their sessions, turns, tokens, cost, errors, thumbs and last activity; each links to its
-  sessions. Sessions without a user count as `(none)`.
+- `/users` (`range` defaults to `7d`, optional `agent`) lists at most 100 users, most recent
+  first, with their sessions, turns, tokens, cost, errors, thumbs and last activity; each links
+  to its sessions. Sessions without a user count as `(none)`.
 - The queries read only the window (at most 7 days) under `--bigquery-max-bytes`, with every
   filter and id as a query parameter. With the BigQuery source the console builds the transcript
   reader at startup, which loads Application Default Credentials; without `--datasets` a failure
@@ -668,9 +672,9 @@ cases were added.
   `[A-Za-z0-9_-]+` (a domain-scoped project fails at startup).
 - Adds from this console are serialized, and every write goes through a temporary file next to
   the target: a new file is linked into place (never overwriting one that appeared meanwhile),
-  an append renames over the old file, keeping its permissions. The lock does not cover other writers: a concurrent
-  `gadk-eval export --append` to the same file, or a hand edit, can be lost (the last write
-  wins), so do not run both on one file at once.
+  an append renames over the old file, keeping its permissions. The lock does not cover other
+  writers: a concurrent `gadk-eval export --append` to the same file, or a hand edit, can be lost
+  (the last write wins), so do not run both on one file at once.
 - The files hold production text; nothing is uploaded.
 
 ## Library access

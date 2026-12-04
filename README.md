@@ -4,7 +4,8 @@ gadk is an agent development kit for Rust, modelled on Google's
 [Agent Development Kit](https://google.github.io/adk-docs/) (ADK). You use it to build, run, serve
 and deploy AI agents: LLM agents with tools, multi-agent workflows, live (bidirectional streaming)
 sessions, persistent sessions and memory, an ADK REST API server, the Agent2Agent (A2A) protocol, a
-launcher and a deploy CLI, and OpenTelemetry and BigQuery observability.
+launcher and a deploy CLI, OpenTelemetry and BigQuery observability, offline and production
+evaluation, a versioned prompt registry and a local web console.
 
 - Rust: edition 2024, MSRV 1.95 (developed on the toolchain in `rust-toolchain.toml`)
 - License: Apache-2.0 (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE))
@@ -16,7 +17,7 @@ Add gadk from crates.io:
 
 ```toml
 [dependencies]
-gadk = "0.4"   # default features: gemini, gcp, mcp
+gadk = "0.5"   # default features: gemini, gcp, mcp
 tokio = { version = "1", features = ["full"] }
 futures = "0.3"
 ```
@@ -58,7 +59,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `gadk::prelude` also brings in tools (`FunctionTool`, `AgentTool`), workflow agents
 (`sequential_agent`, `parallel_agent`, `loop_agent`), graph workflows (`workflow_agent`,
-`function_node`, `Edge`) and the session, artifact and memory services. The API follows ADK's
+`function_node`, `Edge`), planners (`BuiltInPlanner`, `PlanReActPlanner`) and the session,
+artifact and memory services. The API follows ADK's
 names, so ADK's documentation and samples map directly onto it.
 
 ## Façade features
@@ -109,11 +111,11 @@ The `gadk` crate re-exports the member crates as modules (`gadk::agent`, `gadk::
 | [`gadk-artifact-gcs`](crates/gadk-artifact-gcs/README.md) | GCS artifact service |
 | [`gadk-memory`](crates/gadk-memory/README.md) | Long-term memory service |
 | [`gadk-memory-bigquery`](crates/gadk-memory-bigquery/README.md) | BigQuery memory service: embeddings from gadk or BigQuery ML, semantic search with `VECTOR_SEARCH` |
-| [`gadk-vertexai`](crates/gadk-vertexai/README.md) | Vertex AI Agent Engine sessions and memory |
+| [`gadk-vertexai`](crates/gadk-vertexai/README.md) | Vertex AI Agent Engine sessions and Memory Bank, RAG Engine memory, Example Store examples, reasoning-engine client |
 | [`gadk-agent`](crates/gadk-agent/README.md) | Agent API: agents, contexts, tools, callbacks, plugins, fibers, cancel causes |
-| [`gadk-engine`](crates/gadk-engine/README.md) | LLM agent and flow, workflows, workflow agents, runner, built-in tools |
-| [`gadk-tools`](crates/gadk-tools/README.md) | Built-in tools that need no auth (Gemini tools, artifacts, memory, tool search, skills) |
-| [`gadk-auth`](crates/gadk-auth/README.md) | Credentials, providers, credential store, refresh-and-retry transport |
+| [`gadk-engine`](crates/gadk-engine/README.md) | LLM agent and flow, workflows, workflow agents, runner, function and agent tools, planners, built-in plugins, session rewind |
+| [`gadk-tools`](crates/gadk-tools/README.md) | Built-in tools that need no auth (Gemini tools, artifacts, memory, few-shot examples, tool search, skills) |
+| [`gadk-auth`](crates/gadk-auth/README.md) | Credentials, providers, credential store, refresh-and-retry transport, per-user OAuth consent |
 | [`gadk-mcp`](crates/gadk-mcp/README.md) | MCP toolset (on `rmcp`) |
 | [`gadk-server`](crates/gadk-server/README.md) | ADK REST API server, authn, authz, Agent Engine server |
 | [`gadk-a2a`](crates/gadk-a2a/README.md) | Agent2Agent server and remote agent (on the A2A Rust SDK) |
@@ -122,6 +124,7 @@ The `gadk` crate re-exports the member crates as modules (`gadk::agent`, `gadk::
 | [`gadk-agentregistry`](crates/gadk-agentregistry/README.md) | Agent Registry client |
 | [`gadk-telemetry`](crates/gadk-telemetry/README.md) | OpenTelemetry providers, OTLP and GCP export (Cloud Trace, Cloud Monitoring, Cloud Logging) |
 | [`gadk-agentanalytics`](crates/gadk-agentanalytics/README.md) | BigQuery Agent Analytics plugin |
+| [`gadk-analytics`](crates/gadk-analytics/README.md) | Typed BigQuery queries over the agent-analytics table: usage and cost, sessions, prompt versions, scores, review queues |
 | [`gadk-goyaml`](crates/gadk-goyaml/README.md) | YAML library that reads and writes YAML exactly as ADK does (internal) |
 | [`gadk-configurable`](crates/gadk-configurable/README.md) | YAML agent configs, conformance record/replay, `adkcli` (internal) |
 | [`gadk-httprr`](crates/gadk-httprr/README.md) | HTTP record/replay for deterministic tests |
@@ -132,9 +135,9 @@ The `gadk` crate re-exports the member crates as modules (`gadk::agent`, `gadk::
 | [`gadk-firestore`](crates/gadk-firestore/README.md) | Firestore REST client shared by the Firestore backends: configuration, transactions, test fake |
 | [`gadk-prompts-firestore`](crates/gadk-prompts-firestore/README.md) | Firestore store for `gadk-prompts` |
 | [`gadk-prompts-cli`](crates/gadk-prompts-cli/README.md) | `gadk-prompts` CLI: manage prompt versions and labels in a file or Firestore store |
-| [`gadk-console`](crates/gadk-console/README.md) | Local web console: Cloud Trace traces with their Cloud Logging entries, the prompt registry, and Evals pages for `gadk-eval-monitor` reports |
+| [`gadk-console`](crates/gadk-console/README.md) | Local web console: traces from Cloud Trace (with their Cloud Logging entries) or BigQuery, the prompt registry, `gadk-eval-monitor` reports, usage and cost, scores and review, sessions and users, a read-only JSON API |
 | [`gadk-console-client`](crates/gadk-console-client/README.md) | Typed async client for the console's JSON API, generated from its OpenAPI document |
-| [`gadk-eval`](crates/gadk-eval/README.md) | Offline agent evaluation: YAML eval sets, deterministic, tool-trajectory and LLM-judge scorers, per-variant reports |
+| [`gadk-eval`](crates/gadk-eval/README.md) | Offline agent evaluation: YAML eval sets, simulated users, deterministic, tool-trajectory, LLM-judge, grounding and safety scorers, per-variant reports |
 | [`gadk-eval-monitor`](crates/gadk-eval-monitor/README.md) | Production eval monitors: grade logged runs from the BigQuery analytics table or Cloud Trace with gadk-eval scorers; the `gadk-eval` CLI |
 
 Binaries: `gadk` (the deploy CLI, [README](crates/gadk-cli/README.md)), `gadk-console` (the
@@ -159,6 +162,7 @@ cargo deny check
 cargo +1.95 build --workspace --all-features     # MSRV
 python3 scripts/check-workspace-deps.py && python3 scripts/check_workspace_deps_test.py
 python3 scripts/check-go-refs.py && python3 scripts/check_go_refs_test.py
+python3 scripts/gen-console-client.py --check && python3 scripts/gen_console_client_test.py
 RUSTDOCFLAGS="-D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_links" \
   cargo doc --workspace --no-deps --all-features
 ```

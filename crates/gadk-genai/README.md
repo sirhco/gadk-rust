@@ -5,10 +5,10 @@ responses that agents, models, sessions and tools exchange. The types mirror the
 the Gemini API and Vertex AI REST APIs (camelCase field names, zero values omitted, bytes as
 base64), so they serialize straight onto the wire.
 
-This crate holds types only; it has no HTTP client. The model crates (`gadk-gemini`,
-`gadk-vertexai`, and the Anthropic and OpenAI adapters) send and receive these types, and the
-rest of gadk uses them as its common message format. Most users reach it through the `gadk`
-facade as `gadk::genai` rather than depending on it directly.
+This crate holds types only; it has no HTTP client. The model crates (`gadk-gemini` for the Gemini
+API and Vertex AI, and the `gadk-anthropic` and `gadk-openai` adapters) send and receive these
+types, and the rest of gadk uses them as its common message format. Most users reach it through the
+`gadk` facade as `gadk::genai` rather than depending on it directly.
 
 Main types:
 

@@ -259,8 +259,8 @@ and `Never` none; a `confirmation_provider` overrides the mode per call.
 ## Limits
 
 Not supported: Swagger 2.0, remote `$ref`s, cookie parameters, form and multipart bodies,
-choosing credentials from `securitySchemes`, response schemas in the declaration, and streaming responses. Fetched documents are
-limited to 10 MiB and 30 s.
+choosing credentials from `securitySchemes`, response schemas in the declaration, and streaming
+responses. Fetched documents are limited to 10 MiB and 30 s.
 
 ## License
 

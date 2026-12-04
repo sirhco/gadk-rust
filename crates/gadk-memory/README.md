@@ -38,7 +38,8 @@ for entry in found.memories {
 ```
 
 Pass the service to `RunnerConfig::memory_service` to make it available to an agent's memory
-tools.
+tools. `add_session_to_memory` ingests every event of the session, including events that a
+session rewind (`Runner::rewind`) hides from the agent.
 
 ## Incremental ingestion (experimental)
 

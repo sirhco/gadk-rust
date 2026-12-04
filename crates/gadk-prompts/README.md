@@ -24,6 +24,11 @@ let provider = registry
 
 - `Selector` picks a version by label (`Selector::Label`), number (`Selector::Version`) or
   `Selector::Latest`.
+- `PromptStore`: `load_all`, `load_all_with_rollouts` and `load_prompt(name)` (one prompt and
+  its rollouts) read; `create_version` (`create_version_reporting` also says whether a version
+  was written), `set_label` (compare-and-set on the label's current version), `remove_label`
+  and the rollout calls below write. A version whose content hash equals the latest one's is
+  not written again.
 - `PromptRegistryBuilder::refresh_interval` sets the polling interval
   (`DEFAULT_REFRESH_INTERVAL` by default, `Duration::ZERO` to disable background refresh);
   `meter_provider` sets where the refresh metrics go. Without it the instruments bind to the
@@ -62,8 +67,8 @@ store.set_rollout("support-triage", &Label::production(), None).await?;
 
 - `Rollout::new(version, percent)` needs `version >= 1` and `1 <= percent <= 99`; the version
   must exist and differ from the label's. One rollout per label.
-- Bucketing: the key is the session id (`ReadonlyContext::session_id`), and
-  `bucket = u64::from_be_bytes(first 8 bytes of SHA-256(name || 0x00 || label || 0x00 || key)) % 100`;
+- Bucketing: the key is the session id (`ReadonlyContext::session_id`), and the bucket is
+  `u64::from_be_bytes(first 8 bytes of SHA-256(name || 0x00 || label || 0x00 || key)) % 100`;
   the rollout version is served when `bucket < percent`. The same session always gets the same
   version, and raising the percent keeps every session already on the rollout version there
   (it only moves more sessions onto it).
@@ -100,7 +105,13 @@ store.set_rollout("support-triage", &Label::production(), None).await?;
   let prod = Label::production();
   // Ramp v4 from 10% to 50% only if production is still at v3 with v4 at 10%.
   store
-      .set_rollout_if("support-triage", &prod, Some(Rollout::new(4, 50)?), 3, Some(Rollout::new(4, 10)?))
+      .set_rollout_if(
+          "support-triage",
+          &prod,
+          Some(Rollout::new(4, 50)?),
+          3,
+          Some(Rollout::new(4, 10)?),
+      )
       .await?;
   ```
 - Guarded rollouts: `gadk-eval guard` (crate `gadk-eval-monitor`) compares the label's version

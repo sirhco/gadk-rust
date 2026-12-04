@@ -48,18 +48,18 @@ and one event.
 `create` and `append_event` each run one Firestore transaction that reads, decides and then
 commits.
 
-`create` reads the session, app and user documents (one `batchGet`) and, when the session does
-not exist, the names of the session's event documents (one `runQuery`). An existing session
-fails with `session already exists: <id>` and nothing is written. Otherwise one commit writes the app and user documents the
-state touches, deletes any events left behind by an earlier session of that ID (one its TTL
-removed), and creates the session; a concurrent write to the session aborts the commit rather
-than losing an event. A commit holds at most 500 writes; when there are more leftover events
-than fit beside the session, app and user writes, the oldest excess is deleted first, outside
-the transaction in commits of at most 500 deletes, and the transaction runs again. The
-commit's delete budget is 499 minus one for each of the app and user documents the state
-touches (497 to 499 deletes), so this happens only past that many leftover events; if, at that
-moment, two creates of the same session ID run concurrently, the losing one's outside deletes
-can remove an event the winner has just appended (a very rare race).
+`create` reads the session, app and user documents (one `batchGet`) and, when the session does not
+exist, the names of the session's event documents (one `runQuery`). An existing session fails with
+`session already exists: <id>` and nothing is written. Otherwise one commit writes the app and user
+documents the state touches, deletes any events left behind by an earlier session of that ID (one
+its TTL removed), and creates the session; a concurrent write to the session aborts the commit
+rather than losing an event. A commit holds at most 500 writes; when there are more leftover events
+than fit beside the session, app and user writes, the oldest excess is deleted first, outside the
+transaction in commits of at most 500 deletes, and the transaction runs again. The commit's delete
+budget is 499 minus one for each of the app and user documents the state touches (497 to 499
+deletes), so this happens only past that many leftover events; if, at that moment, two creates of
+the same session ID run concurrently, the losing one's outside deletes can remove an event the
+winner has just appended (a very rare race).
 
 `append_event` reads the session (and the app and user documents when the event's state delta
 has `app:` or `user:` keys), then writes those documents, the event and the session. It refuses
@@ -73,13 +73,13 @@ all with 50, 100, 200 and 400 ms between them, and then fails with `firestore tr
 aborted after 5 attempts: <status> <body>`. A missing session, the stale error and any other
 error are returned at once.
 
-`get` reads the session, app and user documents and then the events, ordered by name
-ascending, which Firestore's built-in single-field index serves (no composite index is
-needed). `num_recent_events` takes the last N events: events are numbered from 0 to the
-session's `next_seq`, so the query starts at a cursor on event `next_seq - N` and stops after
-N. Then `after` keeps the events at or after that time. `list` with an empty `user_id` lists every user's sessions of the
-app. `delete` removes the events and then the session, in commits of at most 500 writes; a
-missing session is not an error.
+`get` reads the session, app and user documents and then the events, ordered by name ascending,
+which Firestore's built-in single-field index serves (no composite index is needed).
+`num_recent_events` takes the last N events: events are numbered from 0 to the session's `next_seq`,
+so the query starts at a cursor on event `next_seq - N` and stops after N. Then `after` keeps the
+events at or after that time. `list` with an empty `user_id` lists every user's sessions of the app.
+`delete` removes the events and then the session, in commits of at most 500 writes; a missing
+session is not an error.
 
 ## TTL
 
@@ -120,13 +120,13 @@ export FIRESTORE_EMULATOR_HOST=localhost:8080
 
 ## Costs
 
-`get` reads 3 documents and the events it returns (a query that returns none still costs one
-read). `create` is one transaction: a `batchGet` of 3 documents plus, when the session does not exist,
-a `runQuery` over the session's event names (one read per leftover event, at least one), then 1 to 3 writes and one
-delete per leftover event. `append_event` reads 1 to 3 documents and writes 2 to 4. `list`
-reads one document per session; when it finds any, it also reads one document per distinct
-user and the app document. A
-transaction that Firestore aborts and the service runs again costs its reads again.
+`get` reads 3 documents and the events it returns (a query that returns none still costs one read).
+`create` is one transaction: a `batchGet` of 3 documents plus, when the session does not exist, a
+`runQuery` over the session's event names (one read per leftover event, at least one), then 1 to 3
+writes and one delete per leftover event. `append_event` reads 1 to 3 documents and writes 2 to 4.
+`list` reads one document per session; when it finds any, it also reads one document per distinct
+user and the app document. A transaction that Firestore aborts and the service runs again costs its
+reads again.
 
 ## Testing
 

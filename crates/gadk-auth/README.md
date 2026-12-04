@@ -68,14 +68,14 @@ let calendar_user = Arc::new(
 - **The round trip:** a call for a user without a token fails with a `ConsentRequiredError`.
   A tool hands it to `gadk_auth::consent::handle(ctx, provider, consent)`:
   - the first time, `handle` records an `adk_request_credential` request for the call and
-    returns `ConsentStep::Requested`, and the tool returns a pending result; the engine sends
-    the request to the client;
+    returns `ConsentStep::Requested`, and the tool returns a pending result
+    (`consent::pending_result()`); the engine sends the request to the client;
   - when the user answers, the engine writes the answer to the session state as
     `temp:<credential key>` and runs the call again; `handle` then calls
     `CredentialProvider::complete_consent`, which exchanges the code and stores the token, and
     returns `ConsentStep::Retry`, and the tool repeats its request.
 
-  The OpenAPI toolset does this for you. MCP toolsets do not support it yet.
+  The OpenAPI toolset does this for you, and MCP toolsets do it through an authorize tool.
 - **Answers:** a client answers with the config it was sent, its
   `exchangedAuthCredential.oauth2.authResponseUri` set to the address the browser was
   redirected to (or `authCode` and `state` set). The console launcher does this: it prints the
