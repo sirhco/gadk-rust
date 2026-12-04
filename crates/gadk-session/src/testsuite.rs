@@ -133,6 +133,7 @@ where
         "append_event/when_session_deleted_returns_not_found" => append_event_when_session_deleted_returns_err_not_found,
         "append_event/ok" => append_event_ok,
         "append_event/compaction_record_round_trips" => append_event_compaction_record_round_trips,
+        "append_event/rewind_marker_round_trips" => append_event_rewind_marker_round_trips,
         "append_event/requested_auth_configs_round_trip" => append_event_requested_auth_configs_round_trip,
         "append_event/requested_auth_config_that_does_not_decode_is_refused" => append_event_requested_auth_config_that_does_not_decode_is_refused,
         "append_event/a_hole_still_names_its_event_after_a_round_trip" => append_event_a_hole_still_names_its_event_after_a_round_trip,
@@ -763,6 +764,54 @@ async fn append_event_compaction_record_round_trips(
 }
 
 /// The `call-1` request of the `requested_auth_configs_round_trip` case.
+async fn append_event_rewind_marker_round_trips(
+    t: &mut T,
+    s: Arc<dyn SessionService>,
+    opts: &SuiteOptions,
+) -> Outcome {
+    // A rewind event carries its marker only on actions.rewind_before_invocation_id; a backend
+    // that drops it brings the rewound turns back into the prompt.
+    let app = app_name(opts);
+    let created = s
+        .create(create_req(&app, "user1"))
+        .await
+        .map_err(|e| format!("Setup: create failed: {e}"))?;
+    let mut event = Event {
+        actions: EventActions {
+            rewind_before_invocation_id: Some("inv-1".into()),
+            state_delta: state(&[("k", json!("before"))]),
+            ..Default::default()
+        },
+        ..simple_event("rewind_event", "inv-rewind")
+    };
+    s.append_event(created.as_ref(), &mut event)
+        .await
+        .map_err(|e| format!("append_event() error = {e}"))?;
+
+    let got = s
+        .get(get_req(&app, "user1", created.id()))
+        .await
+        .map_err(|e| format!("get() error = {e}"))?;
+    let snap = snapshot(got.as_ref());
+    if snap.events.len() != 1 {
+        return Err(format!("Expected 1 event, got {}", snap.events.len()));
+    }
+    let marker = snap.events[0]
+        .actions
+        .rewind_before_invocation_id
+        .as_deref();
+    if marker != Some("inv-1") {
+        t.errorf(format!(
+            "rewind_before_invocation_id = {marker:?}, want Some(\"inv-1\")"
+        ));
+    }
+    let k = value_of(&snap, "k");
+    if k != Some(json!("before")) {
+        t.errorf(format!("state k = {k:?}, want Some(\"before\")"));
+    }
+    Ok(())
+}
+
 fn requested_auth_configs() -> BTreeMap<String, Config> {
     let flow = OAuthFlow {
         authorization_url: "https://example.com/authorize".into(),
@@ -1501,6 +1550,7 @@ mod tests {
                 "append_event/when_session_deleted_returns_not_found",
                 "append_event/ok",
                 "append_event/compaction_record_round_trips",
+                "append_event/rewind_marker_round_trips",
                 "append_event/requested_auth_configs_round_trip",
                 "append_event/requested_auth_config_that_does_not_decode_is_refused",
                 "append_event/a_hole_still_names_its_event_after_a_round_trip",

@@ -171,6 +171,8 @@ pub(crate) fn event_needs_raw_event(event: &Event) -> bool {
         || event.response.output_transcription.is_some()
         // A context-compaction summary lives entirely on actions.compaction.
         || event.actions.compaction.is_some()
+        // A rewind marker has no SessionEvent column either.
+        || event.actions.rewind_before_invocation_id.is_some()
 }
 
 /// The event's JSON as a `Struct` (its numbers written as doubles).
