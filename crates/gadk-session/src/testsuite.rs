@@ -763,7 +763,7 @@ async fn append_event_compaction_record_round_trips(
     Ok(())
 }
 
-/// The `call-1` request of the `requested_auth_configs_round_trip` case.
+/// A rewind event keeps its marker through append and get.
 async fn append_event_rewind_marker_round_trips(
     t: &mut T,
     s: Arc<dyn SessionService>,
@@ -812,6 +812,7 @@ async fn append_event_rewind_marker_round_trips(
     Ok(())
 }
 
+/// The `call-1` request of the `requested_auth_configs_round_trip` case.
 fn requested_auth_configs() -> BTreeMap<String, Config> {
     let flow = OAuthFlow {
         authorization_url: "https://example.com/authorize".into(),

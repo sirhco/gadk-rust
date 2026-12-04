@@ -10,7 +10,8 @@ and the storage interface behind it.
   `gadk-session-firestore` (Google Cloud Firestore) and `gadk-vertexai` (Vertex AI Agent
   Engine).
 - `Event` is one interaction: a model response plus author, invocation ID, timestamp and
-  `EventActions` (state delta, artifact delta, agent transfer, escalation, compaction, rewind marker).
+  `EventActions` (state delta, artifact delta, agent transfer, escalation, compaction, rewind
+  marker).
 - Session state keys are scoped by prefix: `app:` (shared by every user of an app), `user:`
   (shared by a user's sessions) and `temp:` (dropped after the current invocation).
 - `compaction` summarizes older events so the prompt stays small as a conversation grows;

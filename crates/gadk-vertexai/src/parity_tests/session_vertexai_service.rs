@@ -54,7 +54,7 @@ fn service(url: &str) -> Arc<dyn SessionService> {
     Arc::new(VertexAiSessionService::new(session_config(url)).unwrap())
 }
 
-// parity: adapted: each case replays Go's recording of it on a strict 127.0.0.1 REST fake (ReplayServer); the two cases Go skips (casesWithoutReplay) run on FakeAgentEngine
+// parity: adapted: each case replays Go's recording of it on a strict 127.0.0.1 REST fake (ReplayServer); the cases in CASES_WITHOUT_REPLAY run on FakeAgentEngine
 #[tokio::test]
 async fn test_vertexai_service() {
     let replays: Arc<Mutex<Vec<(&'static str, ReplayServer)>>> = Arc::default();

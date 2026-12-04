@@ -350,6 +350,7 @@ fn original_error(err: &Arc<ToolError>) -> AgentError {
 /// call, since no answer will follow.
 fn has_open_long_running_call(sess: &dyn Session, invocation_id: &str) -> bool {
     let mut open: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // Every event: the scan is scoped to the current invocation, which a rewind never hides.
     for ev in sess.events() {
         if ev.invocation_id != invocation_id {
             continue;

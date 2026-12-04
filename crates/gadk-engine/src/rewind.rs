@@ -32,8 +32,11 @@
 //! `user:` state and `user:` artifacts are shared across sessions and are not restored. A failed
 //! artifact save leaves the versions already saved and appends nothing. An event another writer
 //! appends while the rewind runs may or may not be undone. Code outside the engine (evaluation
-//! transcripts, analytics, the console) still sees hidden events, and memory ingestion or other
-//! side effects of the rewound invocations are not undone.
+//! transcripts, analytics, the console) still sees hidden events, and side effects of the
+//! rewound invocations are not undone. Memory services keep what they ingested, and a later
+//! `add_session` ingests the session's events including the rewound ones. A remote A2A agent
+//! keeps its own conversation context, which a rewind does not reach; the rewind only stops the
+//! rewound turns from being sent to it again.
 //!
 //! [`EventActions::rewind_before_invocation_id`]: gadk_session::EventActions::rewind_before_invocation_id
 

@@ -24,6 +24,8 @@ the public API.
     `actions.rewindBeforeInvocationId`, and Agent Engine events show
     `actions.rewind_before_invocation_id`.
   - `gadk-vertexai`: a rewind event is stored with `rawEvent`.
+  - `gadk-a2a`: a remote agent is not sent rewound turns again; its own conversation context on
+    the remote side is not rewound.
   - Example `session_rewind`.
 
 ### Changed

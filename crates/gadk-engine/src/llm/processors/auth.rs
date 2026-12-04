@@ -69,6 +69,7 @@ pub(crate) fn auth_preprocessor<'a>(
         if reveal(&*agent).is_none() {
             return Ok(Vec::new());
         }
+        // `collect_auth_batches` leaves out the events a rewind hides.
         let events = ctx.session().events();
         let batches = collect_auth_batches(agent.name(), &events);
         if batches.is_empty() {

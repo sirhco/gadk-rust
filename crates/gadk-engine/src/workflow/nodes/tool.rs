@@ -193,9 +193,9 @@ impl Node for ToolNode {
     fn validate_output(&self, v: Value) -> Result<Value, WorkflowError> {
         self.inner.validate_output(v)
     }
-    /// Runs the tool under a tool context with its own call id and
-    /// actions, and emits one event carrying the tool's actions (minus any compaction or rewind marker) and its
-    /// output; a string output is also the event's content.
+    /// Runs the tool under a tool context with its own call id and actions, and emits one event
+    /// carrying the tool's actions (minus any compaction or rewind marker) and its output; a
+    /// string output is also the event's content.
     fn run(&self, ctx: Context, input: Value) -> EventStream {
         let inner = Arc::clone(&self.inner);
         Box::pin(async_stream::stream! {

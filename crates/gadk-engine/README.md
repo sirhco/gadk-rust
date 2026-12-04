@@ -95,8 +95,10 @@ Errors: `SessionNotFound`, `InvocationNotFound` (also for an empty ID), `Already
 Limitations: state given at session creation that no event recorded becomes `null` when changed
 after the rewind point; `app:`/`user:` state and `user:` artifacts are not restored; a failed
 artifact save leaves the versions already saved; code outside the engine (evaluation transcripts,
-analytics, the console) still sees hidden events; memory ingestion and other side effects of the
-rewound turns are not undone.
+analytics, the console) still sees hidden events; side effects of the rewound turns are not
+undone; memory services keep what they ingested, and a later `add_session` ingests the session's
+events including the rewound ones; a remote A2A agent keeps its own conversation context, which a
+rewind does not reach (it only stops the rewound turns from being sent to it again).
 
 ## Features
 

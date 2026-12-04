@@ -337,6 +337,7 @@ pub(crate) fn summarizer_backend(s: Option<&Arc<dyn Summarizer>>) -> Option<Back
 
 /// The invocation of the newest event that has one; `""` when none does.
 pub(crate) fn latest_invocation_id(sess: Option<&dyn Session>) -> String {
+    // Every event: this only names the turn in telemetry, so a rewound one may label the span.
     sess.map(|s| s.events())
         .unwrap_or_default()
         .into_iter()

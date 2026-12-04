@@ -63,6 +63,7 @@ pub(crate) fn request_confirmation_processor<'a>(
         if reveal(&*agent).is_none() {
             return Ok(Vec::new());
         }
+        // `collect_resume_batches` leaves out the events a rewind hides.
         let events = ctx.session().events();
         let batches = collect_resume_batches(agent.name(), &events)?;
         dispatch_resume_batches(ctx, f, batches).await
