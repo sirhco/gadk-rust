@@ -203,7 +203,7 @@ pub(crate) fn prompt_token_estimator(ctx: &InvocationContext) -> Box<TokenCounte
         if reveal(&*agent).is_none() {
             return 0;
         }
-        let all_events = ctx.session().events();
+        let all_events = gadk_session::rewind::visible(&ctx.session().events());
         let is_single_turn = mode_for(&ctx, &*agent) == Mode::SingleTurn;
         match build_contents_default_with_call_source(
             agent.name(),

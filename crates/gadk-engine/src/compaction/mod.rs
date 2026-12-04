@@ -19,6 +19,9 @@
 
 pub(crate) mod apply;
 pub(crate) mod compactor;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod rewind_tests;
 pub(crate) mod runtime;
 pub(crate) mod summary_event;
 pub(crate) mod tail_retention;
