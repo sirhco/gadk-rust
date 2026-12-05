@@ -14,6 +14,6 @@
 // limitations under the License.
 
 //! Ports of ADK-Go tests that need crate-internal access, one module per Go test file.
-//! Go packages: `session/compaction`.
+//! Covers the LLM summarizer of session compaction.
 
 mod session_compaction_llm_summarizer;
