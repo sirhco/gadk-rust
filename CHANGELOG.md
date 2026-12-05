@@ -19,9 +19,11 @@ the public API.
   arguments and ignores them. Live models call it with arguments such as `{"result": "…"}`,
   which it used to reject.
 - `gadk-engine`: a `send` on a sequential live session made while one sub-agent hands over to the
-  next is delivered once to the next sub-agent instead of failing with `EOF`; it fails when no
-  next sub-agent will start (the last one ended, one failed, the session was closed, or the event
-  stream was dropped).
+  next is delivered once to the next sub-agent instead of failing with `EOF`, and a send made
+  before the first sub-agent's session is active waits for it instead of failing with
+  `no active sub-agent live session`; such a send fails when no next sub-agent will start (the
+  last one ended, one failed, the session was closed, or the event stream was dropped, even
+  before its first poll).
 - The `bidi`, `bidi_sequential` and `bidi_streaming_tool` examples no longer hang when the live
   session fails: they keep reading events while a send is in flight, print errors to stderr and
   exit with a non-zero status.

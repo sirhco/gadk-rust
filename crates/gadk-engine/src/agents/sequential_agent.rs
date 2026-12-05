@@ -164,7 +164,7 @@ fn inject_sub_agents(
 
 /// Where a sequential live run is.
 enum SeqState {
-    /// No sub-agent session is active yet.
+    /// No sub-agent session is active yet; a `send` waits for the first one.
     Starting,
     /// `sess` takes the sends; `generation` numbers the sub-sessions activated so far (from 1).
     Active {
@@ -188,14 +188,13 @@ struct SeqInner {
 
 /// The live session of a sequential agent: forwards `send` to the active sub-agent's session.
 ///
-/// A send that arrives while one sub-agent hands over to the next (the previous sub-session
-/// ended, or refused the request with the end-of-input `EOF` error because it stopped taking
-/// input, as it does once `task_completed` is handled) waits for the next sub-session and is
-/// delivered to it once; any other refusal from a sub-session is returned at once. It
-/// fails when no next sub-agent will start: the last one ended, one failed, the session was
-/// closed, or the event stream was dropped. The hand-over happens only while the event stream is
-/// polled. A send before the first sub-agent's session is active fails with "no active sub-agent
-/// live session".
+/// A send that arrives before the first sub-agent's session is active, or while one sub-agent
+/// hands over to the next (the previous sub-session ended, or refused the request with the
+/// end-of-input `EOF` error because it stopped taking input, as it does once `task_completed` is
+/// handled), waits for the next sub-session and is delivered to it once; any other refusal from a
+/// sub-session is returned at once. It fails when no next sub-agent will start: the last one
+/// ended, one failed, the session was closed, or the event stream was dropped (even if it was
+/// never polled). Sub-agents start, and hand-overs happen, only while the event stream is polled.
 ///
 /// `close()` stops the sequence: it closes the active sub-session and no later sub-agent starts,
 /// so the event stream ends once the active sub-agent's stream ends. After `close()`, `send`
@@ -306,13 +305,10 @@ impl LiveSession for SequentialLiveSession {
                     Next::Fail(AgentError::other("session is closed"))
                 } else {
                     match &g.state {
-                        SeqState::Starting => {
-                            Next::Fail(AgentError::other("no active sub-agent live session"))
-                        }
                         SeqState::Active { sess, generation } => {
                             Next::Forward(Arc::clone(sess), *generation)
                         }
-                        SeqState::Between => Next::Wait,
+                        SeqState::Starting | SeqState::Between => Next::Wait,
                         SeqState::Finished => Next::Fail(ended()),
                     }
                 }
@@ -331,8 +327,8 @@ impl LiveSession for SequentialLiveSession {
             Ok(()) => return Ok(()),
             Err(e) => e,
         };
-        // Any other refusal (a failed sub-session's "live session failed: …", a cancellation, a
-        // nested sequential session that has not started a sub-agent yet) is the answer.
+        // Any other refusal (a failed sub-session's "live session failed: …", a cancellation,
+        // "session is closed") is the answer.
         if !is_end_of_input(&err) {
             return Err(err);
         }
@@ -383,7 +379,8 @@ impl LiveSession for SequentialLiveSession {
 }
 
 /// Finishes the run when the sequential stream ends or is dropped, so a waiting `send` learns
-/// that no sub-agent will start.
+/// that no sub-agent will start. Created when `run_live` returns, so dropping a stream that was
+/// never polled finishes the run too.
 struct FinishOnEnd(Arc<SequentialLiveSession>);
 
 impl Drop for FinishOnEnd {
@@ -454,7 +451,8 @@ impl LiveAgent for SequentialLive {
         inject_sub_agents(&sub_agents, &tool, &mut HashSet::new());
 
         let seq_sess = Arc::new(SequentialLiveSession::default());
-        let stream = sequential_live_stream(ctx, sub_agents, Arc::clone(&seq_sess));
+        let finish = FinishOnEnd(Arc::clone(&seq_sess));
+        let stream = sequential_live_stream(ctx, sub_agents, Arc::clone(&seq_sess), finish);
         Ok((seq_sess, stream))
     }
 }
@@ -465,10 +463,12 @@ fn sequential_live_stream(
     ctx: InvocationContext,
     sub_agents: Vec<Arc<dyn Agent>>,
     seq_sess: Arc<SequentialLiveSession>,
+    finish: FinishOnEnd,
 ) -> EventStream {
     Box::pin(async_stream::stream! {
-        // However the stream ends (finished, failed, closed or dropped), the run is finished.
-        let _finish = FinishOnEnd(Arc::clone(&seq_sess));
+        // However the stream ends (finished, failed, closed or dropped, even before its first
+        // poll: `finish` is moved into the stream), the run is finished.
+        let _finish = finish;
         let count = sub_agents.len();
         for (i, sub) in sub_agents.into_iter().enumerate() {
             // After close() no further sub-agent starts.
@@ -998,11 +998,10 @@ mod tests {
         assert!(l2.sub.got().is_empty());
     }
 
-    /// Only the end-of-input refusal waits for a hand-over: a send while a nested sequential
-    /// agent has not started its first sub-agent yet gets the inner "no active sub-agent live
-    /// session" error at once, and the next outer sub-agent never receives it.
+    /// A send while a nested sequential agent has not started its first sub-agent yet waits for
+    /// that sub-agent and reaches it exactly once; the next outer sub-agent never receives it.
     #[tokio::test(start_paused = true)]
-    async fn a_send_while_a_nested_sequence_is_starting_fails_at_once() {
+    async fn a_send_while_a_nested_sequence_is_starting_reaches_its_first_sub_agent_once() {
         let (a, la) = fake_agent("a", true);
         let (c, lc) = fake_agent("c", false);
         let inner = seq_named("inner", vec![a]);
@@ -1013,32 +1012,114 @@ mod tests {
         tokio::time::timeout(WAIT, la.entered.notified())
             .await
             .expect("the inner sequence never started its first sub-agent");
-        let err = tokio::time::timeout(WAIT, sess.send(text("hello")))
-            .await
-            .expect("the send waited instead of failing")
-            .unwrap_err();
-        assert_eq!(err.to_string(), "no active sub-agent live session");
-        sess.close().await.unwrap();
+        let s = sess.clone();
+        let send = tokio::spawn(async move { s.send(text("hello")).await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(
+            !send.is_finished(),
+            "the send did not wait for the inner sequence's first sub-agent"
+        );
         la.gate.notify_one();
+        tokio::time::timeout(WAIT, send)
+            .await
+            .expect("the send never reached the inner sequence's first sub-agent")
+            .unwrap()
+            .unwrap();
+        assert_eq!(la.sub.got(), vec!["hello".to_string()]);
+        sess.close().await.unwrap();
         tokio::time::timeout(WAIT, drained)
             .await
             .expect("the stream did not end after close")
             .unwrap();
         assert_eq!(lc.starts.load(Ordering::SeqCst), 0, "c started");
         assert!(lc.sub.got().is_empty());
-        assert!(la.sub.got().is_empty());
     }
 
-    /// R5: a send before the first sub-agent's session is active fails at once.
+    /// R5: a send before the first sub-agent's session is active waits for it and is delivered
+    /// to it once the event stream is polled.
     #[tokio::test(start_paused = true)]
-    async fn a_send_before_the_first_sub_agent_starts_fails_at_once() {
-        let (a1, _l1) = fake_agent("first", false);
+    async fn a_send_before_the_first_sub_agent_starts_is_delivered_to_it() {
+        let (a1, l1) = fake_agent("first", false);
         let seq = seq_of(vec![a1]);
-        let (sess, _events) = start(&seq).await; // not polled: no sub-agent has started
-        let err = tokio::time::timeout(WAIT, sess.send(text("early")))
+        let (sess, events) = start(&seq).await; // not polled: no sub-agent has started
+        let s = sess.clone();
+        let send = tokio::spawn(async move { s.send(text("early")).await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(
+            !send.is_finished(),
+            "the send did not wait for the first sub-agent"
+        );
+        assert_eq!(l1.starts.load(Ordering::SeqCst), 0);
+        let drained = drain(events);
+        tokio::time::timeout(WAIT, send)
             .await
-            .expect("the send waited")
+            .expect("the send never reached the first sub-agent")
+            .unwrap()
+            .unwrap();
+        assert_eq!(l1.sub.got(), vec!["early".to_string()]);
+        sess.close().await.unwrap();
+        let seen = tokio::time::timeout(WAIT, drained)
+            .await
+            .expect("the stream did not end after close")
+            .unwrap();
+        assert_eq!(seen, vec!["first".to_string()]);
+    }
+
+    /// R5: a send waiting for the first sub-agent fails when the event stream is dropped without
+    /// ever being polled.
+    #[tokio::test(start_paused = true)]
+    async fn a_send_waiting_for_the_first_sub_agent_fails_when_the_unpolled_stream_is_dropped() {
+        let (a1, l1) = fake_agent("first", false);
+        let seq = seq_of(vec![a1]);
+        let (sess, events) = start(&seq).await;
+        let s = sess.clone();
+        let send = tokio::spawn(async move { s.send(text("early")).await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(
+            !send.is_finished(),
+            "the send did not wait for the first sub-agent"
+        );
+        drop(events);
+        let err = tokio::time::timeout(WAIT, send)
+            .await
+            .expect("the send kept waiting after the stream was dropped")
+            .unwrap()
             .unwrap_err();
-        assert_eq!(err.to_string(), "no active sub-agent live session");
+        assert_eq!(err.to_string(), "EOF");
+        assert_eq!(l1.starts.load(Ordering::SeqCst), 0);
+        assert!(l1.sub.got().is_empty());
+    }
+
+    /// R4/R5: close() releases a send waiting for the first sub-agent, and no sub-agent starts.
+    #[tokio::test(start_paused = true)]
+    async fn close_releases_a_send_waiting_for_the_first_sub_agent() {
+        let (a1, l1) = fake_agent("first", false);
+        let seq = seq_of(vec![a1]);
+        let (sess, events) = start(&seq).await;
+        let s = sess.clone();
+        let send = tokio::spawn(async move { s.send(text("early")).await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(
+            !send.is_finished(),
+            "the send did not wait for the first sub-agent"
+        );
+        sess.close().await.unwrap();
+        let err = tokio::time::timeout(WAIT, send)
+            .await
+            .expect("the send kept waiting after close")
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(err.to_string(), "session is closed");
+        let rest = tokio::time::timeout(WAIT, drain(events))
+            .await
+            .expect("the stream did not end after close")
+            .unwrap();
+        assert!(rest.is_empty(), "events after close: {rest:?}");
+        assert_eq!(
+            l1.starts.load(Ordering::SeqCst),
+            0,
+            "a sub-agent started after close"
+        );
+        assert!(l1.sub.got().is_empty());
     }
 }
