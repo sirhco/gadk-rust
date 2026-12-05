@@ -95,8 +95,10 @@ const TASK_COMPLETED_DESCRIPTION: &str =
 /// Instruction suffix appended once to each LLM agent the `task_completed` tool is injected into.
 pub(crate) const TASK_COMPLETED_INSTRUCTION_SUFFIX: &str = "\nIf you finished the user's request according to its description, call the task_completed function to exit so the next agents can take over. When calling this function, do not generate any text other than the function call.";
 
-// The arguments of `task_completed`: none. A plain comment: a doc comment would become the
-// schema's `description`, which an empty-object schema should not have.
+// The arguments of `task_completed`. Live models call it with arguments (for example
+// `{"result": "…"}`); they are accepted and ignored: the declared input schema is a bare object
+// schema (see `task_completed_tool`) and serde skips unknown fields. A plain comment: a doc
+// comment would become the inferred schema's `description`.
 #[derive(Deserialize, JsonSchema)]
 struct TaskCompletedArgs {}
 
@@ -107,10 +109,14 @@ struct TaskCompletedResults {
 }
 
 /// Builds the `task_completed` function tool, which the model calls to hand over to the next
-/// sub-agent.
-fn task_completed_tool() -> Result<Arc<dyn Tool>, ToolError> {
+/// sub-agent. Its input schema is `{"type": "object"}`, so any arguments are accepted (and
+/// ignored).
+pub(crate) fn task_completed_tool() -> Result<Arc<dyn Tool>, ToolError> {
     FunctionTool::new(
-        FunctionToolConfig::new(TASK_COMPLETED_NAME, TASK_COMPLETED_DESCRIPTION),
+        FunctionToolConfig {
+            input_schema: Some(serde_json::json!({"type": "object"})),
+            ..FunctionToolConfig::new(TASK_COMPLETED_NAME, TASK_COMPLETED_DESCRIPTION)
+        },
         |_ctx: Context, _args: TaskCompletedArgs| async move {
             Ok::<_, ToolError>(TaskCompletedResults {
                 result: "Task completion signaled.".into(),
@@ -320,4 +326,44 @@ fn sequential_live_stream(
             guard.close().await;
         }
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// Live models call `task_completed` with arguments (for example `{"result": "…"}`); any
+    /// object is accepted and ignored.
+    #[tokio::test]
+    async fn task_completed_accepts_and_ignores_any_arguments() {
+        let tool = task_completed_tool().unwrap();
+        let runnable = tool.as_runnable().expect("task_completed is runnable");
+        for args in [json!({"result": "x"}), json!({})] {
+            let got = runnable
+                .run(Context::builder().build(), args.clone())
+                .await
+                .unwrap_or_else(|e| panic!("task_completed({args}) failed: {e}"));
+            assert_eq!(
+                Value::Object(got),
+                json!({"result": "Task completion signaled."}),
+                "args {args}"
+            );
+        }
+    }
+
+    /// The declared schema is an object schema that does not forbid properties.
+    #[test]
+    fn task_completed_declares_an_object_schema_that_allows_properties() {
+        let decl = task_completed_tool()
+            .unwrap()
+            .declaration()
+            .expect("a declaration");
+        let schema = decl
+            .parameters_json_schema
+            .expect("a parameters JSON schema");
+        assert_eq!(schema, json!({"type": "object"}));
+    }
 }
