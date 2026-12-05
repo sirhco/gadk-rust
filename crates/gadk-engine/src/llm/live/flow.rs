@@ -587,8 +587,9 @@ async fn reader(
 ///
 /// `next_input` acknowledges a request when it takes it, so a caller that abandons its
 /// `LiveSession::send` future after the request was queued (for example a streaming tool whose
-/// token was cancelled mid-send) still has it delivered by whichever connection's sender takes it.
-/// A taken request is lost only if its write fails.
+/// token was cancelled mid-send) still has it delivered by whichever connection's sender takes it,
+/// unless the input side closed (a terminal error or the hand-over) or the session was closed
+/// first: then it is never taken. A taken request is lost only if its write fails.
 async fn sender(
     conn: Arc<dyn LiveConnection>,
     token: CancellationToken,
