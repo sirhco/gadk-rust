@@ -3,7 +3,7 @@ recordings:
       agent_name: root_agent
       llm_recording:
         llm_request:
-            model: gemini-2.5-flash
+            model: gemini-3.8-flash
             contents:
                 - parts:
                     - text: Weather?
@@ -34,7 +34,7 @@ recordings:
       agent_name: root_agent
       llm_recording:
         llm_request:
-            model: gemini-2.5-flash
+            model: gemini-3.8-flash
             contents:
                 - parts:
                     - text: Weather?
@@ -54,7 +54,7 @@ recordings:
       agent_name: helper_agent
       llm_recording:
         llm_request:
-            model: gemini-2.5-flash
+            model: gemini-3.8-flash
             contents:
                 - parts:
                     - text: Weather?
@@ -68,7 +68,7 @@ recordings:
       agent_name: root_agent
       llm_recording:
         llm_request:
-            model: gemini-2.5-flash
+            model: gemini-3.8-flash
             contents:
                 - parts:
                     - text: Thanks

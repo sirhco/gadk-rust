@@ -3,7 +3,7 @@ recordings:
       agent_name: root_agent
       llm_recording:
         llm_request:
-            model: gemini-2.5-flash
+            model: gemini-3.8-flash
             contents:
                 - parts:
                     - text: Hi
@@ -21,7 +21,7 @@ recordings:
       agent_name: single_line
       llm_recording:
         llm_request:
-            model: gemini-2.5-flash
+            model: gemini-3.8-flash
             contents:
                 - parts:
                     - text: Hi
@@ -37,7 +37,7 @@ recordings:
       agent_name: no_text
       llm_recording:
         llm_request:
-            model: gemini-2.5-flash
+            model: gemini-3.8-flash
             contents:
                 - parts:
                     - text: Hi

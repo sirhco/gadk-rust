@@ -195,7 +195,7 @@
                             "kind": "scalar",
                             "style": [],
                             "tag": "!!str",
-                            "value": "gemini-2.5-pro",
+                            "value": "gemini-4-hydrogen",
                             "anchor": "",
                             "alias": null,
                             "head": "",
@@ -3002,7 +3002,7 @@
                             "kind": "scalar",
                             "style": [],
                             "tag": "!!str",
-                            "value": "gemini-2.5-pro",
+                            "value": "gemini-4-hydrogen",
                             "anchor": "",
                             "alias": null,
                             "head": "",
@@ -3601,7 +3601,7 @@
                                 "kind": "scalar",
                                 "style": [],
                                 "tag": "!!str",
-                                "value": "gemini-2.5-pro",
+                                "value": "gemini-4-hydrogen",
                                 "anchor": "",
                                 "alias": null,
                                 "head": "",
@@ -6408,7 +6408,7 @@
                                 "kind": "scalar",
                                 "style": [],
                                 "tag": "!!str",
-                                "value": "gemini-2.5-pro",
+                                "value": "gemini-4-hydrogen",
                                 "anchor": "",
                                 "alias": null,
                                 "head": "",
@@ -7120,7 +7120,7 @@
                               "model",
                               {
                                 "t": "string",
-                                "v": "gemini-2.5-pro"
+                                "v": "gemini-4-hydrogen"
                               }
                             ]
                           ]
@@ -7627,7 +7627,7 @@
                               "model",
                               {
                                 "t": "string",
-                                "v": "gemini-2.5-pro"
+                                "v": "gemini-4-hydrogen"
                               }
                             ]
                           ]

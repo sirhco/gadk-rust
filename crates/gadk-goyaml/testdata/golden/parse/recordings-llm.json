@@ -195,7 +195,7 @@
                             "kind": "scalar",
                             "style": [],
                             "tag": "!!str",
-                            "value": "gemini-2.5-flash",
+                            "value": "gemini-3.8-flash",
                             "anchor": "",
                             "alias": null,
                             "head": "",
@@ -1920,7 +1920,7 @@
                             "kind": "scalar",
                             "style": [],
                             "tag": "!!str",
-                            "value": "gemini-2.5-flash",
+                            "value": "gemini-3.8-flash",
                             "anchor": "",
                             "alias": null,
                             "head": "",
@@ -3062,7 +3062,7 @@
                                 "kind": "scalar",
                                 "style": [],
                                 "tag": "!!str",
-                                "value": "gemini-2.5-flash",
+                                "value": "gemini-3.8-flash",
                                 "anchor": "",
                                 "alias": null,
                                 "head": "",
@@ -4787,7 +4787,7 @@
                                 "kind": "scalar",
                                 "style": [],
                                 "tag": "!!str",
-                                "value": "gemini-2.5-flash",
+                                "value": "gemini-3.8-flash",
                                 "anchor": "",
                                 "alias": null,
                                 "head": "",
@@ -5952,7 +5952,7 @@
                               "model",
                               {
                                 "t": "string",
-                                "v": "gemini-2.5-flash"
+                                "v": "gemini-3.8-flash"
                               }
                             ]
                           ]
@@ -6416,7 +6416,7 @@
                               "model",
                               {
                                 "t": "string",
-                                "v": "gemini-2.5-flash"
+                                "v": "gemini-3.8-flash"
                               }
                             ]
                           ]
