@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.47] - 2026-12-05
+
 ### Fixed
 
 - `gadk-engine`: a live session that fails (the server refuses or closes the connection, the
@@ -1473,7 +1475,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.46...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.47...HEAD
+[0.5.47]: https://github.com/sirhco/gadk-rust/compare/v0.5.46...v0.5.47
 [0.5.46]: https://github.com/sirhco/gadk-rust/compare/v0.5.45...v0.5.46
 [0.5.45]: https://github.com/sirhco/gadk-rust/compare/v0.5.44...v0.5.45
 [0.5.44]: https://github.com/sirhco/gadk-rust/compare/v0.5.43...v0.5.44
