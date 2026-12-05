@@ -399,7 +399,7 @@ async fn test_live_connection_send_history_all_filtered() {
 async fn connect_fake_live_serving(messages: Vec<Value>) -> (WsServer, LiveConnection) {
     let server = WsServer::start(messages).await;
     let m = GeminiModel::new_concrete(
-        "gemini-live-2.5-flash-preview",
+        "gemini-3.8-flash",
         config(Backend::GeminiApi, server.base_url()),
     )
     .await

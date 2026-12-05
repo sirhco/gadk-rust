@@ -85,7 +85,7 @@ fn answer(t: &str, pro: bool, model_version: &str) -> LlmResponse {
     }
 }
 
-/// Port of expectedNonPartialLLMResponse25Flash / 3FlashPreview / 3ProPreview.
+/// The non-partial responses recorded for each model in the replayed httprr files.
 fn expected(model: &str) -> Vec<LlmResponse> {
     let (t1, t2, pro) = match model {
         "gemini-3.8-flash" => (

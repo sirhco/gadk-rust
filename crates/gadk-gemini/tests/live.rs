@@ -780,13 +780,13 @@ async fn live_setup_labels(#[case] backend: Backend) {
             .collect(),
         ..Default::default()
     };
-    let _conn = connect_with(&server, backend, "gemini-live-2.5-flash", cfg).await;
+    let _conn = connect_with(&server, backend, "gemini-3.8-flash", cfg).await;
     let frames = server.frames(1).await;
     assert_eq!(
         frames[0],
         json!({"setup": {
             "labels": {"env": "dev", "team": "a"},
-            "model": full_model(backend, "gemini-live-2.5-flash"),
+            "model": full_model(backend, "gemini-3.8-flash"),
         }})
     );
 }

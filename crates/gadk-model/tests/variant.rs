@@ -56,7 +56,9 @@ fn test_is_gemini25_or_lower() {
     let cases = [
         ("gemini-1.5-pro", true),
         ("gemini-2.0-flash", true),
+        ("gemini-2.0-flash-001", true),
         ("gemini-3.8-flash", false),
+        ("gemini-4-hydrogen", false),
         ("gemini-2.0-flash-exp", true),
         ("gemini-1.0-pro", true),
         ("projects/p/locations/l/models/gemini-2.0-flash", true),
