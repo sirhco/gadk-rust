@@ -16,14 +16,23 @@
 //! Live sequential agents: an idea generator hands over to a story teller when it calls the
 //! `task_completed` tool that `SequentialAgent::run_live` injects.
 //!
-//! Gemini API: `GOOGLE_API_KEY=... cargo run -p gadk --example bidi_sequential`
+//! Gemini API: `GADK_MODEL=<model> GOOGLE_API_KEY=... cargo run -p gadk --example bidi_sequential`
 //!
-//! The model defaults to `gemini-3.8-flash`; override it with `GADK_MODEL`.
+//! Vertex AI: `GADK_MODEL=<model> GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_CLOUD_PROJECT=...
+//! GOOGLE_CLOUD_LOCATION=<location> cargo run -p gadk --example bidi_sequential`
+//!
+//! `GADK_MODEL` is required (there is no default) and must name a model that supports the Live
+//! API. Which models the Live API serves differs by location (not every model works at `us`), so
+//! choose the location together with the model. `gemini-3.8-flash` is not supported for Live.
+//!
+//! Exit status: 0 when the session ends after stdin is closed; 1 when the session or a send
+//! fails (the error, for example the server refusing the model, is printed to stderr); 2 when
+//! `GADK_MODEL` is not set.
 
 use std::io::BufRead;
 
 use futures::StreamExt;
-use gadk::agent::{AgentConfig, LiveRequest, LiveRunConfig};
+use gadk::agent::{AgentConfig, AgentError, LiveRequest, LiveRunConfig};
 use gadk::engine::llm::LlmAgentConfig;
 use gadk::engine::runner::{RunOptions, Runner};
 use gadk::engine::sequential_agent::{self, SequentialAgentConfig};
@@ -33,7 +42,7 @@ use gadk::session::Event;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let model_name = std::env::var("GADK_MODEL").unwrap_or_else(|_| "gemini-3.8-flash".to_string());
+    let model_name = live_model_name();
     let model = GeminiModel::new(&model_name, ClientConfig::default()).await?;
 
     // No Google Search tool is configured: gadk has no Google Search tool yet.
@@ -63,8 +72,24 @@ async fn main() -> anyhow::Result<()> {
     drive(&runner).await
 }
 
-/// Runs one live session: stdin lines become user turns; events are printed until the session
-/// ends.
+/// The model from `GADK_MODEL`; exits with status 2 when it is unset or empty.
+fn live_model_name() -> String {
+    match std::env::var("GADK_MODEL") {
+        Ok(name) if !name.trim().is_empty() => name,
+        _ => {
+            eprintln!(
+                "GADK_MODEL is not set: set it to a model that supports the Live API in your \
+                 location (GOOGLE_CLOUD_LOCATION on Vertex AI)"
+            );
+            std::process::exit(2);
+        }
+    }
+}
+
+/// Runs one live session. A sender task turns stdin lines into user turns, so this loop keeps
+/// reading events while a send is in flight; closing stdin closes the session. An error from the
+/// event stream or from a send is printed to stderr and exits with status 1; the function
+/// returns when the event stream ends.
 async fn drive(runner: &Runner) -> anyhow::Result<()> {
     let cfg = LiveRunConfig {
         response_modalities: vec![Modality::Audio],
@@ -85,31 +110,43 @@ async fn drive(runner: &Runner) -> anyhow::Result<()> {
         }
     });
 
-    let mut stdin_open = true;
+    // Awaiting a send in the event loop would stop it reading events, and a failed session
+    // reports its error on the event stream: the sends run on their own task.
+    let (err_tx, mut send_errors) = tokio::sync::mpsc::channel::<AgentError>(1);
+    let sender = session.clone();
+    tokio::spawn(async move {
+        while let Some(line) = lines.recv().await {
+            let req = LiveRequest {
+                content: Some(Content::from_text(line, ROLE_USER)),
+                ..Default::default()
+            };
+            if let Err(e) = sender.send(req).await {
+                let _ = err_tx.send(e).await;
+                return;
+            }
+        }
+        // stdin is closed: end the session; the event stream then ends.
+        if let Err(e) = sender.close().await {
+            let _ = err_tx.send(e).await;
+        }
+    });
+
     loop {
         tokio::select! {
-            line = lines.recv(), if stdin_open => match line {
-                Some(line) => {
-                    session
-                        .send(LiveRequest {
-                            content: Some(Content::from_text(line, ROLE_USER)),
-                            ..Default::default()
-                        })
-                        .await?;
-                }
-                None => {
-                    stdin_open = false;
-                    session.close().await?;
-                }
-            },
             event = events.next() => match event {
                 Some(Ok(event)) => print_event(&event),
-                Some(Err(e)) => eprintln!("error: {e}"),
-                None => break,
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+                None => return Ok(()),
             },
+            Some(e) = send_errors.recv() => {
+                eprintln!("send failed: {e}");
+                std::process::exit(1);
+            }
         }
     }
-    Ok(())
 }
 
 fn print_event(event: &Event) {
@@ -126,6 +163,14 @@ fn print_event(event: &Event) {
                 event.author,
                 fc.name,
                 serde_json::Value::Object(fc.args.clone())
+            );
+        }
+        if let Some(fr) = &part.function_response {
+            println!(
+                "[{}] response {}({})",
+                event.author,
+                fr.name,
+                serde_json::Value::Object(fr.response.clone())
             );
         }
     }

@@ -7,10 +7,36 @@ the public API.
 
 ## [Unreleased]
 
+### Fixed
+
+- `gadk-engine`: a live session that fails (the server refuses or closes the connection, the
+  reconnect budget runs out, the invocation is cancelled, or another error ends the session) now
+  releases every waiting and later `LiveSession::send` with `live session failed: <cause>` (or
+  `context canceled` for a cancellation), even while the event stream is not being polled. A
+  caller that awaited `send` without polling the stream used to hang. The event stream still
+  yields the error, and a request still queued when the session fails is no longer sent.
+- `gadk-engine`: the `task_completed` tool that `SequentialAgent::run_live` injects accepts any
+  arguments and ignores them. Live models call it with arguments such as `{"result": "…"}`,
+  which it used to reject.
+- `gadk-engine`: a `send` on a sequential live session made while one sub-agent hands over to the
+  next is delivered once to the next sub-agent instead of failing with `EOF`; it fails when no
+  next sub-agent will start (the last one ended, one failed, the session was closed, or the event
+  stream was dropped).
+- The `bidi`, `bidi_sequential` and `bidi_streaming_tool` examples no longer hang when the live
+  session fails: they keep reading events while a send is in flight, print errors to stderr and
+  exit with a non-zero status.
+
 ### Changed
 
-- The `bidi_sequential` example now defaults to `gemini-3.8-flash` (was a deprecated Gemini 2.5
-  native-audio preview model).
+- `gadk-engine`: `close()` on a sequential live session now stops the sequence: no further
+  sub-agent starts, and the event stream ends once the active sub-agent's stream ends. It used to
+  start the next sub-agent.
+- `gadk-engine`: once a live agent's `task_completed` call is handled, its session takes no more
+  input. A send during the short grace period that follows goes to the next sub-agent (through
+  the sequential session) or fails with `EOF`; it used to reach the finished sub-agent.
+- The `bidi`, `bidi_sequential` and `bidi_streaming_tool` examples have no default model: set
+  `GADK_MODEL` to a model that supports the Live API in your location (they exit with status 2
+  otherwise).
 
 ## [0.5.46] - 2026-12-04
 
