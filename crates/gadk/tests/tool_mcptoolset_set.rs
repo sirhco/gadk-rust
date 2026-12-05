@@ -47,7 +47,7 @@ use pretty_assertions::assert_eq;
 use serde_json::{Map, Value, json};
 
 /// Go `modelName`.
-const MODEL_NAME: &str = "gemini-2.5-flash";
+const MODEL_NAME: &str = "gemini-3.8-flash";
 const TOOL_NAME: &str = "get_weather";
 const TOOL_DESCRIPTION: &str = "returns weather in the given city";
 const AGENT_NAME: &str = "weather_time_agent";
@@ -229,7 +229,7 @@ async fn test_mcp_tool_set() {
     let want = vec![
         agent_event(
             fc_content(TOOL_NAME, json!({"city": "london"})),
-            "gemini-2.5-flash",
+            "gemini-3.8-flash",
         ),
         agent_event(
             fr_content(
@@ -240,7 +240,7 @@ async fn test_mcp_tool_set() {
         ),
         agent_event(
             Content::from_text("The weather in London is sunny.", ROLE_MODEL),
-            "gemini-2.5-flash",
+            "gemini-3.8-flash",
         ),
     ];
     assert_eq!(got, want, "event[i] mismatch");

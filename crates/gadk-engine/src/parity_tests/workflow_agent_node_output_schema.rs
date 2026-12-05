@@ -97,7 +97,7 @@ impl RequestRecorder {
     }
     fn gemini() -> Self {
         Self {
-            name: "gemini-2.5-flash".into(),
+            name: "gemini-3.8-flash".into(),
             backend: Some(Backend::GeminiApi),
             ..Self::default()
         }

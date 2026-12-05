@@ -244,7 +244,7 @@ async fn test_example_tool_process_request() {
                 }],
             }],
             user_content: Some(Content::from_text("query", "user")),
-            model: "gemini-2.5-flash",
+            model: "gemini-3.8-flash",
             want_instruct: concat!(
                 "<EXAMPLES>\n",
                 "Begin few-shot\n",
@@ -277,7 +277,7 @@ async fn test_example_tool_process_request() {
                 ],
             }],
             user_content: Some(Content::from_text("query", "user")),
-            model: "gemini-2.5-flash",
+            model: "gemini-3.8-flash",
             want_instruct: concat!(
                 "<EXAMPLES>\n",
                 "Begin few-shot\n",
@@ -304,7 +304,7 @@ async fn test_example_tool_process_request() {
             name: "EmptyExamplesList",
             examples: vec![],
             user_content: Some(Content::from_text("query", "user")),
-            model: "gemini-2.5-flash",
+            model: "gemini-3.8-flash",
             want_instruct: concat!(
                 "<EXAMPLES>\n",
                 "Begin few-shot\n",
@@ -343,7 +343,7 @@ async fn test_example_tool_process_request() {
                 }],
             }],
             user_content: Some(Content::from_text("query", "user")),
-            model: "gemini-2.5-flash",
+            model: "gemini-3.8-flash",
             want_instruct: concat!(
                 "<EXAMPLES>\n",
                 "Begin few-shot\n",
@@ -566,7 +566,7 @@ async fn test_example_tool_process_request_stable_argument_order() {
     // cannot pass the test.
     for _ in 0..20 {
         let mut req = LlmRequest {
-            model: "gemini-2.5-flash".into(),
+            model: "gemini-3.8-flash".into(),
             ..Default::default()
         };
         let ctx = Context::builder()
@@ -687,8 +687,8 @@ async fn test_example_tool_process_request_provider() {
     // reference: test_building_si_from_base_example_provider
     for model_name in [
         "",
-        "gemini-2.5-flash",
-        "google.gemini-2.5-flash",
+        "gemini-3.8-flash",
+        "google.gemini-3.8-flash",
         "claude-sonnet-4-5",
     ] {
         let fp = Arc::new(FakeProvider {
@@ -728,7 +728,7 @@ async fn test_example_tool_process_request_provider() {
         });
         let et = new_with_provider(&fp);
         let mut req = LlmRequest {
-            model: "gemini-2.5-flash".into(),
+            model: "gemini-3.8-flash".into(),
             ..Default::default()
         };
         let ctx = ctx_with(Some(Content {
@@ -806,7 +806,7 @@ async fn test_example_tool_process_request_provider() {
         });
         let et = new_with_provider(&fp);
         let mut req = LlmRequest {
-            model: "gemini-2.5-flash".into(),
+            model: "gemini-3.8-flash".into(),
             ..Default::default()
         };
         let label = format!("{uc:?}");
@@ -837,7 +837,7 @@ async fn test_example_tool_process_request_provider() {
         });
         let et = new_with_provider(&fp);
         let mut req = LlmRequest {
-            model: "gemini-2.5-flash".into(),
+            model: "gemini-3.8-flash".into(),
             ..Default::default()
         };
         let ctx = ctx_with(Some(Content::from_text("hello", "user")));

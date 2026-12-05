@@ -1306,7 +1306,7 @@ fn after_model_failing_after(
 /// Go `TestA2ASingleHopFinalResponse`'s gemini agent.
 async fn gemini_agent(test_name: &str, after: AfterModelCallback) -> Arc<dyn Agent> {
     let model =
-        gadk_engine::testutil::gemini_test_model("gemini-2.5-flash", recording(test_name)).await;
+        gadk_engine::testutil::gemini_test_model("gemini-3.8-flash", recording(test_name)).await;
     gadk_engine::llm_agent::new(LlmAgentConfig {
         name: "model-agent".into(),
         model: Some(model),
@@ -1497,7 +1497,7 @@ async fn test_a2_a_single_hop_final_response() {
 async fn test_a2_a_remote_agent_streaming_gemini_success() {
     // Server B with a replayable LLM agent
     let model = gadk_engine::testutil::gemini_test_model(
-        "gemini-2.5-flash",
+        "gemini-3.8-flash",
         recording("TestA2ARemoteAgentStreamingGeminiSuccess"),
     )
     .await;
@@ -1622,7 +1622,7 @@ async fn test_a2_a_remote_agent_streaming_gemini_error() {
     // Server B with a replayable LLM agent which fails after emitting some events
     const ERROR_MESSAGE: &str = "connection error!";
     let model = gadk_engine::testutil::gemini_test_model(
-        "gemini-2.5-flash",
+        "gemini-3.8-flash",
         recording("TestA2ARemoteAgentStreamingGeminiError"),
     )
     .await;

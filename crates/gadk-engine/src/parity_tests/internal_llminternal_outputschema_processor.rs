@@ -61,7 +61,7 @@ async fn test_output_schema_request_processor() {
     // InjectsToolAndInstructions
     let a = test_llm_agent(LlmAgentConfig {
         name: "SchemaAgent".into(),
-        model: Some(TestLlm::named("gemini-2.5-flash")),
+        model: Some(TestLlm::named("gemini-3.8-flash")),
         output_schema: Some(answer_schema()),
         tools: vec![TestTool::named("other_tool")],
         ..Default::default()
@@ -91,7 +91,7 @@ async fn test_output_schema_request_processor() {
             "NoOpWhenNoTools",
             LlmAgentConfig {
                 name: "SchemaAgentNoTools".into(),
-                model: Some(TestLlm::named("gemini-2.5-flash")),
+                model: Some(TestLlm::named("gemini-3.8-flash")),
                 output_schema: Some(answer_schema()),
                 ..Default::default()
             },
@@ -100,7 +100,7 @@ async fn test_output_schema_request_processor() {
             "NoOpWhenNoSchema",
             LlmAgentConfig {
                 name: "NoSchemaAgent".into(),
-                model: Some(TestLlm::named("gemini-2.5-flash")),
+                model: Some(TestLlm::named("gemini-3.8-flash")),
                 tools: vec![TestTool::named("other_tool")],
                 ..Default::default()
             },
@@ -109,7 +109,7 @@ async fn test_output_schema_request_processor() {
             "NoOpWhenNativeSupportAvailable",
             LlmAgentConfig {
                 name: "VertexGemini2Agent".into(),
-                model: Some(TestLlm::with_variant("gemini-2.5-flash", Backend::VertexAi)),
+                model: Some(TestLlm::with_variant("gemini-3.8-flash", Backend::VertexAi)),
                 output_schema: Some(answer_schema()),
                 tools: vec![TestTool::named("other_tool")],
                 ..Default::default()

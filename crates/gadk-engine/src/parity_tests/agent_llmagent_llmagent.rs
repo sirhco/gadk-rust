@@ -39,7 +39,7 @@ use crate::workflow::{
 };
 
 #[cfg(feature = "testutil")]
-const MODEL_NAME: &str = "gemini-2.5-flash";
+const MODEL_NAME: &str = "gemini-3.8-flash";
 #[cfg(feature = "testutil")]
 const MESSAGE: &str = "Handle the requests as specified in the System Instruction.";
 
@@ -201,7 +201,7 @@ async fn test_llm_agent() {
 #[tokio::test]
 async fn test_llm_agent_streaming_mode_sse() {
     let model = crate::testutil::gemini_test_model(
-        "gemini-2.5-flash",
+        "gemini-3.8-flash",
         fixture!("TestLLMAgentStreamingModeSSE"),
     )
     .await;

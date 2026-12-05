@@ -1764,7 +1764,7 @@ fn only_upload_path(off: &HookOffloader, what: &str) -> String {
 async fn log_offloaded_text(tp: &TestPlugin) -> Row {
     let mc = Mc::of(&tp.ctx);
     let req = LlmRequest {
-        model: "gemini-2.5-flash".into(),
+        model: "gemini-3.8-flash".into(),
         ..request(vec![Content::from_text("offloaded text payload", "user")])
     };
     log_request(tp, &mc, req).await

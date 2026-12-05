@@ -509,7 +509,7 @@ agent: support_bot
 limit: 50
 min_pass_rate: 0.9
 judge:
-  model: gemini-2.5-flash
+  model: gemini-3.8-flash
   project: judge-proj
   location: europe-west4
   timeout: 2m
@@ -557,7 +557,7 @@ scorers: [contains: "x"]
         assert_eq!(
             s.judge,
             Some(JudgeSpec {
-                model: "gemini-2.5-flash".into(),
+                model: "gemini-3.8-flash".into(),
                 project: "judge-proj".into(),
                 location: "europe-west4".into(),
                 timeout: Duration::from_secs(120),
@@ -581,14 +581,14 @@ scorers: [contains: "x"]
         assert!(s.judge.is_none());
         let s = MonitorSpec::from_yaml(
             "name: m\nsource: { bigquery: { project: p, dataset: d, table: t } }\nwindow: 7d\n\
-             judge: { model: gemini-2.5-flash }\nscorers: [llm_judge: be nice]\n",
+             judge: { model: gemini-3.8-flash }\nscorers: [llm_judge: be nice]\n",
         )
         .unwrap();
         assert_eq!(s.window, TimeDelta::days(7));
         assert_eq!(
             s.judge,
             Some(JudgeSpec {
-                model: "gemini-2.5-flash".into(),
+                model: "gemini-3.8-flash".into(),
                 project: "p".into(),
                 location: DEFAULT_JUDGE_LOCATION.into(),
                 timeout: DEFAULT_JUDGE_TIMEOUT,
@@ -735,7 +735,7 @@ scorers: [contains: "x"]
     fn parses_a_cloud_trace_source() {
         let s = MonitorSpec::from_yaml(
             "name: m\nsource: { cloud_trace: { project: my-proj } }\nwindow: 1h\n\
-             judge: { model: gemini-2.5-flash }\nscorers: [llm_judge: be nice]\n",
+             judge: { model: gemini-3.8-flash }\nscorers: [llm_judge: be nice]\n",
         )
         .unwrap();
         assert_eq!(

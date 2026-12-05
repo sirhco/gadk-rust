@@ -55,8 +55,8 @@ async fn test_new_llm_single_match() {
     let r = Registry::new();
     r.register("^gemini-", factory("g")).unwrap();
     assert_eq!(
-        r.new_llm("gemini-2.5-flash").await.unwrap().name(),
-        "g:gemini-2.5-flash"
+        r.new_llm("gemini-3.8-flash").await.unwrap().name(),
+        "g:gemini-3.8-flash"
     );
 }
 

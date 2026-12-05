@@ -2071,7 +2071,7 @@ async fn test_add_content_formatter_failure_when_content_denied_records_drop_for
         let mut row = QueuedRow::new(Row::new());
         let mut ed = EventData {
             content: Some(Payload::LlmRequest(Box::new(LlmRequest {
-                model: "gemini-2.5-flash".into(),
+                model: "gemini-3.8-flash".into(),
                 ..LlmRequest::default()
             }))),
             ..EventData::default()

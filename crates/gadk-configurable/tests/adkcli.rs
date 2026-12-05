@@ -38,7 +38,7 @@ use serde_json::{Value, json};
 const TOOLS_AGENT_YAML: &str = "\
 agent_class: LlmAgent
 name: tools_agent
-model: gemini-2.5-flash
+model: gemini-3.8-flash
 instruction: Use the tools.
 tools:
   - name: tools_agent_002.tools.validate_email

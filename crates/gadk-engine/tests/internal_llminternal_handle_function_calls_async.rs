@@ -384,7 +384,7 @@ impl NoArgsCallModel {
 
 impl Llm for NoArgsCallModel {
     fn name(&self) -> &str {
-        "gemini-2.5-flash"
+        "gemini-3.8-flash"
     }
     fn generate_content(
         &self,

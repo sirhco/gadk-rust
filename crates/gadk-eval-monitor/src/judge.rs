@@ -62,7 +62,7 @@ mod tests {
     #[tokio::test]
     async fn builds_a_vertex_gemini_model() {
         let spec = JudgeSpec {
-            model: "gemini-2.5-flash".into(),
+            model: "gemini-3.8-flash".into(),
             project: "my-proj".into(),
             location: "us-central1".into(),
             timeout: Duration::from_secs(120),
@@ -70,7 +70,7 @@ mod tests {
         let judge = build(&spec, Some(ScriptedClient::json("{}")))
             .await
             .unwrap();
-        assert_eq!(judge.name(), "gemini-2.5-flash");
+        assert_eq!(judge.name(), "gemini-3.8-flash");
         assert_eq!(judge.google_variant(), Some(Backend::VertexAi));
     }
 }

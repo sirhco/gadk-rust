@@ -535,7 +535,7 @@ mod tests {
     async fn added_genai_tool(t: &Arc<dyn Tool>) -> gadk_genai::Tool {
         let ctx = Context::builder().build();
         let mut req = LlmRequest {
-            model: "gemini-2.5-flash".into(),
+            model: "gemini-3.8-flash".into(),
             ..Default::default()
         };
         t.process_request(&ctx, &mut req).await.unwrap();

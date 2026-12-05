@@ -102,13 +102,13 @@ async fn vertex_model_path_variants() {
     let cases: &[(&str, String)] = &[
         // Bare name: publishers/google/models/{model}.
         (
-            "gemini-2.5-flash",
-            format!("{base}/{full}/publishers/google/models/gemini-2.5-flash"),
+            "gemini-3.8-flash",
+            format!("{base}/{full}/publishers/google/models/gemini-3.8-flash"),
         ),
         // publishers/ prefix: kept, then prefixed.
         (
-            "publishers/google/models/gemini-2.5-flash",
-            format!("{base}/{full}/publishers/google/models/gemini-2.5-flash"),
+            "publishers/google/models/gemini-3.8-flash",
+            format!("{base}/{full}/publishers/google/models/gemini-3.8-flash"),
         ),
         // projects/ prefix: kept as-is, not prefixed (other project and location too).
         (
@@ -160,7 +160,7 @@ async fn vertex_credentials_headers_sent() {
     // Anonymous credentials: no API key header and no authorization header.
     let rec = server(1, "application/json", OK_BODY);
     let got = run(
-        "gemini-2.5-flash",
+        "gemini-3.8-flash",
         vertex("us-central1", rec.clone()),
         false,
     )
@@ -186,10 +186,10 @@ async fn vertex_credentials_headers_sent() {
     let rec = server(2, "application/json", OK_BODY);
     let creds = fixed_header_credentials(headers);
     let cfg = vertex_with("us-central1", rec.clone(), creds.clone());
-    let got = run("gemini-2.5-flash", cfg, false).await;
+    let got = run("gemini-3.8-flash", cfg, false).await;
     assert!(got[0].is_ok(), "{:?}", got[0]);
     let cfg = vertex_with("us-central1", rec.clone(), creds);
-    let got = run("gemini-2.5-flash", cfg, true).await;
+    let got = run("gemini-3.8-flash", cfg, true).await;
     assert!(got.iter().all(Result::is_ok), "{got:?}");
     let seen = rec.seen.lock();
     assert_eq!(seen.len(), 2);
@@ -217,7 +217,7 @@ async fn vertex_credentials_headers_sent() {
 /// multi-regions `us`/`eu` → `aiplatform.{l}.rep.googleapis.com`, else `{l}-aiplatform`.
 #[tokio::test]
 async fn vertex_global_and_rep_urls() {
-    let model = "publishers/google/models/gemini-2.5-flash:generateContent";
+    let model = "publishers/google/models/gemini-3.8-flash:generateContent";
     let cases = [
         (
             "global",
@@ -246,7 +246,7 @@ async fn vertex_global_and_rep_urls() {
     ];
     for (location, want) in cases {
         let rec = server(1, "application/json", OK_BODY);
-        let got = run("gemini-2.5-flash", vertex(location, rec.clone()), false).await;
+        let got = run("gemini-3.8-flash", vertex(location, rec.clone()), false).await;
         assert!(got[0].is_ok(), "{location}: {:?}", got[0]);
         assert_eq!(uris(&rec), vec![want], "location {location}");
     }
@@ -255,12 +255,12 @@ async fn vertex_global_and_rep_urls() {
 #[tokio::test]
 async fn vertex_stream_uses_sse() {
     let rec = server(1, "text/event-stream", &format!("data: {OK_BODY}\n\n"));
-    let got = run("gemini-2.5-flash", vertex("global", rec.clone()), true).await;
+    let got = run("gemini-3.8-flash", vertex("global", rec.clone()), true).await;
     assert!(!got.is_empty() && got.iter().all(Result::is_ok), "{got:?}");
     assert_eq!(
         uris(&rec),
         vec![
-            "https://aiplatform.googleapis.com/v1beta1/projects/p/locations/global/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse"
+            "https://aiplatform.googleapis.com/v1beta1/projects/p/locations/global/publishers/google/models/gemini-3.8-flash:streamGenerateContent?alt=sse"
         ]
     );
 }

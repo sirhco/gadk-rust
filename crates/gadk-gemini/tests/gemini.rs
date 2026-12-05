@@ -84,7 +84,7 @@ fn sig_part(sig: &'static [u8]) -> Part {
 #[tokio::test]
 async fn test_model_generate() {
     let file = "TestModel_Generate_ok.httprr";
-    let model = GeminiModel::new("gemini-2.5-flash", gemini_test_config(file, rr(file)))
+    let model = GeminiModel::new("gemini-3.8-flash", gemini_test_config(file, rr(file)))
         .await
         .unwrap();
     let req = LlmRequest {
@@ -108,7 +108,7 @@ async fn test_model_generate() {
             "thoughtsTokenCount": 34,
             "totalTokenCount": 46
         },
-        "modelVersion": "gemini-2.5-flash",
+        "modelVersion": "gemini-3.8-flash",
         "finishReason": "STOP"
     });
     assert_eq!(serde_json::to_value(&got).unwrap(), want);
@@ -117,7 +117,7 @@ async fn test_model_generate() {
 #[tokio::test]
 async fn test_model_generate_stream() {
     let file = "TestModel_GenerateStream_ok.httprr";
-    let model = GeminiModel::new("gemini-2.5-flash", gemini_test_config(file, rr(file)))
+    let model = GeminiModel::new("gemini-3.8-flash", gemini_test_config(file, rr(file)))
         .await
         .unwrap();
     let req = LlmRequest {
@@ -474,7 +474,7 @@ fn assert_tracking_headers(req: &http::Request<Bytes>) {
 
 #[tokio::test]
 async fn test_model_tracking_headers() {
-    // (a) vertex_disabled: the Go fixture was recorded with gemini-2.5-flash while the
+    // (a) vertex_disabled: the Go fixture was recorded with gemini-3.8-flash while the
     // test asks for gemini-2.0-flash, so the replay misses exactly as in Go; the error is
     // tolerated (Go only logs it) and only the headers are checked.
     {
@@ -576,13 +576,13 @@ async fn test_model_no_side_effects() {
 #[tokio::test]
 async fn test_model_respects_request_model() {
     let cases = [
-        ("gemini-2.5-flash", "", "models/gemini-2.5-flash:"),
+        ("gemini-3.8-flash", "", "models/gemini-3.8-flash:"),
         (
-            "gemini-2.5-flash",
+            "gemini-3.8-flash",
             "gemini-2.0-flash",
             "models/gemini-2.0-flash:",
         ),
-        ("gemini-2.5-flash", "gemini-other", "models/gemini-other:"),
+        ("gemini-3.8-flash", "gemini-other", "models/gemini-other:"),
     ];
     for (constructor, req_model, want) in cases {
         let http = FakeHttp::json(OK_JSON);
@@ -617,7 +617,7 @@ async fn test_model_generate_without_candidates() {
         ),
         (
             "no_prompt_feedback",
-            r#"{"modelVersion":"gemini-2.5-flash"}"#,
+            r#"{"modelVersion":"gemini-3.8-flash"}"#,
             "",
             "",
         ),
@@ -635,7 +635,7 @@ async fn test_model_generate_without_candidates() {
                 env: env(&[]),
                 ..Default::default()
             };
-            let model = GeminiModel::new("gemini-2.5-flash", cfg).await.unwrap();
+            let model = GeminiModel::new("gemini-3.8-flash", cfg).await.unwrap();
             let req = LlmRequest {
                 contents: text("hello"),
                 ..Default::default()
@@ -693,7 +693,7 @@ async fn test_model_maybe_append_user_content() {
     ];
     for (name, contents, want) in cases {
         let http = FakeHttp::json(OK_JSON);
-        let model = GeminiModel::new("gemini-2.5-flash", vertex_config(http.clone()))
+        let model = GeminiModel::new("gemini-3.8-flash", vertex_config(http.clone()))
             .await
             .unwrap();
         let req = LlmRequest {
@@ -719,7 +719,7 @@ async fn test_model_maybe_append_user_content() {
 #[tokio::test]
 async fn model_empty_candidates_is_an_empty_turn() {
     let http = FakeHttp::json("{}");
-    let model = GeminiModel::new("gemini-2.5-flash", vertex_config(http))
+    let model = GeminiModel::new("gemini-3.8-flash", vertex_config(http))
         .await
         .unwrap();
     let out: Vec<_> = model
@@ -741,7 +741,7 @@ async fn model_empty_candidates_is_an_empty_turn() {
 #[tokio::test]
 async fn model_appends_continuation_user_turn() {
     let http = FakeHttp::json(OK_JSON);
-    let model = GeminiModel::new("gemini-2.5-flash", vertex_config(http.clone()))
+    let model = GeminiModel::new("gemini-3.8-flash", vertex_config(http.clone()))
         .await
         .unwrap();
     let req = LlmRequest {
@@ -765,7 +765,7 @@ async fn model_appends_continuation_user_turn() {
 #[tokio::test]
 async fn model_does_not_append_continuation_to_empty_contents() {
     let http = FakeHttp::json(OK_JSON);
-    let model = GeminiModel::new("gemini-2.5-flash", vertex_config(http.clone()))
+    let model = GeminiModel::new("gemini-3.8-flash", vertex_config(http.clone()))
         .await
         .unwrap();
     let _ = model
@@ -788,7 +788,7 @@ async fn model_api_error_is_reported() {
             .into(),
         seen: Default::default(),
     });
-    let model = GeminiModel::new("gemini-2.5-flash", vertex_config(http))
+    let model = GeminiModel::new("gemini-3.8-flash", vertex_config(http))
         .await
         .unwrap();
     for stream in [false, true] {
@@ -820,7 +820,7 @@ async fn model_merges_tracking_headers_with_existing_user_agent() {
     cfg.http_options
         .headers
         .insert("user-agent", http::HeaderValue::from_static("my-app/1"));
-    let model = GeminiModel::new("gemini-2.5-flash", cfg).await.unwrap();
+    let model = GeminiModel::new("gemini-3.8-flash", cfg).await.unwrap();
     for r in model
         .generate_content(
             LlmRequest {
@@ -847,13 +847,13 @@ async fn model_merges_tracking_headers_with_existing_user_agent() {
 
 #[tokio::test]
 async fn model_reports_google_variant() {
-    let m = GeminiModel::new("gemini-2.5-flash", vertex_config(FakeHttp::json(OK_JSON)))
+    let m = GeminiModel::new("gemini-3.8-flash", vertex_config(FakeHttp::json(OK_JSON)))
         .await
         .unwrap();
     assert_eq!(m.google_variant(), Some(Backend::VertexAi));
-    assert_eq!(m.name(), "gemini-2.5-flash");
+    assert_eq!(m.name(), "gemini-3.8-flash");
     let c = GeminiModel::new_concrete(
-        "gemini-2.5-flash",
+        "gemini-3.8-flash",
         ClientConfig {
             api_key: Some("k".into()),
             env: env(&[]),
@@ -879,7 +879,7 @@ fn api_key_config(http: Arc<dyn HttpClient>) -> ClientConfig {
 #[tokio::test]
 async fn model_downcasts_from_dyn_llm_to_reach_live() {
     let llm: Arc<dyn Llm> =
-        GeminiModel::new("gemini-2.5-flash", api_key_config(FakeHttp::json(OK_JSON)))
+        GeminiModel::new("gemini-3.8-flash", api_key_config(FakeHttp::json(OK_JSON)))
             .await
             .unwrap();
     let gm = llm
@@ -902,8 +902,8 @@ async fn model_registers_in_registry_via_error_conversion() {
         })
     });
     registry.register("^gemini-.*$", factory).unwrap();
-    let llm = registry.new_llm("gemini-2.5-flash").await.unwrap();
-    assert_eq!(llm.name(), "gemini-2.5-flash");
+    let llm = registry.new_llm("gemini-3.8-flash").await.unwrap();
+    assert_eq!(llm.name(), "gemini-3.8-flash");
     assert_eq!(llm.google_variant(), Some(Backend::GeminiApi));
 
     // A failing factory surfaces the GeminiError text through ModelError.

@@ -526,7 +526,7 @@ mod tests {
     /// tool's `Declaration()`, encoded, cleaned and marshaled as the record plugin does.
     fn record_declaration(decl: gadk_genai::FunctionDeclaration) -> Vec<u8> {
         let req = LlmRequest {
-            model: "gemini-2.5-flash".to_owned(),
+            model: "gemini-3.8-flash".to_owned(),
             contents: vec![Content::from_text("Hi", "user")],
             config: Some(GenerateContentConfig {
                 tools: vec![GenaiTool {

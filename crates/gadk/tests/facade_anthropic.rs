@@ -113,11 +113,11 @@ mod apigee {
         };
         // `new` sends no request.
         let m: Arc<dyn Llm> = Arc::new(
-            ApigeeModel::new("apigee/gemini-2.5-flash", cfg)
+            ApigeeModel::new("apigee/gemini-3.8-flash", cfg)
                 .await
                 .unwrap(),
         );
-        assert_eq!(m.name(), "apigee/gemini-2.5-flash");
+        assert_eq!(m.name(), "apigee/gemini-3.8-flash");
         // Go's apigeeModel is not a GoogleLLM (ruling R-e).
         assert!(m.google_variant().is_none());
 
@@ -125,7 +125,7 @@ mod apigee {
             env: Arc::new(MapEnv(HashMap::new())),
             ..Default::default()
         };
-        let err = ApigeeModel::new("apigee/gemini-2.5-flash", cfg)
+        let err = ApigeeModel::new("apigee/gemini-3.8-flash", cfg)
             .await
             .err()
             .unwrap();

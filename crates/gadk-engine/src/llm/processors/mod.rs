@@ -421,7 +421,7 @@ mod tests {
         });
         let root = test_llm_agent(LlmAgentConfig {
             name: "root".into(),
-            model: Some(TestLlm::named("gemini-2.5-flash")),
+            model: Some(TestLlm::named("gemini-3.8-flash")),
             instruction: "Be {tone?}.".into(),
             global_instruction: "Global.".into(),
             tools: vec![TestTool::named("user_tool")],

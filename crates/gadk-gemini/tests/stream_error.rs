@@ -54,7 +54,7 @@ async fn stream_items(
     sse: &str,
 ) -> Vec<Result<gadk_model::LlmResponse, ModelError>> {
     let http = FakeHttp::sse(sse);
-    let model = GeminiModel::new("gemini-2.5-flash", config(backend, http))
+    let model = GeminiModel::new("gemini-3.8-flash", config(backend, http))
         .await
         .unwrap();
     let req = LlmRequest {
@@ -121,7 +121,7 @@ async fn stream_error_chunk_without_code_has_code_zero(#[case] backend: Backend)
 async fn unary_ok_body_with_error_is_decoded_not_an_error(#[case] backend: Backend) {
     let http =
         FakeHttp::json(r#"{"error":{"code":503,"message":"overloaded","status":"UNAVAILABLE"}}"#);
-    let model = GeminiModel::new("gemini-2.5-flash", config(backend, http))
+    let model = GeminiModel::new("gemini-3.8-flash", config(backend, http))
         .await
         .unwrap();
     let req = LlmRequest {
