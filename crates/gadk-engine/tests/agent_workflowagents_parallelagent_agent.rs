@@ -41,7 +41,7 @@ use pretty_assertions::assert_eq;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-const MODEL_NAME: &str = "gemini-2.5-flash";
+const MODEL_NAME: &str = "gemini-3.8-flash";
 
 fn model_event(text: &str) -> Event {
     let mut ev = Event::default();

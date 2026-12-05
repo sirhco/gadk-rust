@@ -396,40 +396,40 @@ async fn generate_content_sends_custom_headers() {
 /// `BeforeModelCallback` may set). An empty `request_model` means `Name()`.
 #[rstest]
 #[case::model_id_only(
-    "apigee/gemini-2.5-flash",
+    "apigee/gemini-3.8-flash",
     "",
     false,
-    "https://test.apigee.net/v1beta/models/gemini-2.5-flash:generateContent"
+    "https://test.apigee.net/v1beta/models/gemini-3.8-flash:generateContent"
 )]
 #[case::version_and_model_id(
-    "apigee/v1/gemini-2.5-flash",
+    "apigee/v1/gemini-3.8-flash",
     "",
     false,
-    "https://test.apigee.net/v1/models/gemini-2.5-flash:generateContent"
+    "https://test.apigee.net/v1/models/gemini-3.8-flash:generateContent"
 )]
 #[case::gemini_provider_version_and_model_id(
-    "apigee/gemini/v1/gemini-2.5-flash",
+    "apigee/gemini/v1/gemini-3.8-flash",
     "",
     false,
-    "https://test.apigee.net/v1/models/gemini-2.5-flash:generateContent"
+    "https://test.apigee.net/v1/models/gemini-3.8-flash:generateContent"
 )]
 #[case::vertex_ai_provider_version_and_model_id(
-    "apigee/vertex_ai/v1beta1/gemini-2.5-flash",
+    "apigee/vertex_ai/v1beta1/gemini-3.8-flash",
     "",
     true,
-    "https://test.apigee.net/v1beta1/projects/test-project/locations/test-location/publishers/google/models/gemini-2.5-flash:generateContent"
+    "https://test.apigee.net/v1beta1/projects/test-project/locations/test-location/publishers/google/models/gemini-3.8-flash:generateContent"
 )]
 #[case::request_model_differs_from_wrapper_model(
-    "apigee/v1/gemini-2.5-flash",
-    "gemini-2.5-pro",
+    "apigee/v1/gemini-3.8-flash",
+    "gemini-4-hydrogen",
     false,
-    "https://test.apigee.net/v1/models/gemini-2.5-pro:generateContent"
+    "https://test.apigee.net/v1/models/gemini-4-hydrogen:generateContent"
 )]
 #[case::request_model_with_apigee_path_differs_from_wrapper_model(
-    "apigee/v1/gemini-2.5-flash",
-    "apigee/v1/gemini-2.5-pro",
+    "apigee/v1/gemini-3.8-flash",
+    "apigee/v1/gemini-4-hydrogen",
     false,
-    "https://test.apigee.net/v1/models/gemini-2.5-pro:generateContent"
+    "https://test.apigee.net/v1/models/gemini-4-hydrogen:generateContent"
 )]
 #[tokio::test]
 async fn test_generate_content_with_request_model(

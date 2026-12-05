@@ -1,6 +1,6 @@
 httprr trace v1
 1089 1499
-POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent HTTP/1.1
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent HTTP/1.1
 Host: generativelanguage.googleapis.com
 User-Agent: Go-http-client/1.1
 Content-Length: 857
@@ -52,11 +52,11 @@ X-Xss-Protection: 0
     ],
     "thoughtsTokenCount": 73
   },
-  "modelVersion": "gemini-2.5-flash",
+  "modelVersion": "gemini-3.8-flash",
   "responseId": "6yWwacjDOIzGnsEP3Ja76Ag"
 }
 1773 841
-POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent HTTP/1.1
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent HTTP/1.1
 Host: generativelanguage.googleapis.com
 User-Agent: Go-http-client/1.1
 Content-Length: 1540
@@ -100,6 +100,6 @@ X-Xss-Protection: 0
       }
     ]
   },
-  "modelVersion": "gemini-2.5-flash",
+  "modelVersion": "gemini-3.8-flash",
   "responseId": "7CWwaeWaKLyvnsEP3tfsiQk"
 }

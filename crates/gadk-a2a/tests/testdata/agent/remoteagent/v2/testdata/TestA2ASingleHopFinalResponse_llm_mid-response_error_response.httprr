@@ -1,6 +1,6 @@
 httprr trace v1
 499 2185
-POST https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse HTTP/1.1
+POST https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse HTTP/1.1
 Host: generativelanguage.googleapis.com
 User-Agent: Go-http-client/1.1
 Content-Length: 253
@@ -20,11 +20,11 @@ X-Content-Type-Options: nosniff
 X-Frame-Options: SAMEORIGIN
 X-Xss-Protection: 0
 
-data: {"candidates": [{"content": {"parts": [{"text": "I can help you with that! However, I don'"}],"role": "model"},"index": 0}],"usageMetadata": {"promptTokenCount": 29,"candidatesTokenCount": 12,"totalTokenCount": 240,"promptTokensDetails": [{"modality": "TEXT","tokenCount": 29}],"thoughtsTokenCount": 199},"modelVersion": "gemini-2.5-flash","responseId": "wyawaZq1OqfNkdUPu_SioAU"}
+data: {"candidates": [{"content": {"parts": [{"text": "I can help you with that! However, I don'"}],"role": "model"},"index": 0}],"usageMetadata": {"promptTokenCount": 29,"candidatesTokenCount": 12,"totalTokenCount": 240,"promptTokensDetails": [{"modality": "TEXT","tokenCount": 29}],"thoughtsTokenCount": 199},"modelVersion": "gemini-3.8-flash","responseId": "wyawaZq1OqfNkdUPu_SioAU"}
 
-data: {"candidates": [{"content": {"parts": [{"text": "t have access to real-time information or your current location.\n\nTo tell you about the weather, I'll need to know:\n\n*   **What city and country** are you interested in? (e.g., \"London"}],"role": "model"},"index": 0}],"usageMetadata": {"promptTokenCount": 29,"candidatesTokenCount": 61,"totalTokenCount": 289,"promptTokensDetails": [{"modality": "TEXT","tokenCount": 29}],"thoughtsTokenCount": 199},"modelVersion": "gemini-2.5-flash","responseId": "wyawaZq1OqfNkdUPu_SioAU"}
+data: {"candidates": [{"content": {"parts": [{"text": "t have access to real-time information or your current location.\n\nTo tell you about the weather, I'll need to know:\n\n*   **What city and country** are you interested in? (e.g., \"London"}],"role": "model"},"index": 0}],"usageMetadata": {"promptTokenCount": 29,"candidatesTokenCount": 61,"totalTokenCount": 289,"promptTokensDetails": [{"modality": "TEXT","tokenCount": 29}],"thoughtsTokenCount": 199},"modelVersion": "gemini-3.8-flash","responseId": "wyawaZq1OqfNkdUPu_SioAU"}
 
-data: {"candidates": [{"content": {"parts": [{"text": ", UK\" or \"New York City, USA\")\n*   **What state or province** too, if applicable (e.g., \"Portland, Oregon, USA\")\n\nOnce you tell me the location, I can look up"}],"role": "model"},"index": 0}],"usageMetadata": {"promptTokenCount": 29,"candidatesTokenCount": 109,"totalTokenCount": 337,"promptTokensDetails": [{"modality": "TEXT","tokenCount": 29}],"thoughtsTokenCount": 199},"modelVersion": "gemini-2.5-flash","responseId": "wyawaZq1OqfNkdUPu_SioAU"}
+data: {"candidates": [{"content": {"parts": [{"text": ", UK\" or \"New York City, USA\")\n*   **What state or province** too, if applicable (e.g., \"Portland, Oregon, USA\")\n\nOnce you tell me the location, I can look up"}],"role": "model"},"index": 0}],"usageMetadata": {"promptTokenCount": 29,"candidatesTokenCount": 109,"totalTokenCount": 337,"promptTokensDetails": [{"modality": "TEXT","tokenCount": 29}],"thoughtsTokenCount": 199},"modelVersion": "gemini-3.8-flash","responseId": "wyawaZq1OqfNkdUPu_SioAU"}
 
-data: {"candidates": [{"content": {"parts": [{"text": " the current weather for you!"}],"role": "model"},"finishReason": "STOP","index": 0}],"usageMetadata": {"promptTokenCount": 29,"candidatesTokenCount": 115,"totalTokenCount": 343,"promptTokensDetails": [{"modality": "TEXT","tokenCount": 29}],"thoughtsTokenCount": 199},"modelVersion": "gemini-2.5-flash","responseId": "wyawaZq1OqfNkdUPu_SioAU"}
+data: {"candidates": [{"content": {"parts": [{"text": " the current weather for you!"}],"role": "model"},"finishReason": "STOP","index": 0}],"usageMetadata": {"promptTokenCount": 29,"candidatesTokenCount": 115,"totalTokenCount": 343,"promptTokensDetails": [{"modality": "TEXT","tokenCount": 29}],"thoughtsTokenCount": 199},"modelVersion": "gemini-3.8-flash","responseId": "wyawaZq1OqfNkdUPu_SioAU"}
 

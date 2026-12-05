@@ -468,7 +468,7 @@ async fn test_from_config_refuses_escaping_agent_references() {
         ),
         (
             "AgentTool escaping",
-            "name: root\nagent_class: LlmAgent\nmodel: gemini-2.5-flash\ntools:\n  - name: AgentTool\n    args:\n      agent:\n        config_path: ../../outside.yaml\n",
+            "name: root\nagent_class: LlmAgent\nmodel: gemini-3.8-flash\ntools:\n  - name: AgentTool\n    args:\n      agent:\n        config_path: ../../outside.yaml\n",
             "../../outside.yaml",
             true,
         ),

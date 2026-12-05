@@ -5,7 +5,7 @@ recordings:
     agent_name: coordinator
     llm_recording:
       llm_request:
-        model: gemini-2.5-pro
+        model: gemini-4-hydrogen
         contents:
           - role: user
             parts:
@@ -84,7 +84,7 @@ recordings:
     agent_name: coordinator
     llm_recording:
       llm_request:
-        model: gemini-2.5-pro
+        model: gemini-4-hydrogen
         contents:
           - role: user
             parts:

@@ -35,7 +35,7 @@ const REQUEST_PROC: &str = "RequestProcessor";
 async fn processes_request(tool: &dyn Tool) -> bool {
     let ctx = Context::builder().build();
     let mut req = LlmRequest {
-        model: "gemini-2.5-flash".into(),
+        model: "gemini-3.8-flash".into(),
         ..Default::default()
     };
     let before = format!("{req:?}");

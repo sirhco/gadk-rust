@@ -16,7 +16,7 @@
 //! Ports of ADK-Go tests that need crate-internal access, one module per Go test file (plan
 //! Appendix A): Go internal-package tests, plus the external-package tests that Appendix A marks
 //! `external→internal` (plan decision D2).
-//! Go packages: `artifact`.
+//! Covers artifact keys, artifact helpers and request validation.
 //! Each module's owning task fills it.
 
 mod artifact_artifact_key;

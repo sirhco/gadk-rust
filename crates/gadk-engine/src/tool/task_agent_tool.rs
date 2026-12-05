@@ -175,7 +175,7 @@ mod tests {
 
     impl Llm for VariantLlm {
         fn name(&self) -> &str {
-            "gemini-2.5-flash"
+            "gemini-3.8-flash"
         }
 
         fn generate_content(

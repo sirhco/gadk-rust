@@ -479,7 +479,7 @@ mod tests {
         let spans = capture(|| {
             let _a = workflow_span("wf", "sess");
             let _b = node_span("step", "sess");
-            let _c = generate_content_span("gemini-2.5-flash", "inv");
+            let _c = generate_content_span("gemini-3.8-flash", "inv");
             let _d = execute_tool_span("get_weather");
             let _e = merged_tool_calls_span();
         });
@@ -500,8 +500,8 @@ mod tests {
         assert_eq!(spans[1].1["otel.name"], "invoke_node step");
         assert_eq!(spans[1].1["gen_ai.node.name"], "step");
         assert_eq!(spans[1].1["gen_ai.conversation.id"], "sess");
-        assert_eq!(spans[2].1["otel.name"], "generate_content gemini-2.5-flash");
-        assert_eq!(spans[2].1["gen_ai.request.model"], "gemini-2.5-flash");
+        assert_eq!(spans[2].1["otel.name"], "generate_content gemini-3.8-flash");
+        assert_eq!(spans[2].1["gen_ai.request.model"], "gemini-3.8-flash");
         assert_eq!(spans[2].1["gcp.vertex.agent.invocation_id"], "inv");
         assert_eq!(spans[3].1["otel.name"], "execute_tool get_weather");
         assert_eq!(spans[3].1["gen_ai.tool.name"], "get_weather");

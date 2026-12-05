@@ -3,7 +3,7 @@ recordings:
       agent_name: root_agent
       llm_recording:
         llm_request:
-            model: gemini-2.5-flash
+            model: gemini-3.8-flash
             contents:
                 - parts:
                     - text: Hi
@@ -27,4 +27,4 @@ recordings:
                 tool_use_prompt_token_count: 3
                 total_token_count: 15
                 traffic_type: ON_DEMAND
-              model_version: gemini-2.5-flash-001
+              model_version: gemini-3.8-flash-001

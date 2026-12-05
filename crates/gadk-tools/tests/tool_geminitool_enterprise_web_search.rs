@@ -62,13 +62,13 @@ async fn test_enterprise_web_search_process_request() {
     let cases: Vec<(&str, LlmRequest, Vec<GenaiTool>, &str)> = vec![
         (
             "gemini 2 adds tool to empty request",
-            bare("gemini-2.5-flash"),
+            bare("gemini-3.8-flash"),
             vec![enterprise()],
             "",
         ),
         (
             "gemini 2 adds tool alongside existing tools",
-            with_tools("gemini-2.5-flash", vec![search()]),
+            with_tools("gemini-3.8-flash", vec![search()]),
             vec![search(), enterprise()],
             "",
         ),
@@ -86,7 +86,7 @@ async fn test_enterprise_web_search_process_request() {
         ),
         (
             "path-based gemini model resolves and adds tool",
-            bare("projects/p/locations/global/publishers/google/models/gemini-2.5-flash"),
+            bare("projects/p/locations/global/publishers/google/models/gemini-3.8-flash"),
             vec![enterprise()],
             "",
         ),

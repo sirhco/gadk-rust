@@ -1775,7 +1775,7 @@ async fn test_trace_manager_same_agent_concurrent_node_paths() {
     let w2 = ctx_of("worker", "wf@0/worker@2");
     let lookup_tool = fake_tool("lookup");
     let req = || LlmRequest {
-        model: "gemini-2.5-pro".into(),
+        model: "gemini-4-hydrogen".into(),
         contents: vec![text("user", "hi")],
         ..LlmRequest::default()
     };

@@ -1134,7 +1134,7 @@ fn test_usage_metadata_retained_when_later_chunk_has_no_usage_metadata() {
 #[test]
 fn test_close_keeps_model_version() {
     let mut agg = StreamingResponseAggregator::new();
-    let model_version = "gemini-2.5-flash-001";
+    let model_version = "gemini-3.8-flash-001";
     let chunks = vec![
         GenerateContentResponse {
             candidates: vec![Candidate {

@@ -349,7 +349,7 @@ mod tests {
         let yaml = br#"
 name: root
 description: The root agent.
-model: gemini-2.5-flash
+model: gemini-3.8-flash
 instruction: |
   Be brief.
 disallow_transfer_to_peers: true
@@ -379,7 +379,7 @@ custom_key: kept
         let cfg: LlmAgentYamlConfig = unmarshal(yaml).unwrap();
         assert_eq!(cfg.name, "root");
         assert_eq!(cfg.description, "The root agent.");
-        assert_eq!(cfg.model, "gemini-2.5-flash");
+        assert_eq!(cfg.model, "gemini-3.8-flash");
         assert_eq!(cfg.instruction, "Be brief.\n");
         assert!(cfg.disallow_transfer_to_peers);
         assert!(!cfg.disallow_transfer_to_parent);

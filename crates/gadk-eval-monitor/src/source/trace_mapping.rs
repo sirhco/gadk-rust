@@ -498,7 +498,7 @@ mod tests {
         let mut s = span(
             id,
             Some(parent),
-            "generate_content gemini-2.5-flash",
+            "generate_content gemini-3.8-flash",
             offset,
             &[(OPERATION, GENERATE_CONTENT)],
         );

@@ -257,7 +257,7 @@ mod tests {
             json!({
                 "spanId": (n * 10 + 1).to_string(),
                 "parentSpanId": (n * 10).to_string(),
-                "name": "generate_content gemini-2.5-flash",
+                "name": "generate_content gemini-3.8-flash",
                 "startTime": time(secs),
                 "endTime": time(secs + 1),
                 "labels": {

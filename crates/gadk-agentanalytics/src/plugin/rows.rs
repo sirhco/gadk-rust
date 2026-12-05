@@ -1960,7 +1960,7 @@ mod tests {
         let mut row = QueuedRow::default();
         let mut d = EventData {
             content: Some(Payload::LlmRequest(Box::new(LlmRequest {
-                model: "gemini-2.5-flash".into(),
+                model: "gemini-3.8-flash".into(),
                 ..LlmRequest::default()
             }))),
             err_msg: "model failed".into(),

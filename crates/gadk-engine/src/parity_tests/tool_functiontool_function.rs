@@ -79,7 +79,7 @@ struct WeatherResult {
 #[cfg(feature = "testutil")]
 #[tokio::test]
 async fn test_function_tool_simple() {
-    let m = gemini_test_model("gemini-2.5-flash", REPLAY_SIMPLE).await;
+    let m = gemini_test_model("gemini-3.8-flash", REPLAY_SIMPLE).await;
     let result_set: Arc<HashMap<&'static str, WeatherResult>> = Arc::new(HashMap::from([
         (
             "london",

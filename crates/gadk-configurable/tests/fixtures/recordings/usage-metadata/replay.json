@@ -6,7 +6,7 @@
       "agent_name": "root_agent",
       "llm_recording": {
         "llm_request": {
-          "model": "gemini-2.5-flash",
+          "model": "gemini-3.8-flash",
           "contents": [
             {
               "parts": [
@@ -51,7 +51,7 @@
               "totalTokenCount": 15,
               "trafficType": "ON_DEMAND"
             },
-            "modelVersion": "gemini-2.5-flash-001"
+            "modelVersion": "gemini-3.8-flash-001"
           }
         ]
       }

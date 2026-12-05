@@ -818,7 +818,7 @@ async fn test_views_json_paths_match_emitted_payloads() {
         });
 
         let llm_req = gadk_model::LlmRequest {
-            model: "gemini-2.5-pro".into(),
+            model: "gemini-4-hydrogen".into(),
             contents: vec![text_content("user", "what is 6*7?")],
             config: Some(gadk_genai::GenerateContentConfig {
                 system_instruction: Some(text_content("", "answer concisely")),
@@ -842,7 +842,7 @@ async fn test_views_json_paths_match_emitted_payloads() {
                 tool_use_prompt_token_count: 15,
                 ..Default::default()
             }),
-            model_version: "gemini-2.5-pro-001".into(),
+            model_version: "gemini-4-hydrogen-001".into(),
             finish_reason: Some(gadk_genai::FinishReason::Stop),
             turn_complete: true,
             ..Default::default()
@@ -1736,12 +1736,12 @@ async fn test_views_json_paths_match_emitted_payloads() {
                 EVENT_LLM_REQUEST,
                 EventData {
                     content: Some(Payload::LlmRequest(Box::new(gadk_model::LlmRequest {
-                        model: "gemini-2.5-pro".into(),
+                        model: "gemini-4-hydrogen".into(),
                         contents: vec![text_content("user", "hello")],
                         ..Default::default()
                     }))),
                     attributes: obj(json!({
-                        "model": "gemini-2.5-pro",
+                        "model": "gemini-4-hydrogen",
                         "llm_config": {"temperature": 0.5},
                         "tools": [{"name": "lookup"}],
                     })),
@@ -1757,7 +1757,7 @@ async fn test_views_json_paths_match_emitted_payloads() {
                         "usage": {"prompt": 10, "completion": 5, "total": 15},
                     }))),
                     attributes: obj(json!({
-                        "model_version": "gemini-2.5-pro-001",
+                        "model_version": "gemini-4-hydrogen-001",
                         "finish_reason": "STOP",
                         "cache_type": "EXPLICIT",
                         "cache_metadata": {"cache_name": "caches/123"},
@@ -1822,7 +1822,7 @@ async fn test_views_json_paths_match_emitted_payloads() {
                         "instruction_source": "static",
                         "static_instruction": "You are a helpful agent",
                         "agent_description": "Root agent",
-                        "model": "gemini-2.5-pro",
+                        "model": "gemini-4-hydrogen",
                         "sub_agents": ["helper"],
                     })),
                     ..EventData::default()

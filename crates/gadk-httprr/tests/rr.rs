@@ -42,7 +42,7 @@ fn fixture() -> PathBuf {
 
 fn go_request(body: &str) -> http::Request<Bytes> {
     http::Request::post(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
     )
     .header("content-type", "application/json")
     .header("x-goog-api-key", "fakekey")

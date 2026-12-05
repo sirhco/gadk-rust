@@ -145,23 +145,23 @@ async fn test_live_connection_routes_input_by_model() {
             text_turn.clone(),
         ),
         (
-            "2.5 audio",
+            "non-Live model audio",
             gemini,
-            "gemini-2.5-flash-native-audio-latest",
+            "gemini-3.8-flash",
             Input::Realtime(audio()),
             json!({"realtimeInput": {"mediaChunks": [{"data": "AQ==", "mimeType": "audio/pcm;rate=16000"}]}}),
         ),
         (
-            "2.5 image",
+            "non-Live model image",
             gemini,
-            "gemini-2.5-flash-native-audio-latest",
+            "gemini-3.8-flash",
             Input::Realtime(image()),
             json!({"realtimeInput": {"mediaChunks": [{"data": "Ag==", "mimeType": "image/jpeg"}]}}),
         ),
         (
-            "2.5 text",
+            "non-Live model text",
             gemini,
-            "gemini-2.5-flash-native-audio-latest",
+            "gemini-3.8-flash",
             Input::Content(text()),
             text_turn.clone(),
         ),
@@ -399,7 +399,7 @@ async fn test_live_connection_send_history_all_filtered() {
 async fn connect_fake_live_serving(messages: Vec<Value>) -> (WsServer, LiveConnection) {
     let server = WsServer::start(messages).await;
     let m = GeminiModel::new_concrete(
-        "gemini-live-2.5-flash-preview",
+        "gemini-3.8-flash",
         config(Backend::GeminiApi, server.base_url()),
     )
     .await

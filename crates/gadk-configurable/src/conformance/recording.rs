@@ -147,7 +147,7 @@ mod tests {
     #[test]
     fn view_drops_tools_and_http_options() {
         let mut req = LlmRequest {
-            model: "gemini-2.5-flash".into(),
+            model: "gemini-3.8-flash".into(),
             contents: vec![Content {
                 role: "user".into(),
                 parts: vec![Part::from_text("hi")],
@@ -161,7 +161,7 @@ mod tests {
         };
         req.tools.insert("t".into(), Arc::new(1_u8));
         let view = LlmRequestView::from(&req);
-        assert_eq!(view.model, "gemini-2.5-flash");
+        assert_eq!(view.model, "gemini-3.8-flash");
         assert_eq!(view.contents, req.contents);
         assert_eq!(view.config, req.config);
         assert!(view.tools.is_empty());

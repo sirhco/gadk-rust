@@ -85,10 +85,10 @@ fn answer(t: &str, pro: bool, model_version: &str) -> LlmResponse {
     }
 }
 
-/// Port of expectedNonPartialLLMResponse25Flash / 3FlashPreview / 3ProPreview.
+/// The non-partial responses recorded for each model in the replayed httprr files.
 fn expected(model: &str) -> Vec<LlmResponse> {
     let (t1, t2, pro) = match model {
-        "gemini-2.5-flash" => (
+        "gemini-3.8-flash" => (
             "The sum of 2 and 3 is 5.\nThe sum of 4 and 5 is 9.\nThe sum of 6 and 7 is 13.",
             "The sum of 10 and 20 is 30.\nThe sum of 40 and 50 is 90.\nThe sum of 60 and 70 is 130.",
             false,
@@ -167,7 +167,7 @@ impl Seen {
 }
 
 #[rstest]
-#[case::replay_gemini_2_5_flash("gemini-2.5-flash", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/testdata/internal/llminternal/testdata/TestParallelFunctionCalls_test_parallel_function_calls_gemini-2.5-flash.httprr"))]
+#[case::replay_gemini_3_8_flash("gemini-3.8-flash", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/testdata/internal/llminternal/testdata/TestParallelFunctionCalls_test_parallel_function_calls_gemini-3.8-flash.httprr"))]
 #[case::replay_gemini_3_flash_preview("gemini-3-flash-preview", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/testdata/internal/llminternal/testdata/TestParallelFunctionCalls_test_parallel_function_calls_gemini-3-flash-preview.httprr"))]
 #[case::replay_gemini_3_1_pro_preview("gemini-3.1-pro-preview", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/testdata/internal/llminternal/testdata/TestParallelFunctionCalls_test_parallel_function_calls_gemini-3.1-pro-preview.httprr"))]
 #[tokio::test]

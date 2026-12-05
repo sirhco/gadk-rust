@@ -18,8 +18,7 @@
 //!
 //! Gemini API: `GOOGLE_API_KEY=... cargo run -p gadk --example bidi_sequential`
 //!
-//! The model defaults to `gemini-2.5-flash-native-audio-preview-12-2025`; override it with
-//! `GADK_MODEL`.
+//! The model defaults to `gemini-3.8-flash`; override it with `GADK_MODEL`.
 
 use std::io::BufRead;
 
@@ -34,8 +33,7 @@ use gadk::session::Event;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let model_name = std::env::var("GADK_MODEL")
-        .unwrap_or_else(|_| "gemini-2.5-flash-native-audio-preview-12-2025".to_string());
+    let model_name = std::env::var("GADK_MODEL").unwrap_or_else(|_| "gemini-3.8-flash".to_string());
     let model = GeminiModel::new(&model_name, ClientConfig::default()).await?;
 
     // No Google Search tool is configured: gadk has no Google Search tool yet.

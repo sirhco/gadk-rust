@@ -16,7 +16,8 @@
 //! Ports of ADK-Go tests that need crate-internal access, one module per Go test file (plan
 //! Appendix A): Go internal-package tests, plus the external-package tests that Appendix A marks
 //! `external→internal` (plan decision D2).
-//! Go packages: `agent/...`, `internal/...`, `runner`, `tool/...`, `workflow`.
+//! Covers LLM and workflow agents, the LLM request flow, compaction, telemetry, the runner,
+//! agent and function tools, and workflows.
 //! Each module's owning task fills it.
 
 mod agent_llmagent_llm_agent_wrapper;

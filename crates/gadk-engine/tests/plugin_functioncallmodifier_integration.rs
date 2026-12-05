@@ -103,7 +103,7 @@ async fn test_plugin_callback_integration(
     )
     .unwrap_or_else(|e| panic!("functiontool.New failed: {e}"));
 
-    let model = gemini_test_model("gemini-2.5-flash", http_record_filename).await;
+    let model = gemini_test_model("gemini-3.8-flash", http_record_filename).await;
 
     let calc = llm_agent::new(LlmAgentConfig {
         name: "calculator".into(),

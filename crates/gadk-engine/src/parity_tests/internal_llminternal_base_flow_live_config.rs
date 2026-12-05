@@ -42,7 +42,7 @@ use crate::llm::live::test_server::{
 fn request_model_processor(model: &'static str) -> RequestProcessor {
     match model {
         "gemini-3.1-flash-live-preview" => rewrite_to_3x,
-        _ => rewrite_to_25,
+        _ => rewrite_to_non_3x_live,
     }
 }
 
@@ -55,12 +55,12 @@ fn rewrite_to_3x<'a>(
     Box::pin(async { Ok(Vec::new()) })
 }
 
-fn rewrite_to_25<'a>(
+fn rewrite_to_non_3x_live<'a>(
     _ctx: &'a InvocationContext,
     req: &'a mut LlmRequest,
     _f: &'a Flow,
 ) -> BoxFuture<'a, Result<Vec<Event>, AgentError>> {
-    req.model = "gemini-live-2.5-flash-preview".into();
+    req.model = "gemini-3.8-flash".into();
     Box::pin(async { Ok(Vec::new()) })
 }
 
@@ -185,8 +185,8 @@ async fn test_run_live_sends_live_run_config_fields() {
     // (name, model, request model, live, want)
     let cases: Vec<(&str, &str, Option<&'static str>, LiveRunConfig, Value)> = vec![
         (
-            "gemini 2.5 live",
-            "gemini-live-2.5-flash-preview",
+            "non-3.x-Live model",
+            "gemini-3.8-flash",
             None,
             live(),
             all.clone(),
@@ -217,7 +217,7 @@ async fn test_run_live_sends_live_run_config_fields() {
             // The connection is opened for the Flow's model, so the guard follows it even
             // when a request processor rewrites req.Model.
             "request model rewritten to gemini 3.x live",
-            "gemini-live-2.5-flash-preview",
+            "gemini-3.8-flash",
             Some("gemini-3.1-flash-live-preview"),
             live(),
             all.clone(),
@@ -225,7 +225,7 @@ async fn test_run_live_sends_live_run_config_fields() {
         (
             "request model rewritten away from gemini 3.x live",
             "gemini-3.1-flash-live-preview",
-            Some("gemini-live-2.5-flash-preview"),
+            Some("gemini-3.8-flash"),
             live(),
             realtime_only.clone(),
         ),
@@ -233,7 +233,7 @@ async fn test_run_live_sends_live_run_config_fields() {
         // behind another being set.
         (
             "realtime input config only",
-            "gemini-live-2.5-flash-preview",
+            "gemini-3.8-flash",
             None,
             LiveRunConfig {
                 realtime_input_config: live().realtime_input_config,
@@ -243,7 +243,7 @@ async fn test_run_live_sends_live_run_config_fields() {
         ),
         (
             "affective dialog only",
-            "gemini-live-2.5-flash-preview",
+            "gemini-3.8-flash",
             None,
             LiveRunConfig {
                 enable_affective_dialog: true,
@@ -253,7 +253,7 @@ async fn test_run_live_sends_live_run_config_fields() {
         ),
         (
             "proactivity only",
-            "gemini-live-2.5-flash-preview",
+            "gemini-3.8-flash",
             None,
             LiveRunConfig {
                 proactivity: Some(ProactivityConfig {
@@ -265,7 +265,7 @@ async fn test_run_live_sends_live_run_config_fields() {
         ),
         (
             "unset",
-            "gemini-live-2.5-flash-preview",
+            "gemini-3.8-flash",
             None,
             LiveRunConfig::default(),
             json!({}),

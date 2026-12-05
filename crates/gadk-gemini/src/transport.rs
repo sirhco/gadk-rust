@@ -368,8 +368,8 @@ mod tests {
     fn model_path_gemini() {
         let r = resolved(Backend::GeminiApi, None, None);
         assert_eq!(
-            model_path(&r, "gemini-2.5-flash").unwrap(),
-            "models/gemini-2.5-flash"
+            model_path(&r, "gemini-3.8-flash").unwrap(),
+            "models/gemini-3.8-flash"
         );
         assert_eq!(model_path(&r, "models/x").unwrap(), "models/x");
         assert_eq!(model_path(&r, "tunedModels/x").unwrap(), "tunedModels/x");

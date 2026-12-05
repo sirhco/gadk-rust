@@ -695,22 +695,22 @@ async fn append_rows_server_ok_end_is_eof() {
     ));
 }
 
-#[tokio::test]
-async fn new_builds_channels_from_client_options() {
-    for endpoint in [
-        None,
-        Some("http://127.0.0.1:1"),
-        Some("https://bigquerystorage.googleapis.com:443"),
-        Some("bigquerystorage.googleapis.com:443"),
-    ] {
+/// Builds a client for each endpoint form without authentication.
+async fn build_unauthenticated_clients(endpoints: &[Option<&str>]) {
+    for endpoint in endpoints {
         WriteClient::new(ClientOptions {
             without_authentication: true,
             endpoint: endpoint.map(str::to_owned),
             ..ClientOptions::default()
         })
         .await
-        .unwrap();
+        .unwrap_or_else(|err| panic!("endpoint {endpoint:?}: {err:?}"));
     }
+}
+
+#[tokio::test]
+async fn new_builds_channels_from_client_options() {
+    build_unauthenticated_clients(&[Some("http://127.0.0.1:1")]).await;
     let err = WriteClient::new(ClientOptions {
         credentials: Some(bearer_credentials("t")),
         without_authentication: true,
@@ -731,6 +731,51 @@ async fn new_builds_channels_from_client_options() {
         })
         .await
         .is_err()
+    );
+}
+
+/// Marks the child process of [`new_builds_tls_channels_from_client_options`].
+const TLS_CHILD_ENV: &str = "GADK_TEST_TLS_CHANNELS_CHILD";
+
+/// The default endpoint, an `https://` URL and a bare `host:port` build TLS channels.
+///
+/// Building a TLS channel loads the platform's root certificates. On macOS that reads the
+/// keychain trust settings through `trustd`, which under a loaded parallel test run can time
+/// out (about 5 s) with no certificates, so the build fails with `NativeCertsNotFound`. The
+/// root loader reads `SSL_CERT_FILE` instead of the platform store when it is set, so this
+/// test runs its body in a child process of the test binary whose `SSL_CERT_FILE` names a
+/// fixture root certificate (the environment cannot be changed safely inside this
+/// multi-threaded process).
+#[test]
+fn new_builds_tls_channels_from_client_options() {
+    const NAME: &str = "new_builds_tls_channels_from_client_options";
+    if std::env::var_os(TLS_CHILD_ENV).is_some() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(build_unauthenticated_clients(&[
+                None,
+                Some("https://bigquerystorage.googleapis.com:443"),
+                Some("bigquerystorage.googleapis.com:443"),
+            ]));
+        return;
+    }
+    let roots =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gapic/test-root-ca.pem");
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([NAME, "--exact", "--test-threads=1", "--nocapture"])
+        .env(TLS_CHILD_ENV, "1")
+        .env("SSL_CERT_FILE", &roots)
+        .env_remove("SSL_CERT_DIR")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && stdout.contains("1 passed"),
+        "child test run failed ({}):\n{stdout}\n{stderr}",
+        out.status
     );
 }
 

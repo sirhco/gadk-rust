@@ -7,6 +7,11 @@ the public API.
 
 ## [Unreleased]
 
+### Changed
+
+- The `bidi_sequential` example now defaults to `gemini-3.8-flash` (was a deprecated Gemini 2.5
+  native-audio preview model).
+
 ## [0.5.46] - 2026-12-04
 
 ### Added
