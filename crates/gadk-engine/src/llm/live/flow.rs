@@ -42,7 +42,7 @@ use tokio_util::sync::CancellationToken;
 use crate::llm::flow::{Flow, find_long_running_function_call_ids};
 use crate::llm::functions::handle_function_calls_live;
 use crate::llm::live::reconnect::{live_reconnect_gave_up_error, wait_before_reconnect};
-use crate::llm::live::session::LiveSessionImpl;
+use crate::llm::live::session::{InputClosed, LiveSessionImpl};
 use crate::tool::utils::function_calls;
 
 /// Error text when the model has no live connection support.
@@ -51,7 +51,7 @@ pub(crate) const ERR_MODEL_DOES_NOT_SUPPORT_LIVE: &str = "model does not support
 pub(crate) const ERR_LIVE_RUN_CONFIG_NOT_FOUND: &str = "live run config not found";
 /// The function whose response ends the live flow (injected by SequentialAgent::run_live).
 const TASK_COMPLETED: &str = "task_completed";
-/// Grace period before ending on task_completed.
+/// Grace period before ending on task_completed (the session already takes no more input).
 const TASK_COMPLETED_GRACE: Duration = Duration::from_millis(100);
 /// Upper bound on closing a connection during cleanup (a wedged write cannot stall teardown).
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -139,6 +139,9 @@ pub(crate) fn run_live(
 }
 
 /// The session task: preprocesses the request, connects, and runs the connect/reconnect loop.
+/// Every terminal error goes through [`LiveSessionImpl::fail`], which closes the input side
+/// before the error is pushed, so a caller waiting in `send` is released without polling the
+/// event stream.
 async fn session_task(
     flow: Arc<Flow>,
     model: Arc<dyn Llm>,
@@ -155,7 +158,7 @@ async fn session_task(
         while let Some(item) = pre.next().await {
             match item {
                 Err(e) => {
-                    sess.push_error(e).await;
+                    sess.fail(e).await;
                     return;
                 }
                 Ok(ev) => {
@@ -213,7 +216,7 @@ async fn session_task(
             if reconnect_attempts > policy.max_attempts {
                 // Resumable errors are swallowed while retrying, so without this the caller's
                 // stream just goes quiet.
-                sess.push_error(live_reconnect_gave_up_error(
+                sess.fail(live_reconnect_gave_up_error(
                     format!(
                         "{} consecutive attempts delivered no content",
                         policy.max_attempts
@@ -224,7 +227,7 @@ async fn session_task(
                 return;
             }
             if short_lived > policy.max_total {
-                sess.push_error(live_reconnect_gave_up_error(
+                sess.fail(live_reconnect_gave_up_error(
                     format!(
                         "{} short-lived connections in one invocation",
                         policy.max_total
@@ -246,7 +249,7 @@ async fn session_task(
             if !wait_before_reconnect(&ctx_token, &sess, sleep).await {
                 // Cancellation reports itself; close() is a clean teardown.
                 if ctx_token.is_cancelled() {
-                    sess.push_error(AgentError::Cancelled).await;
+                    sess.fail(AgentError::Cancelled).await;
                 }
                 return;
             }
@@ -272,7 +275,7 @@ async fn session_task(
             r = model.connect_live(connect_cfg.clone()) => r,
             _ = sess.done().cancelled() => return,
             _ = ctx_token.cancelled() => {
-                sess.push_error(AgentError::Cancelled).await;
+                sess.fail(AgentError::Cancelled).await;
                 return;
             }
         };
@@ -286,7 +289,7 @@ async fn session_task(
                     last_conn_was_brief = true;
                     continue;
                 }
-                sess.push_error(AgentError::Other(Box::new(LiveConnectFailed(err))))
+                sess.fail(AgentError::Other(Box::new(LiveConnectFailed(err))))
                     .await;
                 return;
             }
@@ -301,7 +304,7 @@ async fn session_task(
             // Close the connection before reporting.
             conn_token.cancel();
             let _ = tokio::time::timeout(CLOSE_TIMEOUT, conn.close()).await;
-            sess.push_error(conn_err(e)).await;
+            sess.fail(conn_err(e)).await;
             return;
         }
 
@@ -349,7 +352,7 @@ async fn session_task(
                     m = rx.recv() => m,
                     _ = sess.done().cancelled() => break 'consume Outcome::Stop,
                     _ = ctx_token.cancelled() => {
-                        sess.push_error(AgentError::Cancelled).await;
+                        sess.fail(AgentError::Cancelled).await;
                         break 'consume Outcome::Stop;
                     }
                 },
@@ -394,7 +397,7 @@ async fn session_task(
                                 .await
                             {
                                 Err(e) => {
-                                    sess.push_error(e).await;
+                                    sess.fail(e).await;
                                     break 'consume Outcome::Stop;
                                 }
                                 Ok(flushed) => {
@@ -418,15 +421,12 @@ async fn session_task(
                         match handle_function_calls_live(&ctx, &flow, &tools, &call_ev, live).await
                         {
                             Err(e) => {
-                                sess.push_error(e).await;
+                                sess.fail(e).await;
                                 break 'consume Outcome::Stop;
                             }
                             Ok(None) => {}
                             Ok(Some(resp_ev)) => {
                                 let content = resp_ev.response.content.clone();
-                                if !sess.push_event(resp_ev).await {
-                                    break 'consume Outcome::Stop;
-                                }
                                 let task_completed = content.as_ref().is_some_and(|c| {
                                     c.parts.iter().any(|p| {
                                         p.function_response
@@ -434,6 +434,16 @@ async fn session_task(
                                             .is_some_and(|fr| fr.name == TASK_COMPLETED)
                                     })
                                 });
+                                if task_completed {
+                                    // The next sub-agent takes the input from here on: closed
+                                    // before the response is pushed, so a send made once the
+                                    // caller sees it fails with EOF instead of reaching this
+                                    // connection during the grace period.
+                                    sess.close_input(InputClosed::HandedOver);
+                                }
+                                if !sess.push_event(resp_ev).await {
+                                    break 'consume Outcome::Stop;
+                                }
                                 if task_completed {
                                     tokio::time::sleep(TASK_COMPLETED_GRACE).await;
                                     break 'consume Outcome::Stop;
@@ -466,7 +476,7 @@ async fn session_task(
                         last_err = Some(Box::new(err));
                         break 'consume Outcome::Reconnect;
                     }
-                    sess.push_error(conn_err(err)).await;
+                    sess.fail(conn_err(err)).await;
                     break 'consume Outcome::Stop;
                 }
                 // Both tasks gone without a report: only after the connection was torn down.
@@ -577,8 +587,9 @@ async fn reader(
 ///
 /// `next_input` acknowledges a request when it takes it, so a caller that abandons its
 /// `LiveSession::send` future after the request was queued (for example a streaming tool whose
-/// token was cancelled mid-send) still has it delivered by whichever connection's sender takes it.
-/// A taken request is lost only if its write fails.
+/// token was cancelled mid-send) still has it delivered by whichever connection's sender takes it,
+/// unless the input side closed (a terminal error or the hand-over) or the session was closed
+/// first: then it is never taken. A taken request is lost only if its write fails.
 async fn sender(
     conn: Arc<dyn LiveConnection>,
     token: CancellationToken,
@@ -627,12 +638,17 @@ mod tests {
     use serde_json::Value;
     use tokio::sync::oneshot;
 
+    use gadk_genai::Content;
+
     use super::*;
+    use crate::agents::sequential_agent::task_completed_tool;
     use crate::llm::flow::RequestProcessor;
+    use crate::llm::live::reconnect::is_live_reconnect_exhausted;
     use crate::llm::live::test_server::{
-        FakeConn, FakeLiveServer, assert_no_run_live_leak, live_config_processor, live_ctx,
-        probe_of, serve,
+        DRAIN_TIMEOUT, FakeConn, FakeLiveServer, ScriptedLiveLlm, assert_no_run_live_leak,
+        live_config_processor, live_ctx, live_flow, probe_of, serve, test_live_reconnect_policy,
     };
+    use crate::testutil::live::{go_live_test_llm, tool_call};
 
     const NEVER_CALL: &str =
         r#"{"toolCall":{"functionCalls":[{"id":"never_1","name":"never_yields","args":{}}]}}"#;
@@ -737,6 +753,221 @@ mod tests {
                 .active_streaming_tool_count("never_yields"),
             0,
             "the late registration is cancelled, then unregistered by its task"
+        );
+    }
+
+    fn text_req(t: &str) -> LiveRequest {
+        LiveRequest {
+            content: Some(Content::from_text(t, "user")),
+            ..Default::default()
+        }
+    }
+
+    /// The next stream item within the drain timeout (`None` once the stream ended).
+    async fn next_item(stream: &mut EventStream) -> Option<Result<Event, AgentError>> {
+        tokio::time::timeout(DRAIN_TIMEOUT, stream.next())
+            .await
+            .expect("the event stream neither yielded nor ended")
+    }
+
+    /// R1: a failed first connect releases a send awaited before the stream is polled.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_failed_connect_releases_a_waiting_send() {
+        let server = FakeLiveServer::start(serve(|_n: usize, _conn: FakeConn| async {})).await;
+        let model = server.model().await;
+        server.close_listener().await; // the first dial is refused
+        let (ctx, _cancel) = live_ctx();
+        let (sess, mut stream) = run_live(live_flow(model, None), ctx).unwrap();
+
+        let err = tokio::time::timeout(DRAIN_TIMEOUT, sess.send(text_req("hello")))
+            .await
+            .expect("send hung after a failed connect")
+            .unwrap_err();
+        let text = err.to_string();
+        assert!(
+            text.starts_with("live session failed: failed to connect live session: "),
+            "send error = {text}"
+        );
+        let streamed = next_item(&mut stream)
+            .await
+            .expect("the stream ended without the connect error")
+            .unwrap_err();
+        assert_eq!(text, format!("live session failed: {streamed}"));
+        assert!(
+            next_item(&mut stream).await.is_none(),
+            "the stream did not end"
+        );
+    }
+
+    /// R1: giving up on reconnects releases a send that waits while the stream is not polled.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn giving_up_on_reconnects_releases_a_waiting_send() {
+        // Hard close straight after setupComplete on every connection.
+        let server = FakeLiveServer::start(serve(|_n: usize, _conn: FakeConn| async {})).await;
+        let flow = live_flow(
+            server.model().await,
+            Some(test_live_reconnect_policy(4, 20)),
+        );
+        let (ctx, _cancel) = live_ctx();
+        let (sess, mut stream) = run_live(flow, ctx).unwrap();
+        // The last allowed dial (1 + 4 reconnects). Its sender may still take a request (`Ok`);
+        // once the budget is spent every send must fail.
+        server.wait_for_conns(5).await;
+        let err = tokio::time::timeout(DRAIN_TIMEOUT, async {
+            loop {
+                if let Err(e) = sess.send(text_req("hello")).await {
+                    return e;
+                }
+            }
+        })
+        .await
+        .expect("send hung after the reconnect budget ran out");
+        let streamed = next_item(&mut stream)
+            .await
+            .expect("the stream ended without the give-up error")
+            .unwrap_err();
+        assert!(
+            is_live_reconnect_exhausted(&streamed),
+            "stream error = {streamed}"
+        );
+        assert_eq!(err.to_string(), format!("live session failed: {streamed}"));
+        assert!(
+            next_item(&mut stream).await.is_none(),
+            "the stream did not end"
+        );
+    }
+
+    /// R1: cancelling the invocation while the flow waits in connect releases a waiting send
+    /// with `Cancelled`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn cancelling_during_connect_releases_a_waiting_send() {
+        let llm = ScriptedLiveLlm::never_connecting("test-live-model");
+        let (ctx, cancel) = live_ctx();
+        let (sess, mut stream) =
+            run_live(live_flow(llm.clone() as Arc<dyn Llm>, None), ctx).unwrap();
+        // The session task is parked in the connect wait once the dial was made.
+        tokio::time::timeout(DRAIN_TIMEOUT, async {
+            while llm.connects() == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the flow never dialled");
+        let s2 = sess.clone();
+        let send = tokio::spawn(async move { s2.send(text_req("hello")).await });
+        cancel.cancel();
+        let err = tokio::time::timeout(DRAIN_TIMEOUT, send)
+            .await
+            .expect("send hung after the cancellation")
+            .unwrap()
+            .unwrap_err();
+        assert!(matches!(err, AgentError::Cancelled), "send error = {err}");
+        let streamed = next_item(&mut stream)
+            .await
+            .expect("the stream ended without the cancellation")
+            .unwrap_err();
+        assert!(
+            matches!(streamed, AgentError::Cancelled),
+            "stream error = {streamed}"
+        );
+        assert!(
+            next_item(&mut stream).await.is_none(),
+            "the stream did not end"
+        );
+    }
+
+    /// R1: a request queued but not yet taken when a connected session fails is never written.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_request_queued_at_a_terminal_error_is_never_sent() {
+        let llm = go_live_test_llm(Vec::new());
+        llm.hold_sends();
+        let (ctx, _cancel) = live_ctx();
+        let (sess, mut stream) =
+            run_live(live_flow(llm.clone() as Arc<dyn Llm>, None), ctx).unwrap();
+        // "first" is taken by the sender task, which then waits inside the held write.
+        tokio::time::timeout(DRAIN_TIMEOUT, sess.send(text_req("first")))
+            .await
+            .expect("the first send was never taken")
+            .unwrap();
+        // "second" is queued; the busy sender cannot take it.
+        let s2 = sess.clone();
+        let second = tokio::spawn(async move { s2.send(text_req("second")).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!second.is_finished(), "the second request was taken");
+        llm.fail_connections("scripted connection failed");
+        let err = tokio::time::timeout(DRAIN_TIMEOUT, second)
+            .await
+            .expect("the queued send was not released by the failure")
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "live session failed: scripted connection failed"
+        );
+        llm.release_sends();
+        let streamed = next_item(&mut stream)
+            .await
+            .expect("the stream ended without the connection error")
+            .unwrap_err();
+        assert_eq!(streamed.to_string(), "scripted connection failed");
+        assert!(
+            next_item(&mut stream).await.is_none(),
+            "the stream did not end"
+        );
+        assert!(
+            llm.sent_contents()
+                .iter()
+                .all(|c| c.parts.iter().all(|p| p.text != "second")),
+            "the queued request was sent after the failure: {:?}",
+            llm.sent_contents()
+        );
+    }
+
+    /// R5: once `task_completed` is handled, the session takes no more input: a send in the
+    /// grace window fails with `EOF` and never reaches the connection.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn task_completed_stops_taking_input_before_the_grace_wait() {
+        let llm = go_live_test_llm(vec![tool_call(&[("call_1", "task_completed")])]);
+        let flow = Arc::new(Flow {
+            model: Some(llm.clone() as Arc<dyn Llm>),
+            request_processors: vec![live_config_processor as RequestProcessor],
+            tools: parking_lot::RwLock::new(vec![task_completed_tool().unwrap()]),
+            ..Default::default()
+        });
+        let (ctx, _cancel) = live_ctx();
+        let (sess, mut stream) = run_live(flow, ctx).unwrap();
+        // Read up to the task_completed function response.
+        loop {
+            let ev = next_item(&mut stream)
+                .await
+                .expect("the stream ended before the task_completed response")
+                .unwrap();
+            let is_response = ev.response.content.as_ref().is_some_and(|c| {
+                c.parts.iter().any(|p| {
+                    p.function_response
+                        .as_ref()
+                        .is_some_and(|fr| fr.name == "task_completed")
+                })
+            });
+            if is_response {
+                break;
+            }
+        }
+        let err = tokio::time::timeout(Duration::from_secs(5), sess.send(text_req("late")))
+            .await
+            .expect("send hung in the task_completed grace window")
+            .unwrap_err();
+        assert_eq!(err.to_string(), "EOF");
+        assert!(
+            next_item(&mut stream).await.is_none(),
+            "the stream did not end after the grace period"
+        );
+        assert!(
+            llm.sent_contents()
+                .iter()
+                .all(|c| c.parts.iter().all(|p| p.text != "late")),
+            "a send in the grace window reached the connection: {:?}",
+            llm.sent_contents()
         );
     }
 }

@@ -76,6 +76,12 @@ pub(crate) struct LiveSessionImpl {
     output_tx: mpsc::Sender<OutputMsg>,
     output_rx: parking_lot::Mutex<Option<mpsc::Receiver<OutputMsg>>>,
     done: CancellationToken,
+    /// Cancelled when the input side closes (a terminal error or the `task_completed`
+    /// hand-over): `send` fails with the error for `input_closed_reason` and `next_input` takes
+    /// nothing more.
+    input_closed: CancellationToken,
+    /// Why the input side closed; recorded before `input_closed` is cancelled, never replaced.
+    input_closed_reason: parking_lot::Mutex<Option<InputClosed>>,
     audio: AudioCacheManager,
     active_tools: parking_lot::Mutex<HashMap<String, Vec<ActiveTask>>>,
     probe: Arc<LiveProbe>,
@@ -84,6 +90,31 @@ pub(crate) struct LiveSessionImpl {
 fn eof() -> AgentError {
     // The end-of-stream error.
     AgentError::other("EOF")
+}
+
+/// The result of a `send` whose wait for the acknowledgement was ended by `err` (the input side
+/// closed or `done` was cancelled): success if a sender task took the request in the same
+/// instant. Closing the receiver first settles the race: a sender task that acknowledges after
+/// this sees the acknowledgement fail and drops the request (see `LiveSessionImpl::acknowledge`).
+fn refused_unless_taken(
+    mut ack_rx: oneshot::Receiver<()>,
+    err: AgentError,
+) -> Result<(), AgentError> {
+    ack_rx.close();
+    match ack_rx.try_recv() {
+        Ok(()) => Ok(()),
+        Err(_) => Err(err),
+    }
+}
+
+/// Why the input side of a [`LiveSessionImpl`] was closed. The first reason recorded wins.
+pub(crate) enum InputClosed {
+    /// The session ended with an error; the text is that error's display text.
+    Failed(String),
+    /// The invocation was cancelled.
+    Cancelled,
+    /// `task_completed` was handled: the next sub-agent takes the input from here on.
+    HandedOver,
 }
 
 impl LiveSessionImpl {
@@ -97,6 +128,8 @@ impl LiveSessionImpl {
             output_tx,
             output_rx: parking_lot::Mutex::new(Some(output_rx)),
             done: CancellationToken::new(),
+            input_closed: CancellationToken::new(),
+            input_closed_reason: parking_lot::Mutex::new(None),
             audio: AudioCacheManager::new(),
             active_tools: parking_lot::Mutex::new(HashMap::new()),
             probe: Arc::new(LiveProbe::default()),
@@ -145,6 +178,46 @@ impl LiveSessionImpl {
         self.push(Err(err)).await
     }
 
+    /// Closes the input side: from now on `send` fails with the error for `reason` (a request a
+    /// sender task already took still reports success) and `next_input` takes nothing more, so a
+    /// request still queued is never sent. The first reason recorded wins.
+    pub(crate) fn close_input(&self, reason: InputClosed) {
+        {
+            let mut current = self.input_closed_reason.lock();
+            if current.is_none() {
+                *current = Some(reason);
+            }
+        }
+        self.input_closed.cancel();
+    }
+
+    /// Ends the session with a terminal error: closes the input side (`Cancelled` for
+    /// [`AgentError::Cancelled`], otherwise `Failed` with the error's text), so every waiting and
+    /// later `send` fails at once even while nobody polls the event stream, then hands `err` to
+    /// the event stream. After `close` it records nothing, so `send` keeps failing with `EOF`.
+    /// `false` once the session is done.
+    pub(crate) async fn fail(&self, err: AgentError) -> bool {
+        if !self.done.is_cancelled() {
+            let reason = match &err {
+                AgentError::Cancelled => InputClosed::Cancelled,
+                other => InputClosed::Failed(other.to_string()),
+            };
+            self.close_input(reason);
+        }
+        self.push_error(err).await
+    }
+
+    /// The error `send` returns once the input side is closed.
+    fn input_closed_error(&self) -> AgentError {
+        match &*self.input_closed_reason.lock() {
+            Some(InputClosed::Failed(cause)) => {
+                AgentError::other(format!("live session failed: {cause}"))
+            }
+            Some(InputClosed::Cancelled) => AgentError::Cancelled,
+            Some(InputClosed::HandedOver) | None => eof(),
+        }
+    }
+
     /// Queues `req` on the input channel for a sender task without waiting for it to be taken
     /// (the live flow's function responses): it is sent after the requests queued before
     /// it. `false` once the session is done.
@@ -159,24 +232,38 @@ impl LiveSessionImpl {
 
     /// The receiving side of the input channel for one connection's sender task: the next request
     /// (acknowledged, so the caller's `send` returns), or `None` once `conn_token` or `done` is
-    /// cancelled. Requests not yet taken stay queued for the next connection's sender.
+    /// cancelled or the input side is closed. Requests not yet taken stay queued for the next
+    /// connection's sender; after the input side closed they are never taken.
     pub(crate) async fn next_input(&self, conn_token: &CancellationToken) -> Option<LiveRequest> {
         let mut rx = tokio::select! {
             biased;
             _ = conn_token.cancelled() => return None,
             _ = self.done.cancelled() => return None,
+            _ = self.input_closed.cancelled() => return None,
             guard = self.input_rx.lock() => guard,
         };
         tokio::select! {
             biased;
             _ = conn_token.cancelled() => None,
             _ = self.done.cancelled() => None,
+            _ = self.input_closed.cancelled() => None,
             msg = rx.recv() => {
                 let (req, ack) = msg?;
-                let _ = ack.send(());
-                Some(req)
+                self.acknowledge(req, ack)
             }
         }
+    }
+
+    /// Acknowledges a request `next_input` took and returns it for writing. When the
+    /// acknowledgement fails while the input side is closed or `done` is cancelled, the `send`
+    /// that queued it already returned an error (the input side closed, or `done` was cancelled,
+    /// at the instant it was taken), so the request is dropped: it was reported as not sent. A
+    /// request whose `send` was abandoned while the session is open is still returned.
+    fn acknowledge(&self, req: LiveRequest, ack: oneshot::Sender<()>) -> Option<LiveRequest> {
+        if ack.send(()).is_err() && (self.input_closed.is_cancelled() || self.done.is_cancelled()) {
+            return None;
+        }
+        Some(req)
     }
 
     /// The pushed items until `done`. Called once per session (later calls get an
@@ -281,19 +368,29 @@ impl LiveSessionImpl {
 
 #[async_trait]
 impl LiveSession for LiveSessionImpl {
-    /// Returns once the flow's sender task has taken `req`; `EOF` after `close`. As in
-    /// `push`, `done` wins while queueing and a taken request reports success.
+    /// Returns once the flow's sender task has taken `req`. Fails with `EOF` after `close` (and
+    /// after the `task_completed` hand-over), with `live session failed: <cause>` after a terminal
+    /// error, and with [`AgentError::Cancelled`] after a cancellation, both for a request already
+    /// waiting and for a later one, whether or not the event stream is polled. While queueing, the
+    /// input-closed signal is checked first (a failed session keeps reporting its failure after
+    /// teardown), then `done`; once queued, an acknowledgement wins, so a taken request reports
+    /// success, even one taken in the same instant as the input side closed (a request this
+    /// reports as not sent is never written).
     async fn send(&self, req: LiveRequest) -> Result<(), AgentError> {
-        let (ack_tx, ack_rx) = oneshot::channel();
+        let (ack_tx, mut ack_rx) = oneshot::channel();
         tokio::select! {
             biased;
+            _ = self.input_closed.cancelled() => return Err(self.input_closed_error()),
             _ = self.done.cancelled() => return Err(eof()),
             sent = self.input_tx.send((req, ack_tx)) => if sent.is_err() { return Err(eof()); },
         }
         tokio::select! {
             biased;
-            acked = ack_rx => acked.map_err(|_| eof()),
-            _ = self.done.cancelled() => Err(eof()),
+            acked = &mut ack_rx => acked.map_err(|_| eof()),
+            _ = self.input_closed.cancelled() => {
+                refused_unless_taken(ack_rx, self.input_closed_error())
+            }
+            _ = self.done.cancelled() => refused_unless_taken(ack_rx, eof()),
         }
     }
 
@@ -474,6 +571,215 @@ mod tests {
         sess.close().await.unwrap(); // idempotent
         let err = sess.send(text_req("late")).await.unwrap_err();
         assert_eq!(err.to_string(), "EOF");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fail_releases_a_waiting_send_and_the_stream_still_yields_the_error() {
+        let sess = LiveSessionImpl::new();
+        let mut stream = sess.event_stream(None);
+        let mut send = std::pin::pin!(sess.send(text_req("never taken")));
+        assert!(poll!(send.as_mut()).is_pending());
+        let s2 = sess.clone();
+        let failing = tokio::spawn(async move { s2.fail(AgentError::other("boom")).await });
+        // Released without the event stream being polled.
+        let err = tokio::time::timeout(std::time::Duration::from_secs(5), send)
+            .await
+            .expect("the waiting send was not released by the failure")
+            .unwrap_err();
+        assert_eq!(err.to_string(), "live session failed: boom");
+        let later = sess.send(text_req("later")).await.unwrap_err();
+        assert_eq!(later.to_string(), "live session failed: boom");
+        assert_eq!(
+            stream.next().await.unwrap().unwrap_err().to_string(),
+            "boom"
+        );
+        assert!(failing.await.unwrap(), "fail reports delivery");
+        assert!(
+            sess.next_input(&CancellationToken::new()).await.is_none(),
+            "a request queued before the failure is never taken"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cancelled_session_fails_sends_with_cancelled() {
+        let sess = LiveSessionImpl::new();
+        let _stream = sess.event_stream(None);
+        let mut send = std::pin::pin!(sess.send(text_req("waiting")));
+        assert!(poll!(send.as_mut()).is_pending());
+        let s2 = sess.clone();
+        let failing = tokio::spawn(async move { s2.fail(AgentError::Cancelled).await });
+        let err = tokio::time::timeout(std::time::Duration::from_secs(5), send)
+            .await
+            .expect("the waiting send was not released by the cancellation")
+            .unwrap_err();
+        assert!(matches!(err, AgentError::Cancelled), "got {err}");
+        // Nobody polls the stream: close releases the pending push.
+        sess.close().await.unwrap();
+        assert!(!failing.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn an_acknowledged_send_returns_ok_even_if_the_input_closes_first() {
+        let sess = LiveSessionImpl::new();
+        let mut send = std::pin::pin!(sess.send(text_req("taken")));
+        assert!(poll!(send.as_mut()).is_pending());
+        let req = sess
+            .next_input(&CancellationToken::new())
+            .await
+            .expect("request");
+        assert_eq!(req.content.unwrap().parts[0].text, "taken");
+        sess.close_input(InputClosed::Failed("boom".into()));
+        assert!(
+            matches!(poll!(send.as_mut()), Poll::Ready(Ok(()))),
+            "a taken and acknowledged request reports success"
+        );
+    }
+
+    #[tokio::test]
+    async fn next_input_takes_nothing_once_the_input_is_closed() {
+        let sess = LiveSessionImpl::new();
+        let mut send = std::pin::pin!(sess.send(text_req("queued")));
+        assert!(poll!(send.as_mut()).is_pending());
+        sess.close_input(InputClosed::Failed("boom".into()));
+        assert!(sess.next_input(&CancellationToken::new()).await.is_none());
+        match poll!(send.as_mut()) {
+            Poll::Ready(Err(e)) => assert_eq!(e.to_string(), "live session failed: boom"),
+            other => panic!("want the failure, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_handed_over_session_refuses_sends_with_eof() {
+        let sess = LiveSessionImpl::new();
+        let mut send = std::pin::pin!(sess.send(text_req("waiting")));
+        assert!(poll!(send.as_mut()).is_pending());
+        sess.close_input(InputClosed::HandedOver);
+        match poll!(send.as_mut()) {
+            Poll::Ready(Err(e)) => assert_eq!(e.to_string(), "EOF"),
+            other => panic!("want EOF, got {other:?}"),
+        }
+        let late = sess.send(text_req("late")).await.unwrap_err();
+        assert_eq!(late.to_string(), "EOF");
+    }
+
+    #[tokio::test]
+    async fn the_first_input_closed_reason_wins() {
+        let sess = LiveSessionImpl::new();
+        sess.close_input(InputClosed::HandedOver);
+        sess.close_input(InputClosed::Failed("late failure".into()));
+        assert_eq!(
+            sess.send(text_req("x")).await.unwrap_err().to_string(),
+            "EOF"
+        );
+        let sess = LiveSessionImpl::new();
+        sess.close_input(InputClosed::Cancelled);
+        sess.close_input(InputClosed::HandedOver);
+        assert!(matches!(
+            sess.send(text_req("x")).await.unwrap_err(),
+            AgentError::Cancelled
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_failed_session_reports_its_failure_after_close() {
+        let sess = LiveSessionImpl::new();
+        sess.close_input(InputClosed::Failed("boom".into()));
+        sess.close().await.unwrap();
+        assert_eq!(
+            sess.send(text_req("late")).await.unwrap_err().to_string(),
+            "live session failed: boom"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failure_after_close_keeps_sends_at_eof() {
+        let sess = LiveSessionImpl::new();
+        sess.close().await.unwrap();
+        assert!(
+            !sess.fail(AgentError::other("boom")).await,
+            "nothing is delivered after close"
+        );
+        assert_eq!(
+            sess.send(text_req("late")).await.unwrap_err().to_string(),
+            "EOF"
+        );
+        assert!(sess.next_input(&CancellationToken::new()).await.is_none());
+    }
+
+    #[test]
+    fn a_refused_send_reports_success_for_a_request_taken_in_the_same_instant() {
+        let (ack, ack_rx) = oneshot::channel();
+        ack.send(()).unwrap();
+        assert!(refused_unless_taken(ack_rx, eof()).is_ok());
+        let (_ack, ack_rx) = oneshot::channel::<()>();
+        let err = refused_unless_taken(ack_rx, eof()).unwrap_err();
+        assert_eq!(err.to_string(), "EOF");
+    }
+
+    #[test]
+    fn a_request_whose_send_was_refused_is_dropped_not_written() {
+        // The input side closed at the instant the sender task took the request: the `send`
+        // returned its error and closed its receiver before the acknowledgement.
+        let sess = LiveSessionImpl::new();
+        sess.close_input(InputClosed::HandedOver);
+        let (ack, mut ack_rx) = oneshot::channel();
+        ack_rx.close();
+        assert!(sess.acknowledge(text_req("refused"), ack).is_none());
+        // The same after close.
+        let sess = LiveSessionImpl::new();
+        sess.done().cancel();
+        let (ack, mut ack_rx) = oneshot::channel();
+        ack_rx.close();
+        assert!(sess.acknowledge(text_req("refused"), ack).is_none());
+    }
+
+    #[test]
+    fn an_abandoned_send_on_an_open_session_is_still_delivered() {
+        let sess = LiveSessionImpl::new();
+        let (ack, ack_rx) = oneshot::channel();
+        drop(ack_rx);
+        let req = sess.acknowledge(text_req("abandoned"), ack).unwrap();
+        assert_eq!(req.content.unwrap().parts[0].text, "abandoned");
+    }
+
+    /// R1/R5: a request is taken by a sender task exactly when its `send` reports success, even
+    /// when the input side closes at the instant the sender task takes it. The outcome of each
+    /// round is checked, never timed: every interleaving must satisfy the rule.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_request_is_taken_exactly_when_its_send_reports_success() {
+        use std::sync::atomic::AtomicBool;
+        for round in 0..20_000 {
+            let sess = LiveSessionImpl::new();
+            let s = sess.clone();
+            let send = tokio::spawn(async move { s.send(text_req("x")).await });
+            // Wait until the request is queued.
+            while sess.input_tx.capacity() > 0 {
+                tokio::task::yield_now().await;
+            }
+            let go = Arc::new(AtomicBool::new(false));
+            let (s, g) = (sess.clone(), go.clone());
+            let taker = tokio::spawn(async move {
+                while !g.load(Ordering::SeqCst) {
+                    std::hint::spin_loop();
+                }
+                s.next_input(&CancellationToken::new()).await
+            });
+            let (s, g) = (sess.clone(), go.clone());
+            let closer = tokio::spawn(async move {
+                while !g.load(Ordering::SeqCst) {
+                    std::hint::spin_loop();
+                }
+                s.close_input(InputClosed::HandedOver);
+            });
+            go.store(true, Ordering::SeqCst);
+            closer.await.unwrap();
+            let taken = taker.await.unwrap().is_some();
+            let sent = send.await.unwrap().is_ok();
+            assert_eq!(
+                taken, sent,
+                "round {round}: taken by the sender task = {taken}, send reported success = {sent}"
+            );
+        }
     }
 
     #[tokio::test]

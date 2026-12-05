@@ -42,7 +42,11 @@ struct ScriptedState {
     closed: AtomicBool,
     close_notify: Notify,
     fail_history: bool,
+    never_connect: bool,
     connects: AtomicUsize,
+    sends_held: AtomicBool,
+    sends_released: Notify,
+    recv_error: Mutex<Option<String>>,
 }
 
 /// An [`Llm`] whose `connect_live` returns an in-memory connection that yields `responses` in order
@@ -54,7 +58,12 @@ pub struct ScriptedLiveLlm {
 }
 
 impl ScriptedLiveLlm {
-    fn build(name: &str, responses: Vec<LlmResponse>, fail_history: bool) -> Arc<ScriptedLiveLlm> {
+    fn build(
+        name: &str,
+        responses: Vec<LlmResponse>,
+        fail_history: bool,
+        never_connect: bool,
+    ) -> Arc<ScriptedLiveLlm> {
         Arc::new(ScriptedLiveLlm {
             name: name.to_owned(),
             state: Arc::new(ScriptedState {
@@ -63,20 +72,51 @@ impl ScriptedLiveLlm {
                 closed: AtomicBool::new(false),
                 close_notify: Notify::new(),
                 fail_history,
+                never_connect,
                 connects: AtomicUsize::new(0),
+                sends_held: AtomicBool::new(false),
+                sends_released: Notify::new(),
+                recv_error: Mutex::new(None),
             }),
         })
     }
 
     /// A model named `name` whose connections yield `responses` in order, then park until closed.
     pub fn new(name: &str, responses: Vec<LlmResponse>) -> Arc<ScriptedLiveLlm> {
-        Self::build(name, responses, false)
+        Self::build(name, responses, false, false)
     }
 
     /// `send_history` fails client-side, as a history holding a NaN value (which JSON cannot
     /// encode) does.
     pub fn failing_history(name: &str) -> Arc<ScriptedLiveLlm> {
-        Self::build(name, Vec::new(), true)
+        Self::build(name, Vec::new(), true, false)
+    }
+
+    /// A model whose `connect_live` never resolves (the dial is still counted by
+    /// [`connects`](Self::connects)), so the live flow stays in its connect wait.
+    pub fn never_connecting(name: &str) -> Arc<ScriptedLiveLlm> {
+        Self::build(name, Vec::new(), false, true)
+    }
+
+    /// From now on every connection's `send_content` and `send_realtime` wait until
+    /// [`release_sends`](Self::release_sends): a request the flow's sender task takes stays in
+    /// flight.
+    pub fn hold_sends(&self) {
+        self.state.sends_held.store(true, Ordering::SeqCst);
+    }
+
+    /// Lets held and later sends through.
+    pub fn release_sends(&self) {
+        self.state.sends_held.store(false, Ordering::SeqCst);
+        self.state.sends_released.notify_waiters();
+    }
+
+    /// Makes every connection's `recv` (pending or later, once the scripted responses are used
+    /// up) fail with a non-resumable error whose text is `message`. `message` must not contain a
+    /// text that marks an error resumable ("EOF", "broken pipe", "connection reset", "GoAway").
+    pub fn fail_connections(&self, message: &str) {
+        *self.state.recv_error.lock() = Some(message.to_owned());
+        self.state.close_notify.notify_waiters();
     }
 
     /// Every content the flow sent on any connection (function responses included), in order.
@@ -117,12 +157,28 @@ impl Llm for ScriptedLiveLlm {
         _cfg: LiveConnectConfig,
     ) -> BoxFuture<'a, Result<Box<dyn LiveConnection>, ModelError>> {
         self.state.connects.fetch_add(1, Ordering::SeqCst);
+        if self.state.never_connect {
+            return Box::pin(std::future::pending());
+        }
         let conn: Box<dyn LiveConnection> = Box::new(ScriptedConn(self.state.clone()));
         Box::pin(async move { Ok(conn) })
     }
 }
 
 struct ScriptedConn(Arc<ScriptedState>);
+
+impl ScriptedConn {
+    /// Returns once sends are not held.
+    async fn wait_while_held(&self) {
+        loop {
+            let released = self.0.sends_released.notified();
+            if !self.0.sends_held.load(Ordering::SeqCst) {
+                return;
+            }
+            released.await;
+        }
+    }
+}
 
 #[async_trait]
 impl LiveConnection for ScriptedConn {
@@ -137,20 +193,26 @@ impl LiveConnection for ScriptedConn {
     }
 
     async fn send_content(&self, content: Content) -> Result<(), LiveConnError> {
+        self.wait_while_held().await;
         self.0.sent.lock().push(content);
         Ok(())
     }
 
     async fn send_realtime(&self, _input: RealtimeInput) -> Result<(), LiveConnError> {
+        self.wait_while_held().await;
         Ok(())
     }
 
-    /// The scripted responses in order, then parks until `close`, then a non-resumable error.
+    /// The scripted responses in order; then the error set by `fail_connections`, if any;
+    /// otherwise parks until `close`, then a non-resumable error.
     async fn recv(&self) -> Result<Option<LlmResponse>, LiveConnError> {
         loop {
             let notified = self.0.close_notify.notified();
             if let Some(r) = self.0.responses.lock().pop_front() {
                 return Ok(Some(r));
+            }
+            if let Some(message) = self.0.recv_error.lock().clone() {
+                return Err(LiveConnError::new(LiveConnErrorKind::Other, message));
             }
             if self.0.closed.load(Ordering::SeqCst) {
                 return Err(LiveConnError::new(
@@ -283,5 +345,47 @@ mod tests {
         conn.close().await.unwrap();
         assert!(llm.closed());
         assert!(conn.recv().await.is_err());
+    }
+
+    /// Held sends stay in flight until released; `fail_connections` ends `recv` with a
+    /// non-resumable error.
+    #[tokio::test]
+    async fn scripted_connection_holds_sends_and_fails_on_demand() {
+        let llm = go_live_test_llm(Vec::new());
+        let conn = llm
+            .connect_live(LiveConnectConfig::default())
+            .await
+            .unwrap();
+        assert_eq!(conn.recv().await.unwrap(), Some(setup_complete()));
+        llm.hold_sends();
+        let mut send = conn.send_content(Content::from_text("held", "user"));
+        assert!(
+            futures::poll!(send.as_mut()).is_pending(),
+            "a held send completed"
+        );
+        assert!(llm.sent_contents().is_empty());
+        llm.release_sends();
+        send.await.unwrap();
+        assert_eq!(
+            llm.sent_contents(),
+            vec![Content::from_text("held", "user")]
+        );
+        llm.fail_connections("scripted connection failed");
+        let err = conn.recv().await.unwrap_err();
+        assert_eq!(err.to_string(), "scripted connection failed");
+        assert!(!err.is_resumable());
+    }
+
+    /// A never-connecting model counts the dial and never returns a connection.
+    #[tokio::test(start_paused = true)]
+    async fn a_never_connecting_model_counts_the_dial_and_never_resolves() {
+        let llm = ScriptedLiveLlm::never_connecting("never");
+        let dial = tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            llm.connect_live(LiveConnectConfig::default()),
+        )
+        .await;
+        assert!(dial.is_err(), "connect_live resolved");
+        assert_eq!(llm.connects(), 1);
     }
 }
