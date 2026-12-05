@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.46] - 2026-12-04
+
 ### Added
 
 - Session rewind: roll a session back to just before one of its invocations by appending one
@@ -1438,7 +1440,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.45...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.46...HEAD
+[0.5.46]: https://github.com/sirhco/gadk-rust/compare/v0.5.45...v0.5.46
 [0.5.45]: https://github.com/sirhco/gadk-rust/compare/v0.5.44...v0.5.45
 [0.5.44]: https://github.com/sirhco/gadk-rust/compare/v0.5.43...v0.5.44
 [0.5.43]: https://github.com/sirhco/gadk-rust/compare/v0.5.42...v0.5.43
