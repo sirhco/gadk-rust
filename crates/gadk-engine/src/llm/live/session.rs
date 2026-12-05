@@ -99,7 +99,6 @@ pub(crate) enum InputClosed {
     /// The invocation was cancelled.
     Cancelled,
     /// `task_completed` was handled: the next sub-agent takes the input from here on.
-    #[allow(dead_code)] // constructed by the live flow's task_completed hand-over
     HandedOver,
 }
 

@@ -42,7 +42,7 @@ use tokio_util::sync::CancellationToken;
 use crate::llm::flow::{Flow, find_long_running_function_call_ids};
 use crate::llm::functions::handle_function_calls_live;
 use crate::llm::live::reconnect::{live_reconnect_gave_up_error, wait_before_reconnect};
-use crate::llm::live::session::LiveSessionImpl;
+use crate::llm::live::session::{InputClosed, LiveSessionImpl};
 use crate::tool::utils::function_calls;
 
 /// Error text when the model has no live connection support.
@@ -51,7 +51,7 @@ pub(crate) const ERR_MODEL_DOES_NOT_SUPPORT_LIVE: &str = "model does not support
 pub(crate) const ERR_LIVE_RUN_CONFIG_NOT_FOUND: &str = "live run config not found";
 /// The function whose response ends the live flow (injected by SequentialAgent::run_live).
 const TASK_COMPLETED: &str = "task_completed";
-/// Grace period before ending on task_completed.
+/// Grace period before ending on task_completed (the session already takes no more input).
 const TASK_COMPLETED_GRACE: Duration = Duration::from_millis(100);
 /// Upper bound on closing a connection during cleanup (a wedged write cannot stall teardown).
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -427,9 +427,6 @@ async fn session_task(
                             Ok(None) => {}
                             Ok(Some(resp_ev)) => {
                                 let content = resp_ev.response.content.clone();
-                                if !sess.push_event(resp_ev).await {
-                                    break 'consume Outcome::Stop;
-                                }
                                 let task_completed = content.as_ref().is_some_and(|c| {
                                     c.parts.iter().any(|p| {
                                         p.function_response
@@ -437,6 +434,16 @@ async fn session_task(
                                             .is_some_and(|fr| fr.name == TASK_COMPLETED)
                                     })
                                 });
+                                if task_completed {
+                                    // The next sub-agent takes the input from here on: closed
+                                    // before the response is pushed, so a send made once the
+                                    // caller sees it fails with EOF instead of reaching this
+                                    // connection during the grace period.
+                                    sess.close_input(InputClosed::HandedOver);
+                                }
+                                if !sess.push_event(resp_ev).await {
+                                    break 'consume Outcome::Stop;
+                                }
                                 if task_completed {
                                     tokio::time::sleep(TASK_COMPLETED_GRACE).await;
                                     break 'consume Outcome::Stop;
@@ -633,13 +640,14 @@ mod tests {
     use gadk_genai::Content;
 
     use super::*;
+    use crate::agents::sequential_agent::task_completed_tool;
     use crate::llm::flow::RequestProcessor;
     use crate::llm::live::reconnect::is_live_reconnect_exhausted;
     use crate::llm::live::test_server::{
         DRAIN_TIMEOUT, FakeConn, FakeLiveServer, ScriptedLiveLlm, assert_no_run_live_leak,
         live_config_processor, live_ctx, live_flow, probe_of, serve, test_live_reconnect_policy,
     };
-    use crate::testutil::live::go_live_test_llm;
+    use crate::testutil::live::{go_live_test_llm, tool_call};
 
     const NEVER_CALL: &str =
         r#"{"toolCall":{"functionCalls":[{"id":"never_1","name":"never_yields","args":{}}]}}"#;
@@ -910,6 +918,54 @@ mod tests {
                 .iter()
                 .all(|c| c.parts.iter().all(|p| p.text != "second")),
             "the queued request was sent after the failure: {:?}",
+            llm.sent_contents()
+        );
+    }
+
+    /// R5: once `task_completed` is handled, the session takes no more input: a send in the
+    /// grace window fails with `EOF` and never reaches the connection.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn task_completed_stops_taking_input_before_the_grace_wait() {
+        let llm = go_live_test_llm(vec![tool_call(&[("call_1", "task_completed")])]);
+        let flow = Arc::new(Flow {
+            model: Some(llm.clone() as Arc<dyn Llm>),
+            request_processors: vec![live_config_processor as RequestProcessor],
+            tools: parking_lot::RwLock::new(vec![task_completed_tool().unwrap()]),
+            ..Default::default()
+        });
+        let (ctx, _cancel) = live_ctx();
+        let (sess, mut stream) = run_live(flow, ctx).unwrap();
+        // Read up to the task_completed function response.
+        loop {
+            let ev = next_item(&mut stream)
+                .await
+                .expect("the stream ended before the task_completed response")
+                .unwrap();
+            let is_response = ev.response.content.as_ref().is_some_and(|c| {
+                c.parts.iter().any(|p| {
+                    p.function_response
+                        .as_ref()
+                        .is_some_and(|fr| fr.name == "task_completed")
+                })
+            });
+            if is_response {
+                break;
+            }
+        }
+        let err = tokio::time::timeout(Duration::from_secs(5), sess.send(text_req("late")))
+            .await
+            .expect("send hung in the task_completed grace window")
+            .unwrap_err();
+        assert_eq!(err.to_string(), "EOF");
+        assert!(
+            next_item(&mut stream).await.is_none(),
+            "the stream did not end after the grace period"
+        );
+        assert!(
+            llm.sent_contents()
+                .iter()
+                .all(|c| c.parts.iter().all(|p| p.text != "late")),
+            "a send in the grace window reached the connection: {:?}",
             llm.sent_contents()
         );
     }
