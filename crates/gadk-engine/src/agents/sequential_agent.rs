@@ -242,6 +242,8 @@ enum Next {
 enum Retry {
     To(Arc<dyn LiveSession>),
     Wait,
+    /// `close()` ran.
+    Closed,
     GiveUp,
 }
 
@@ -316,6 +318,7 @@ impl LiveSession for SequentialLiveSession {
             match next {
                 Next::Forward(sess, generation) => break (sess, generation),
                 Next::Wait => {
+                    // Cannot fail: `self.changed` (the sender) lives as long as `&self`.
                     if changes.changed().await.is_err() {
                         return Err(ended());
                     }
@@ -343,16 +346,19 @@ impl LiveSession for SequentialLiveSession {
                         generation: newer,
                     } if !g.closed && *newer > generation => Retry::To(Arc::clone(sess)),
                     SeqState::Active { .. } | SeqState::Between if !g.closed => Retry::Wait,
+                    _ if g.closed => Retry::Closed,
                     _ => Retry::GiveUp,
                 }
             };
             match retry {
                 Retry::To(next) => return next.send(req).await,
                 Retry::Wait => {
+                    // Cannot fail: `self.changed` (the sender) lives as long as `&self`.
                     if changes.changed().await.is_err() {
                         return Err(err);
                     }
                 }
+                Retry::Closed => return Err(AgentError::other("session is closed")),
                 Retry::GiveUp => return Err(err),
             }
         }
@@ -631,8 +637,8 @@ mod tests {
     }
 
     /// The live half of a fake sub-agent. `run_live` counts the start, signals `entered`, waits
-    /// for `gate` when `gated`, and returns `sub` with a stream that yields one event authored by
-    /// `name` and ends once `sub` ends.
+    /// for `gate` when `gated`, fails when `fails_to_start`, and otherwise returns `sub` with a
+    /// stream that yields one event authored by `name` and ends once `sub` ends.
     struct FakeLive {
         name: &'static str,
         sub: Arc<FakeSub>,
@@ -640,6 +646,7 @@ mod tests {
         entered: Notify,
         gated: bool,
         gate: Notify,
+        fails_to_start: AtomicBool,
     }
 
     #[async_trait]
@@ -652,6 +659,9 @@ mod tests {
             self.entered.notify_one();
             if self.gated {
                 self.gate.notified().await;
+            }
+            if self.fails_to_start.load(Ordering::SeqCst) {
+                return Err(AgentError::other("start failed"));
             }
             let mut ev = Event::new(ctx.platform(), ctx.invocation_id());
             ev.author = self.name.to_owned();
@@ -672,6 +682,7 @@ mod tests {
             entered: Notify::new(),
             gated,
             gate: Notify::new(),
+            fails_to_start: AtomicBool::new(false),
         });
         let agent = gadk_agent::new_with_state(
             AgentConfig {
@@ -1121,5 +1132,125 @@ mod tests {
             "a sub-agent started after close"
         );
         assert!(l1.sub.got().is_empty());
+    }
+
+    /// Parks a send in the wait between sub-agents: sub-agent 1 ended, the gated sub-agent 2 is
+    /// starting. Returns the session, the send, the stream's drain task and sub-agent 2.
+    async fn park_between(
+        second_fails: bool,
+    ) -> (
+        Arc<dyn LiveSession>,
+        tokio::task::JoinHandle<Result<(), AgentError>>,
+        tokio::task::JoinHandle<Vec<String>>,
+        Arc<FakeLive>,
+    ) {
+        let (a1, l1) = fake_agent("first", false);
+        let (a2, l2) = fake_agent("second", true);
+        l2.fails_to_start.store(second_fails, Ordering::SeqCst);
+        let seq = seq_of(vec![a1, a2]);
+        let (sess, mut events) = start(&seq).await;
+        assert_eq!(first_author(&mut events).await, "first");
+        l1.sub.ended.cancel();
+        let drained = drain(events);
+        tokio::time::timeout(WAIT, l2.entered.notified())
+            .await
+            .expect("the second sub-agent never started");
+        let s = sess.clone();
+        let send = tokio::spawn(async move { s.send(text("hello")).await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(
+            !send.is_finished(),
+            "the send did not wait between sub-agents"
+        );
+        (sess, send, drained, l2)
+    }
+
+    /// Parks a send in the retry wait: sub-agent 1 stopped taking input and refused it with
+    /// `EOF`, and the stream is not polled yet, so the sequence has not moved on. Returns the
+    /// session, the send, the undrained stream and sub-agent 2.
+    async fn park_in_retry(
+        second_fails: bool,
+    ) -> (
+        Arc<dyn LiveSession>,
+        tokio::task::JoinHandle<Result<(), AgentError>>,
+        EventStream,
+        Arc<FakeLive>,
+    ) {
+        let (a1, l1) = fake_agent("first", false);
+        let (a2, l2) = fake_agent("second", false);
+        l2.fails_to_start.store(second_fails, Ordering::SeqCst);
+        let seq = seq_of(vec![a1, a2]);
+        let (sess, mut events) = start(&seq).await;
+        assert_eq!(first_author(&mut events).await, "first");
+        l1.sub.ended.cancel();
+        let s = sess.clone();
+        let send = tokio::spawn(async move { s.send(text("hello")).await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!send.is_finished(), "the refused send did not wait");
+        assert!(l1.sub.got().is_empty());
+        (sess, send, events, l2)
+    }
+
+    async fn send_error(send: tokio::task::JoinHandle<Result<(), AgentError>>) -> String {
+        tokio::time::timeout(WAIT, send)
+            .await
+            .expect("the send kept waiting")
+            .unwrap()
+            .unwrap_err()
+            .to_string()
+    }
+
+    /// R5: a send waiting between sub-agents fails promptly when the next sub-agent fails to
+    /// start.
+    #[tokio::test(start_paused = true)]
+    async fn a_send_waiting_between_sub_agents_fails_when_the_next_one_fails_to_start() {
+        let (_sess, send, drained, l2) = park_between(true).await;
+        l2.gate.notify_one();
+        assert_eq!(send_error(send).await, "EOF");
+        let seen = tokio::time::timeout(WAIT, drained).await.unwrap().unwrap();
+        assert_eq!(
+            seen,
+            vec!["error: sub-agent second live run failed: start failed".to_string()]
+        );
+    }
+
+    /// R5: a send in the retry wait fails promptly when the next sub-agent fails to start.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_send_fails_when_the_next_sub_agent_fails_to_start() {
+        let (_sess, send, events, l2) = park_in_retry(true).await;
+        let drained = drain(events);
+        assert_eq!(send_error(send).await, "EOF");
+        assert_eq!(l2.starts.load(Ordering::SeqCst), 1);
+        assert!(l2.sub.got().is_empty());
+        tokio::time::timeout(WAIT, drained).await.unwrap().unwrap();
+    }
+
+    /// R4: close() releases a send waiting between sub-agents with "session is closed".
+    #[tokio::test(start_paused = true)]
+    async fn close_releases_a_send_waiting_between_sub_agents() {
+        let (sess, send, drained, l2) = park_between(false).await;
+        sess.close().await.unwrap();
+        assert_eq!(send_error(send).await, "session is closed");
+        l2.gate.notify_one();
+        tokio::time::timeout(WAIT, drained)
+            .await
+            .expect("the stream did not end after close")
+            .unwrap();
+        assert!(l2.sub.got().is_empty());
+    }
+
+    /// R4: close() releases a send in the retry wait with "session is closed".
+    #[tokio::test(start_paused = true)]
+    async fn close_releases_a_refused_send_waiting_for_the_hand_over() {
+        let (sess, send, events, l2) = park_in_retry(false).await;
+        sess.close().await.unwrap();
+        assert_eq!(send_error(send).await, "session is closed");
+        let rest = tokio::time::timeout(WAIT, drain(events))
+            .await
+            .expect("the stream did not end after close")
+            .unwrap();
+        assert!(rest.is_empty(), "events after close: {rest:?}");
+        assert_eq!(l2.starts.load(Ordering::SeqCst), 0);
+        assert!(l2.sub.got().is_empty());
     }
 }
