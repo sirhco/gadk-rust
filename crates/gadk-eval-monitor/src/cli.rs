@@ -2708,7 +2708,7 @@ mod tests {
         std::fs::write(
             &judged,
             "name: s\nsource: { bigquery: { project: p, dataset: d, table: t } }\nwindow: 1d\n\
-             judge: { model: gemini-2.5-flash }\nscorers: [llm_judge: be nice]\n",
+             judge: { model: gemini-3.8-flash }\nscorers: [llm_judge: be nice]\n",
         )
         .unwrap();
         let fake = Fake {
