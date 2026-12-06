@@ -46,8 +46,10 @@
 //! ```
 
 mod client;
+mod tool;
 
 pub use client::{
     ExecuteRequest, ExecuteResult, Sandbox, SandboxClient, SandboxFile, SandboxLanguage,
     SandboxMachine, SandboxOptions, SandboxSpec, SandboxState, location_of,
 };
+pub use tool::{SANDBOX_STATE_KEY, SandboxCodeExecution, SandboxTarget};
