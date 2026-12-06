@@ -202,7 +202,6 @@ async fn cleanup(base: &Context, steps_panicked: bool) {
     let location = location_of(&name).expect("sandbox name has a location");
     let client = SandboxClient::new(location, SandboxOptions::default()).expect("sandbox client");
     if let Err(e) = client.delete(&name).await {
-        println!("delete {name} failed: {e}");
         verify(
             steps_panicked,
             false,
