@@ -110,7 +110,10 @@ let calendar = Arc::new(OpenApiToolset::new(
   consent URL.
 - When the user answers, the engine runs the call again: the tool completes the consent and
   repeats the request once, inside its timeout. Later calls use the stored token.
-- A second consent error after that repeat, or a failed consent, is a tool error.
+- A second consent error after that repeat returns `{"status": "consent_failed", "message":
+  "Access was granted but the server still refused it; tell the user instead of asking
+  again."}` (`gadk_auth::consent::consent_failed_result`), so the model tells the user instead
+  of asking again. A failed consent, or any other error after the repeat, is a tool error.
 
 See `crates/gadk/examples/oauth_calendar.rs` for a console agent over Google Calendar, and the
 gadk-auth README for the provider.

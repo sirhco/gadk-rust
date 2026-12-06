@@ -16,7 +16,8 @@
 //! Live streaming tool: `count_to` streams its results back to the model while the session
 //! continues; the model can cancel it with `stop_streaming`.
 //!
-//! Gemini API: `GADK_MODEL=<model> GOOGLE_API_KEY=... cargo run -p gadk --example bidi_streaming_tool`
+//! Gemini API: `GADK_MODEL=<model> GOOGLE_API_KEY=...
+//! cargo run -p gadk --example bidi_streaming_tool`
 //!
 //! Vertex AI: `GADK_MODEL=<model> GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_CLOUD_PROJECT=...
 //! GOOGLE_CLOUD_LOCATION=<location> cargo run -p gadk --example bidi_streaming_tool`
@@ -27,7 +28,7 @@
 //!
 //! Exit status: 0 when the session ends after stdin is closed; 1 when the session or a send
 //! fails (the error, for example the server refusing the model, is printed to stderr); 2 when
-//! `GADK_MODEL` is not set.
+//! `GADK_MODEL` is unset or empty.
 
 use std::io::BufRead;
 use std::time::Duration;
@@ -132,7 +133,14 @@ async fn main() -> anyhow::Result<()> {
     let agent = gadk::engine::llm::agent::new(LlmAgentConfig {
         name: "bidi-demo".to_string(),
         model: Some(model),
-        instruction: "You are a helpful assistant with a streaming tool 'count_to'. Always use it when asked to count. Wait for the tool results, and when you receive them you should say the number, if it is divisible by 3 you should not say the number and instead say Fizz and if it is divisible by 5 you should say Buzz, if it is divisible by both 3 and 5 you should say FizzBuzz. Always use the check_divisible tool".to_string(),
+        instruction: "You are a helpful assistant with a streaming tool 'count_to'. \
+                      Always use it when asked to count. Wait for the tool results, \
+                      and when you receive them you should say the number, if it is \
+                      divisible by 3 you should not say the number and instead say \
+                      Fizz and if it is divisible by 5 you should say Buzz, if it is \
+                      divisible by both 3 and 5 you should say FizzBuzz. Always use \
+                      the check_divisible tool"
+            .to_string(),
         tools: vec![counter, stop, divisible],
         ..Default::default()
     })?;

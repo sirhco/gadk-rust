@@ -27,7 +27,7 @@
 //!
 //! Exit status: 0 when the session ends after stdin is closed; 1 when the session or a send
 //! fails (the error, for example the server refusing the model, is printed to stderr); 2 when
-//! `GADK_MODEL` is not set.
+//! `GADK_MODEL` is unset or empty.
 
 use std::io::BufRead;
 
@@ -50,14 +50,24 @@ async fn main() -> anyhow::Result<()> {
         name: "idea_generator".to_string(),
         description: "Brainstorms creative story ideas with the user.".to_string(),
         model: Some(model.clone()),
-        instruction: "You are the Idea Generator. Ask the user for a topic they are interested in, and brainstorm 3 creative story ideas for them. Discuss the options and help them choose their favorite idea. Once the user confirms their choice, call the task_completed function so the Story Teller agent can take over to narrate the story.".to_string(),
+        instruction: "You are the Idea Generator. Ask the user for a topic they are \
+                      interested in, and brainstorm 3 creative story ideas for them. \
+                      Discuss the options and help them choose their favorite idea. \
+                      Once the user confirms their choice, call the task_completed \
+                      function so the Story Teller agent can take over to narrate the \
+                      story."
+            .to_string(),
         ..Default::default()
     })?;
     let story_teller = gadk::engine::llm::agent::new(LlmAgentConfig {
         name: "story_teller".to_string(),
         description: "Narrates an engaging story based on the chosen idea.".to_string(),
         model: Some(model),
-        instruction: "You are the Story Teller. The previous agent has just finalized a story idea with the user. Greet the user, ask them to remind you of the chosen idea, and then narrate an exciting, highly engaging short story about it using your voice.".to_string(),
+        instruction: "You are the Story Teller. The previous agent has just finalized \
+                      a story idea with the user. Greet the user, ask them to remind \
+                      you of the chosen idea, and then narrate an exciting, highly \
+                      engaging short story about it using your voice."
+            .to_string(),
         ..Default::default()
     })?;
     let seq_agent = sequential_agent::new(SequentialAgentConfig {
