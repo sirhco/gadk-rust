@@ -18,9 +18,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use gadk_agent::{ContextDelta, RunnableTool};
+use gadk_agent::{AgentError, Artifacts, ContextDelta, RunnableTool};
+use gadk_artifact::{
+    ArtifactService, InMemoryArtifactService, ListRequest, ListResponse, LoadRequest, LoadResponse,
+    SaveRequest, SaveResponse,
+};
+use gadk_genai::Part;
 use gadk_model::rest::test_util::{FakeResponse, RecordedRequest, ScriptedClient};
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -419,4 +425,196 @@ fn debug_shows_target_and_language() {
     assert!(text.contains("SandboxCodeExecution"), "{text}");
     assert!(text.contains(SB1), "{text}");
     assert!(text.contains("Python"), "{text}");
+}
+
+/// An [`Artifacts`] over an in-memory service for one fixed session.
+struct TestArtifacts {
+    service: InMemoryArtifactService,
+}
+
+#[async_trait]
+impl Artifacts for TestArtifacts {
+    async fn save(&self, name: &str, data: Part) -> Result<SaveResponse, AgentError> {
+        Ok(self
+            .service
+            .save(SaveRequest {
+                app_name: "app".into(),
+                user_id: "user".into(),
+                session_id: "session".into(),
+                file_name: name.into(),
+                part: Some(data),
+                ..Default::default()
+            })
+            .await?)
+    }
+
+    async fn list(&self) -> Result<ListResponse, AgentError> {
+        Ok(self
+            .service
+            .list(ListRequest {
+                app_name: "app".into(),
+                user_id: "user".into(),
+                session_id: "session".into(),
+            })
+            .await?)
+    }
+
+    async fn load(&self, name: &str) -> Result<LoadResponse, AgentError> {
+        self.load_version(name, 0).await
+    }
+
+    async fn load_version(&self, name: &str, version: i64) -> Result<LoadResponse, AgentError> {
+        Ok(self
+            .service
+            .load(LoadRequest {
+                app_name: "app".into(),
+                user_id: "user".into(),
+                session_id: "session".into(),
+                file_name: name.into(),
+                version,
+            })
+            .await?)
+    }
+}
+
+fn artifact_ctx() -> Context {
+    Context::builder()
+        .artifacts(Arc::new(TestArtifacts {
+            service: InMemoryArtifactService::new(),
+        }))
+        .build()
+        .with_delta(ContextDelta {
+            function_call_id: Some("call-1".into()),
+            ..Default::default()
+        })
+}
+
+/// The recorded execute response: stdout/stderr plus `dot.png` and `out.txt`.
+fn exec_with_files() -> FakeResponse {
+    FakeResponse::json(
+        r#"{"outputs":[
+ {"mimeType":"application/json","data":"eyJleGl0X3N0YXR1c19pbnQiOjAsIm1zZ19lcnIiOiJoZWxsbyBlcnJcbiIsIm1zZ19vdXQiOiJoZWxsbyBvdXRcbiJ9"},
+ {"data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==","metadata":{"attributes":{"file_name":"ZG90LnBuZw=="}}},
+ {"data":"SEVMTE8gSU5QVVQ=","metadata":{"attributes":{"file_name":"b3V0LnR4dA=="}}}
+]}"#,
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn input_artifacts_are_sent_as_files() {
+    let client = ScriptedClient::sequence(vec![exec_ok("x\n")]);
+    let tool = fixed_tool(&client);
+    let ctx = artifact_ctx();
+    let arts = ctx.artifacts().unwrap();
+    arts.save("in.txt", Part::from_text("hello input"))
+        .await
+        .unwrap();
+    arts.save(
+        "pic.png",
+        Part::from_bytes(bytes::Bytes::from_static(&[1, 2, 3]), "image/png"),
+    )
+    .await
+    .unwrap();
+    run(
+        &tool,
+        &ctx,
+        json!({"code": "1", "input_files": ["in.txt", "pic.png"]}),
+    )
+    .await
+    .unwrap();
+    let reqs = client.requests();
+    assert_eq!(reqs.len(), 1);
+    let body: Value = serde_json::from_slice(&reqs[0].body).unwrap();
+    let inputs = body["inputs"].as_array().unwrap();
+    assert_eq!(inputs.len(), 3);
+    assert_eq!(
+        inputs[1],
+        json!({"mimeType":"text/plain","data":"aGVsbG8gaW5wdXQ=","metadata":{"attributes":{"file_name":"aW4udHh0"}}})
+    );
+    assert_eq!(
+        inputs[2],
+        json!({"mimeType":"image/png","data":"AQID","metadata":{"attributes":{"file_name":STANDARD.encode("pic.png")}}})
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn missing_input_artifact_is_an_error_result() {
+    let client = ScriptedClient::json("{}");
+    let tool = fixed_tool(&client);
+    let ctx = artifact_ctx();
+    let result = run(
+        &tool,
+        &ctx,
+        json!({"code": "1", "input_files": ["nope.txt"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        Value::Object(result),
+        json!({
+            "error": "input file \"nope.txt\" is not an artifact of this session",
+            "error_code": "INPUT_FILE_NOT_FOUND",
+        })
+    );
+    assert_eq!(client.hits(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn input_files_without_artifact_service() {
+    let client = ScriptedClient::json("{}");
+    let tool = fixed_tool(&client);
+    let result = run(
+        &tool,
+        &tool_ctx(),
+        json!({"code": "1", "input_files": ["a.txt"]}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        Value::Object(result),
+        json!({
+            "error": "input_files needs an artifact service",
+            "error_code": "NO_ARTIFACT_SERVICE",
+        })
+    );
+    assert_eq!(client.hits(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn output_files_are_saved_as_artifacts() {
+    let client = ScriptedClient::sequence(vec![exec_with_files()]);
+    let tool = fixed_tool(&client);
+    let ctx = artifact_ctx();
+    let result = run(&tool, &ctx, json!({"code": "1"})).await.unwrap();
+    assert_eq!(
+        result["files"],
+        json!(["code_execution_call-1_0.png", "code_execution_call-1_1.txt"])
+    );
+    assert!(!result.contains_key("files_not_saved"));
+    let loaded = ctx
+        .artifacts()
+        .unwrap()
+        .load("code_execution_call-1_1.txt")
+        .await
+        .unwrap();
+    let blob = loaded.part.unwrap().inline_data.unwrap();
+    assert_eq!(blob.mime_type, "text/plain");
+    assert_eq!(blob.data.as_ref(), b"HELLO INPUT");
+}
+
+#[tokio::test(start_paused = true)]
+async fn output_files_without_artifact_service_are_listed() {
+    let client = ScriptedClient::sequence(vec![exec_with_files()]);
+    let tool = fixed_tool(&client);
+    let result = run(&tool, &tool_ctx(), json!({"code": "1"})).await.unwrap();
+    assert_eq!(result["files"], json!([]));
+    assert_eq!(result["files_not_saved"], json!(["dot.png", "out.txt"]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_output_files_no_files_not_saved_key() {
+    let client = ScriptedClient::sequence(vec![exec_ok("x\n")]);
+    let tool = fixed_tool(&client);
+    let result = run(&tool, &tool_ctx(), json!({"code": "1"})).await.unwrap();
+    assert!(!result.contains_key("files_not_saved"));
 }

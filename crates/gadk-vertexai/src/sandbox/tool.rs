@@ -20,13 +20,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use bytes::Bytes;
 use gadk_agent::{Context, RunnableTool, Tool, ToolError};
-use gadk_genai::FunctionDeclaration;
+use gadk_genai::{FunctionDeclaration, Part};
 use serde_json::{Map, Value, json};
 
 use super::client::{
-    ExecuteRequest, ExecuteResult, SandboxClient, SandboxLanguage, SandboxOptions, SandboxSpec,
-    location_of,
+    ExecuteRequest, ExecuteResult, SandboxClient, SandboxFile, SandboxLanguage, SandboxOptions,
+    SandboxSpec, location_of,
 };
 use crate::VertexError;
 
@@ -331,7 +332,7 @@ impl RunnableTool for SandboxCodeExecution {
                 "execute_code needs a string \"code\" argument",
             ));
         };
-        let _input_files = match input_files(&args) {
+        let names = match input_files(&args) {
             Some(names) => names,
             None => {
                 return Ok(error_result(
@@ -340,8 +341,12 @@ impl RunnableTool for SandboxCodeExecution {
                 ));
             }
         };
-        let req = ExecuteRequest::new(code);
-        let result = match &self.target {
+        let files = match load_input_files(&ctx, &names).await? {
+            Ok(files) => files,
+            Err(result) => return Ok(result),
+        };
+        let req = ExecuteRequest::new(code).with_files(files);
+        let mut result = match &self.target {
             SandboxTarget::Sandbox(name) => self
                 .client
                 .execute(name, &req)
@@ -351,8 +356,78 @@ impl RunnableTool for SandboxCodeExecution {
                 self.execute_in_session(&ctx, engine, spec, &req).await?
             }
         };
-        Ok(result_map(result, Vec::new()))
+        let outputs = std::mem::take(&mut result.files);
+        let mut saved = Vec::new();
+        let mut not_saved = Vec::new();
+        match ctx.artifacts() {
+            Some(artifacts) => {
+                let call_id = ctx.function_call_id();
+                for (i, file) in outputs.into_iter().enumerate() {
+                    let name = format!(
+                        "code_execution_{call_id}_{i}.{}",
+                        gadk_artifact::file_extension(&file.mime_type)
+                    );
+                    let part = Part::from_bytes(Bytes::from(file.data), &file.mime_type);
+                    artifacts.save(&name, part).await.map_err(|e| {
+                        ToolError::Execution(
+                            format!("failed to save code execution artifact {name}: {e}").into(),
+                        )
+                    })?;
+                    saved.push(Value::String(name));
+                }
+            }
+            None => not_saved.extend(outputs.into_iter().map(|f| Value::String(f.name))),
+        }
+        let mut map = result_map(result, saved);
+        if !not_saved.is_empty() {
+            map.insert("files_not_saved".into(), Value::Array(not_saved));
+        }
+        Ok(map)
     }
+}
+
+/// Loads the artifacts `names` as sandbox files. The inner `Err` is an error result for the
+/// model: no artifact service, or a name that is not an artifact of the session.
+async fn load_input_files(
+    ctx: &Context,
+    names: &[String],
+) -> Result<Result<Vec<SandboxFile>, Map<String, Value>>, ToolError> {
+    if names.is_empty() {
+        return Ok(Ok(Vec::new()));
+    }
+    let Some(artifacts) = ctx.artifacts() else {
+        return Ok(Err(error_result(
+            "NO_ARTIFACT_SERVICE",
+            "input_files needs an artifact service",
+        )));
+    };
+    let listed = artifacts
+        .list()
+        .await
+        .map_err(|e| ToolError::Execution(format!("failed to list artifacts: {e}").into()))?;
+    if let Some(name) = names.iter().find(|n| !listed.file_names.contains(n)) {
+        return Ok(Err(error_result(
+            "INPUT_FILE_NOT_FOUND",
+            &format!("input file \"{name}\" is not an artifact of this session"),
+        )));
+    }
+    let mut files = Vec::with_capacity(names.len());
+    for name in names {
+        let failed = |why: &dyn std::fmt::Display| {
+            ToolError::Execution(format!("failed to load input file {name}: {why}").into())
+        };
+        let loaded = artifacts.load(name).await.map_err(|e| failed(&e))?;
+        let part = loaded.part.ok_or_else(|| failed(&"artifact has no data"))?;
+        let file = match part.inline_data {
+            Some(blob) => SandboxFile::new(name, blob.mime_type, blob.data.to_vec()),
+            None if !part.text.is_empty() => {
+                SandboxFile::new(name, "text/plain", part.text.into_bytes())
+            }
+            None => return Err(failed(&"artifact has no data")),
+        };
+        files.push(file);
+    }
+    Ok(Ok(files))
 }
 
 /// The tool description for `language`.
