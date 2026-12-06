@@ -38,6 +38,7 @@ use gadk_artifact::{
     SaveRequest, SaveResponse,
 };
 use gadk_genai::Part;
+use gadk_vertexai::VertexError;
 use gadk_vertexai::sandbox::{
     SANDBOX_STATE_KEY, SandboxClient, SandboxCodeExecution, SandboxOptions, SandboxSpec,
     SandboxState, SandboxTarget, location_of,
@@ -173,9 +174,22 @@ async fn run_steps(tool: &SandboxCodeExecution, base: &Context, artifacts: &Arc<
     assert_eq!(std::str::from_utf8(&data.data).unwrap(), "done");
 }
 
-/// Deletes the session's sandbox and checks it is gone: a NOT_FOUND get, or a terminated or
-/// deleted state.
-async fn cleanup(base: &Context) {
+/// Asserts `ok` when no step panicked. When one did, the check only prints, so the original
+/// panic is the one that reaches the harness.
+fn verify(steps_panicked: bool, ok: bool, msg: String) {
+    if ok {
+        return;
+    }
+    if steps_panicked {
+        println!("cleanup check failed (a step already failed): {msg}");
+    } else {
+        panic!("{msg}");
+    }
+}
+
+/// Deletes the session's sandbox and checks it is gone: a typed not-found get, or a terminated
+/// or deleted state. With `steps_panicked` the outcome is only printed.
+async fn cleanup(base: &Context, steps_panicked: bool) {
     let Some(name) = base
         .state()
         .get(SANDBOX_STATE_KEY)
@@ -187,24 +201,38 @@ async fn cleanup(base: &Context) {
     };
     let location = location_of(&name).expect("sandbox name has a location");
     let client = SandboxClient::new(location, SandboxOptions::default()).expect("sandbox client");
-    client.delete(&name).await.expect("deleting the sandbox");
+    if let Err(e) = client.delete(&name).await {
+        println!("delete {name} failed: {e}");
+        verify(
+            steps_panicked,
+            false,
+            format!("deleting the sandbox {name}: {e}"),
+        );
+        return;
+    }
     println!("deleted {name}");
     match client.get(&name).await {
         Err(e) => {
             println!("get after delete: {e}");
-            assert!(
-                e.to_string().contains("NOT_FOUND") || e.to_string().contains("404"),
-                "get after delete failed with an unexpected error: {e}"
+            let not_found = e
+                .downcast_ref::<VertexError>()
+                .is_some_and(VertexError::is_not_found);
+            verify(
+                steps_panicked,
+                not_found,
+                format!("get after delete failed with an unexpected error: {e}"),
             );
         }
         Ok(sandbox) => {
             println!("state after delete: {:?}", sandbox.state);
-            assert!(
-                matches!(
-                    sandbox.state,
-                    SandboxState::Terminated | SandboxState::Deleted
-                ),
-                "sandbox still usable after delete: {sandbox:?}"
+            let gone = matches!(
+                sandbox.state,
+                SandboxState::Terminated | SandboxState::Deleted
+            );
+            verify(
+                steps_panicked,
+                gone,
+                format!("sandbox still usable after delete: {sandbox:?}"),
             );
         }
     }
@@ -236,7 +264,7 @@ async fn sandbox_code_execution_live() {
     let outcome = AssertUnwindSafe(run_steps(&tool, &base, &artifacts))
         .catch_unwind()
         .await;
-    cleanup(&base).await;
+    cleanup(&base, outcome.is_err()).await;
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
     }
