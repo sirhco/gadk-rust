@@ -34,7 +34,8 @@
   feature adds no gadk-* edge.
 - 4c: `gadk-vertexai` depends on exactly `gadk-session`, `gadk-memory`, `gadk-genai`, `gadk-model`
   and `gadk-platform` (and, from 8b, `gadk-tools` and `gadk-agent`: the Example Store provider
-  implements `gadk_tools::example::Provider`), and only the façade (and, from 6b, `gadk-cli`)
+  implements `gadk_tools::example::Provider`; and `gadk-artifact`: the code-execution sandbox
+  stores its files as artifacts), and only the façade (and, from 6b, `gadk-cli`)
   depends on it (feature `vertexai`).
 - 5a: `gadk-server` depends on exactly `gadk-agent`, `gadk-engine`, `gadk-session`, `gadk-memory`,
   `gadk-artifact`, `gadk-genai`, `gadk-model` and `gadk-platform`; it is the third crate that may
@@ -155,7 +156,7 @@ ALLOWED = {
     "gadk-session-firestore": {"gadk-session", "gadk-firestore", "gadk-model", "gadk-platform"},
     "gadk-artifact-gcs": {"gadk-artifact", "gadk-genai", "gadk-model", "gadk-platform"},
     "gadk-vertexai": {"gadk-session", "gadk-memory", "gadk-genai", "gadk-model", "gadk-platform",
-                      "gadk-tools", "gadk-agent"},
+                      "gadk-tools", "gadk-agent", "gadk-artifact"},
     "gadk-server": {"gadk-agent", "gadk-engine", "gadk-session", "gadk-memory", "gadk-artifact",
                     "gadk-genai", "gadk-model", "gadk-platform"},
     "gadk-a2a": {"gadk-agent", "gadk-engine", "gadk-session", "gadk-genai", "gadk-model", "gadk-auth",

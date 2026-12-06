@@ -2302,6 +2302,7 @@ dependencies = [
  "chrono",
  "futures",
  "gadk-agent",
+ "gadk-artifact",
  "gadk-genai",
  "gadk-memory",
  "gadk-model",

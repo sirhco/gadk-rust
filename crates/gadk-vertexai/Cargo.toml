@@ -14,7 +14,7 @@ workspace = true
 [features]
 # Test hooks: the `testutil` module's strict replay server (`ReplayServer`) and stateful Agent
 # Engine fake (`FakeAgentEngine`), both on gadk-model's 127.0.0.1 fake HTTP server.
-testutil = ["gadk-model/test-util", "dep:parking_lot", "dep:url"]
+testutil = ["gadk-model/test-util", "dep:url"]
 
 [dependencies]
 gadk-session = { workspace = true }
@@ -24,6 +24,7 @@ gadk-model = { workspace = true, features = ["gcp-auth"] }
 gadk-platform = { workspace = true }
 gadk-tools = { workspace = true }
 gadk-agent = { workspace = true }
+gadk-artifact = { workspace = true }
 google-cloud-auth = { workspace = true }
 http = { workspace = true }
 bytes = { workspace = true }
@@ -36,7 +37,7 @@ rand = { workspace = true }
 futures = { workspace = true }
 async-trait = { workspace = true }
 tokio = { workspace = true }
-parking_lot = { workspace = true, optional = true }
+parking_lot = { workspace = true }
 url = { workspace = true, optional = true }
 
 [dev-dependencies]
