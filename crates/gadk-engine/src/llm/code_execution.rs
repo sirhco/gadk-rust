@@ -27,29 +27,6 @@ pub(crate) fn uses_code_execution(req: &LlmRequest) -> bool {
         .is_some_and(|c| c.tools.iter().any(|t| t.code_execution.is_some()))
 }
 
-/// The file extension for `mime`, compared case-insensitively without `;` parameters; `bin` for
-/// any other type.
-fn extension(mime: &str) -> &'static str {
-    let essence = mime
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase();
-    match essence.as_str() {
-        "image/png" => "png",
-        "image/jpeg" => "jpg",
-        "image/gif" => "gif",
-        "image/webp" => "webp",
-        "image/svg+xml" => "svg",
-        "text/csv" => "csv",
-        "text/plain" => "txt",
-        "application/json" => "json",
-        "application/pdf" => "pdf",
-        _ => "bin",
-    }
-}
-
 /// Saves the files a code-executing model response carries. For a final (not partial) response to
 /// a request with code execution, and only when `artifacts` is available, every part with
 /// `inline_data` is saved as `code_execution_<event_id>_<n>.<ext>` and replaced by the text
@@ -74,7 +51,7 @@ pub(crate) async fn save_code_execution_files(
         };
         let name = format!(
             "code_execution_{event_id}_{n}.{}",
-            extension(&blob.mime_type)
+            gadk_artifact::file_extension(&blob.mime_type)
         );
         n += 1;
         artifacts
@@ -107,28 +84,7 @@ mod tests {
     use gadk_genai::{GenerateContentConfig, Tool, ToolCodeExecution};
     use gadk_model::LlmRequest;
 
-    use super::{extension, uses_code_execution};
-
-    #[test]
-    fn extension_follows_the_mime_type() {
-        let cases = [
-            ("image/png", "png"),
-            ("IMAGE/PNG", "png"),
-            ("image/jpeg", "jpg"),
-            ("image/gif", "gif"),
-            ("image/webp", "webp"),
-            ("image/svg+xml", "svg"),
-            ("text/csv", "csv"),
-            ("text/plain; charset=utf-8", "txt"),
-            ("application/json", "json"),
-            ("application/pdf", "pdf"),
-            ("application/x-thing", "bin"),
-            ("", "bin"),
-        ];
-        for (mime, want) in cases {
-            assert_eq!(extension(mime), want, "{mime}");
-        }
-    }
+    use super::uses_code_execution;
 
     #[test]
     fn code_execution_is_read_from_the_request_tools() {

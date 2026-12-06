@@ -79,12 +79,101 @@ fn percent_escape(s: &str, also_keep: impl Fn(u8) -> bool) -> String {
     out
 }
 
+/// MIME type and file extension pairs for files that code execution produces.
+const MIME_EXTENSIONS: [(&str, &str); 9] = [
+    ("image/png", "png"),
+    ("image/jpeg", "jpg"),
+    ("image/gif", "gif"),
+    ("image/webp", "webp"),
+    ("image/svg+xml", "svg"),
+    ("text/csv", "csv"),
+    ("text/plain", "txt"),
+    ("application/json", "json"),
+    ("application/pdf", "pdf"),
+];
+
+/// The file extension for `mime`, compared case-insensitively without `;` parameters; `bin` for
+/// any other type.
+pub fn file_extension(mime: &str) -> &'static str {
+    let essence = mime
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    MIME_EXTENSIONS
+        .iter()
+        .find(|(m, _)| *m == essence)
+        .map_or("bin", |(_, ext)| *ext)
+}
+
+/// The MIME type for a file name's extension (after the last `.`, case-insensitive; `jpeg` is
+/// also `image/jpeg`); `application/octet-stream` for any other name.
+pub fn mime_type_for_file_name(name: &str) -> &'static str {
+    let Some((_, ext)) = name.rsplit_once('.') else {
+        return "application/octet-stream";
+    };
+    let ext = ext.to_ascii_lowercase();
+    if ext == "jpeg" {
+        return "image/jpeg";
+    }
+    MIME_EXTENSIONS
+        .iter()
+        .find(|(_, e)| *e == ext)
+        .map_or("application/octet-stream", |(m, _)| *m)
+}
+
 #[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn file_extension_follows_the_mime_type() {
+        let cases = [
+            ("image/png", "png"),
+            ("IMAGE/PNG", "png"),
+            ("image/jpeg", "jpg"),
+            ("image/gif", "gif"),
+            ("image/webp", "webp"),
+            ("image/svg+xml", "svg"),
+            ("text/csv", "csv"),
+            ("text/plain; charset=utf-8", "txt"),
+            ("application/json", "json"),
+            ("application/pdf", "pdf"),
+            ("application/x-thing", "bin"),
+            ("", "bin"),
+        ];
+        for (mime, want) in cases {
+            assert_eq!(super::file_extension(mime), want, "{mime}");
+        }
+    }
+
+    #[test]
+    fn mime_type_follows_the_file_name() {
+        let cases = [
+            ("dot.png", "image/png"),
+            ("A.PNG", "image/png"),
+            ("p.jpg", "image/jpeg"),
+            ("p.jpeg", "image/jpeg"),
+            ("g.gif", "image/gif"),
+            ("w.webp", "image/webp"),
+            ("v.svg", "image/svg+xml"),
+            ("t.csv", "text/csv"),
+            ("out.txt", "text/plain"),
+            ("d.json", "application/json"),
+            ("r.pdf", "application/pdf"),
+            ("archive.tar.gz", "application/octet-stream"),
+            ("noext", "application/octet-stream"),
+            ("data.bin", "application/octet-stream"),
+            ("", "application/octet-stream"),
+        ];
+        for (name, want) in cases {
+            assert_eq!(super::mime_type_for_file_name(name), want, "{name}");
+        }
+    }
 
     #[test]
     fn validation_failed_prefixes_invalid_requests_only() {
