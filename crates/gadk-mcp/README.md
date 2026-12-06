@@ -60,21 +60,21 @@ toolset.close().await?;
 ## Per-user consent
 
 With `auth` set to a provider that asks the end user for consent (such as
-`gadk_auth::OAuth2UserProvider`), a user who has not granted access yet gets one tool instead
-of the server's tools: `<prefix>_authorize` (`mcp_authorize` without a prefix). When the model
-calls it, the user is asked through `adk_request_credential` (the launcher's console prints the
-consent URL), and after the answer the tool returns `{"status": "authorized", …}`. If the listing still needs consent after the
-user's answer, the authorize tool returns `{"status": "consent_failed", …}`
+`gadk_auth::OAuth2UserProvider`), a user who has not granted access yet gets one tool instead of the
+server's tools: `<prefix>_authorize` (`mcp_authorize` without a prefix). When the model calls it,
+the user is asked through `adk_request_credential` (the launcher's console prints the consent URL),
+and after the answer the tool returns `{"status": "authorized", …}`. If the listing still needs
+consent after the user's answer, the authorize tool returns `{"status": "consent_failed", …}`
 (`gadk_auth::consent::consent_failed_result`) instead of an error, so the model tells the user
-rather than asking again. The server's
-tools are listed from the next step on. `tool_filter` does not apply to the authorize tool.
+rather than asking again. The server's tools are listed from the next step on. `tool_filter` does
+not apply to the authorize tool.
 
 A tool call whose credential needs consent again (for example a revoked refresh token) returns
-`{"status": "authorization_required", "message": "Access to this server is needed
-again. Call <authorize> to ask the user, then retry. If <authorize> is not available, tell the
-user the server refused access and do not retry."}`, and the next step offers the authorize tool
-when its listing needs consent too. Consent that surfaces only inside an HTTP request, rather than when the credential is
-resolved before it, fails the call as an ordinary error.
+`{"status": "authorization_required", "message": "Access to this server is needed again. Call
+<authorize> to ask the user, then retry. If <authorize> is not available, tell the user the server
+refused access and do not retry."}`, and the next step offers the authorize tool when its listing
+needs consent too. Consent that surfaces only inside an HTTP request, rather than when the
+credential is resolved before it, fails the call as an ordinary error.
 
 Set `prefix` when an agent has more than one MCP toolset with `auth`, so their authorize tools
 have different names. Without distinct prefixes, two such toolsets that both need consent fail

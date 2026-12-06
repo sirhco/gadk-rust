@@ -160,7 +160,8 @@ impl RestApiTool {
 
     /// Sends `parts`. On a consent error from the credential provider it asks
     /// `gadk_auth::consent::handle`: on `Retry` it builds the request again from `args` and sends
-    /// it once more (a consent error then gives the `consent_failed` result); on `Requested` (or any later step) it returns the pending result.
+    /// it once more (a consent error then gives the `consent_failed` result); on `Requested` (or any
+    /// later step) it returns the pending result.
     async fn call(
         &self,
         ctx: &Context,
