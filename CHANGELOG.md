@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.48] - 2026-12-06
+
 ### Added
 
 - Code execution in a Vertex AI Agent Engine sandbox.
@@ -1487,7 +1489,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.47...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.48...HEAD
+[0.5.48]: https://github.com/sirhco/gadk-rust/compare/v0.5.47...v0.5.48
 [0.5.47]: https://github.com/sirhco/gadk-rust/compare/v0.5.46...v0.5.47
 [0.5.46]: https://github.com/sirhco/gadk-rust/compare/v0.5.45...v0.5.46
 [0.5.45]: https://github.com/sirhco/gadk-rust/compare/v0.5.44...v0.5.45
