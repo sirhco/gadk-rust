@@ -51,11 +51,13 @@ const NAME: &str = "execute_code";
 pub enum SandboxTarget {
     /// One existing sandbox (`projects/*/locations/*/reasoningEngines/*/sandboxEnvironments/*`)
     /// shared by every session. It is never created or replaced.
+    #[non_exhaustive]
     Sandbox(String),
     /// A sandbox per session, created under the reasoning engine `engine`
     /// (`projects/*/locations/*/reasoningEngines/*`) from `spec` on the session's first call.
     /// Its name is kept in the session state under [`SANDBOX_STATE_KEY`], and an expired or
     /// deleted sandbox is replaced by a new one.
+    #[non_exhaustive]
     Engine {
         /// The reasoning engine resource name.
         engine: String,
@@ -92,6 +94,11 @@ impl SandboxTarget {
 ///
 /// With [`SandboxTarget::Engine`] each session gets its own sandbox, created on its first call
 /// (concurrent first calls of one session create one sandbox) and recreated when it has expired.
+/// The one-sandbox-per-session guarantee holds for calls through one tool instance in one
+/// process: separate tool instances, processes, or concurrent invocations that each load their
+/// own copy of the session may create more than one. If a call is cancelled or `create` hits
+/// the [operation timeout](SandboxOptions::operation_timeout), the sandbox may still be created
+/// server-side without its name being stored, and lives until its TTL.
 /// With [`SandboxTarget::Sandbox`] every call runs in that one sandbox.
 pub struct SandboxCodeExecution {
     client: Arc<SandboxClient>,
@@ -224,7 +231,7 @@ impl SandboxCodeExecution {
         let Some(vertex) = err.downcast_ref::<VertexError>() else {
             return Ok(false);
         };
-        if vertex.status == 404 {
+        if vertex.is_not_found() {
             return Ok(true);
         }
         if vertex.code.as_deref() != Some("FAILED_PRECONDITION") {
@@ -234,12 +241,12 @@ impl SandboxCodeExecution {
             Ok(sandbox) => Ok(!sandbox.state.is_usable()),
             Err(e)
                 if e.downcast_ref::<VertexError>()
-                    .is_some_and(|v| v.status == 404) =>
+                    .is_some_and(VertexError::is_not_found) =>
             {
                 Ok(true)
             }
             Err(e) => Err(ToolError::Execution(
-                format!("sandbox get failed: {e}").into(),
+                format!("sandbox execute failed: {err}; sandbox get failed: {e}").into(),
             )),
         }
     }

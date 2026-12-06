@@ -54,7 +54,8 @@ pub struct SandboxOptions {
     pub http_client: Option<Arc<dyn HttpClient>>,
     /// Where `GOOGLE_APPLICATION_CREDENTIALS` is read; `None` = the process environment.
     pub env: Option<Arc<dyn EnvProvider>>,
-    /// How long `create` and `delete` wait for their operation; `None` = 600 s.
+    /// How long `create` and `delete` wait for their operation; `None` = 600 s. A `create` that
+    /// times out may still create the sandbox server-side, which then lives until its TTL.
     pub operation_timeout: Option<Duration>,
 }
 
@@ -207,7 +208,7 @@ impl SandboxSpec {
         self
     }
 
-    /// Sets [`ttl`](Self::ttl).
+    /// Sets [`ttl`](Self::ttl). The TTL is sent in whole seconds (rounded down).
     #[must_use]
     pub fn with_ttl(mut self, ttl: Duration) -> Self {
         self.ttl = Some(ttl);
@@ -522,8 +523,11 @@ impl SandboxClient {
     /// # Errors
     ///
     /// A [`VertexError`](crate::VertexError) for a non-2xx status or a failed operation, the
-    /// transport error, `sandbox operation timed out after {n} s`, or
-    /// `operation finished without a response`.
+    /// transport error, `sandbox operation timed out after {n} s`,
+    /// `operation finished without a response`, or `operation response has no sandbox name`.
+    ///
+    /// When the call is cancelled or times out, the sandbox may still be created server-side;
+    /// the caller never learns its name, and it lives until its TTL.
     pub async fn create(&self, engine: &str, spec: &SandboxSpec) -> Result<Sandbox, BoxError> {
         let op = self
             .client
@@ -541,6 +545,9 @@ impl SandboxClient {
             .filter(|r| r.is_object())
             .ok_or("operation finished without a response")?;
         let mut sandbox = Sandbox::from_json(response);
+        if sandbox.name.is_empty() {
+            return Err("operation response has no sandbox name".into());
+        }
         sandbox.state = SandboxState::Running;
         Ok(sandbox)
     }

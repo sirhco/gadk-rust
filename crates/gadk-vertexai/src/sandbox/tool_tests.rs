@@ -155,6 +155,51 @@ fn declaration_and_description() {
     assert_eq!(js.declaration().unwrap().description, js.description());
 }
 
+/// Runs one call with a fresh session and asserts the tool describes JavaScript and creates a
+/// `LANGUAGE_JAVASCRIPT` sandbox.
+async fn assert_creates_javascript(client: &ScriptedClient, tool: &SandboxCodeExecution) {
+    assert!(
+        tool.description().contains("JavaScript"),
+        "{}",
+        tool.description()
+    );
+    assert!(
+        !tool.description().contains("Python"),
+        "{}",
+        tool.description()
+    );
+    run(tool, &tool_ctx(), json!({"code": "console.log(1)"}))
+        .await
+        .unwrap();
+    let requests = client.requests();
+    let create = requests.iter().find(|r| is_create(r)).unwrap();
+    assert_eq!(
+        create.json()["spec"]["codeExecutionEnvironment"]["codeLanguage"],
+        json!("LANGUAGE_JAVASCRIPT")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn javascript_engine_spec_creates_javascript_sandboxes() {
+    let client = ScriptedClient::sequence(vec![create_op(), done_op(SB1), exec_ok("1\n")]);
+    let tool = SandboxCodeExecution::new(
+        SandboxTarget::engine(
+            ENGINE,
+            SandboxSpec::new().with_language(SandboxLanguage::JavaScript),
+        ),
+        opts(&client),
+    )
+    .unwrap();
+    assert_creates_javascript(&client, &tool).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_language_javascript_on_engine_creates_javascript_sandboxes() {
+    let client = ScriptedClient::sequence(vec![create_op(), done_op(SB1), exec_ok("1\n")]);
+    let tool = engine_tool(&client).with_language(SandboxLanguage::JavaScript);
+    assert_creates_javascript(&client, &tool).await;
+}
+
 #[test]
 fn malformed_name_is_rejected() {
     let client = ScriptedClient::json("{}");
@@ -360,7 +405,10 @@ async fn failed_precondition_with_get_failure_is_an_error() {
     let ctx = tool_ctx();
     ctx.state().set(SANDBOX_STATE_KEY, json!(SB1)).unwrap();
     let text = execution_text(run(&tool, &ctx, json!({"code": "1"})).await);
-    assert!(text.starts_with("sandbox get failed: "), "{text}");
+    assert!(text.starts_with("sandbox execute failed: "), "{text}");
+    assert!(text.contains("Precondition check failed."), "{text}");
+    assert!(text.contains("; sandbox get failed: "), "{text}");
+    assert!(text.contains("Permission denied."), "{text}");
     assert_eq!(creates(&client), 0);
 }
 

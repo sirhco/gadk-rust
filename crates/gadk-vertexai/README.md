@@ -162,7 +162,10 @@ let tool = SandboxCodeExecution::new(
 
 With `SandboxTarget::engine` the first call in a session creates a sandbox (this can take a few
 minutes the first time) and stores its name in the session state under `code_execution_sandbox`.
-Later calls in the session reuse it, and it is re-created once if it has expired.
+Later calls in the session reuse it, and it is re-created once if it has expired. The
+one-sandbox-per-session guarantee holds for calls through one tool instance in one process:
+separate tool instances, processes, or concurrent invocations that each load their own copy of
+the session may create more than one.
 `SandboxTarget::sandbox` uses an existing sandbox instead. See the `sandbox_code_execution`
 example in the `gadk` crate.
 
@@ -181,7 +184,9 @@ Failures the model can correct come back as `{"error", "error_code"}`:
 | `NO_ARTIFACT_SERVICE` | Input files were requested but the runner has no artifact service. |
 
 **Cost.** A sandbox lives until its TTL (by default set by the service, about 1 hour), and each
-execution resets it. To stop one early, call `SandboxClient::delete`.
+execution resets it. To stop one early, call `SandboxClient::delete`. If a call is cancelled or
+`create` hits the operation timeout (`SandboxOptions::operation_timeout`), the sandbox may still be
+created server-side without its name being stored, and lives until its TTL.
 
 **Regions.** Use an Agent Engine in a region where Agent Engine code execution is available, such
 as `us-central1`.

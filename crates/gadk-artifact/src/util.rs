@@ -79,7 +79,7 @@ fn percent_escape(s: &str, also_keep: impl Fn(u8) -> bool) -> String {
     out
 }
 
-/// MIME type and file extension pairs for files that code execution produces.
+/// MIME type and file extension pairs for common file types.
 const MIME_EXTENSIONS: [(&str, &str); 9] = [
     ("image/png", "png"),
     ("image/jpeg", "jpg"),

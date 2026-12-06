@@ -141,6 +141,20 @@ async fn create_without_a_response_fails() {
 }
 
 #[tokio::test]
+async fn create_without_a_name_is_an_error() {
+    for response in [json!({}), json!({"name": ""}), json!({"name": 1})] {
+        let server =
+            FakeServer::json(json!({"name": OP, "done": true, "response": response}).to_string());
+        let client = fake_client(&server);
+        let err = client
+            .create(ENGINE, &SandboxSpec::new())
+            .await
+            .unwrap_err();
+        assert_eq!(err.to_string(), "operation response has no sandbox name");
+    }
+}
+
+#[tokio::test]
 async fn get_reads_numeric_and_string_states() {
     let server = FakeServer::sequence(vec![
         FakeResponse::json(
