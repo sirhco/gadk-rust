@@ -115,6 +115,10 @@ impl ScriptedLiveLlm {
     /// up) fail with a non-resumable error whose text is `message`. `message` must not contain a
     /// text that marks an error resumable ("EOF", "broken pipe", "connection reset", "GoAway").
     pub fn fail_connections(&self, message: &str) {
+        debug_assert!(
+            !LiveConnError::new(LiveConnErrorKind::Other, message).is_resumable(),
+            "fail_connections needs a non-resumable message, got {message:?}"
+        );
         *self.state.recv_error.lock() = Some(message.to_owned());
         self.state.close_notify.notify_waiters();
     }
@@ -284,6 +288,13 @@ pub fn go_live_test_llm(responses: Vec<LlmResponse>) -> Arc<ScriptedLiveLlm> {
 mod tests {
     use super::*;
     use crate::llm::live::test_server::{FakeConn, FakeLiveServer, serve};
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "fail_connections needs a non-resumable message")]
+    fn fail_connections_rejects_a_resumable_message() {
+        go_live_test_llm(Vec::new()).fail_connections("connection reset");
+    }
 
     /// What the real Gemini live client decodes from Go's fake Live server messages (the exact
     /// strings the agentanalytics live tests send) equals what the helpers script.

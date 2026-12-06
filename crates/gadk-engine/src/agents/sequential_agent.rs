@@ -29,6 +29,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::agents::graph_resume::graph_resume_indexes;
+use crate::llm::live::session::{eof, is_end_of_input};
 use crate::llm::state::reveal;
 use crate::runner::wrap;
 use crate::tool::{FunctionTool, FunctionToolConfig};
@@ -218,17 +219,9 @@ impl Default for SequentialLiveSession {
     }
 }
 
-/// The end-of-run error of a sequential live session.
+/// The end-of-run error of a sequential live session: the shared end-of-input error.
 fn ended() -> AgentError {
-    AgentError::other("EOF")
-}
-
-/// Whether `e` is the end-of-input error a sub-session refuses with once it stopped taking input:
-/// `AgentError::other("EOF")`, as the live flow's session builds it (`eof()` in
-/// `llm/live/session.rs`, returned after close and after the `task_completed` hand-over) and as a
-/// finished sequential session does ([`ended`]). Only this refusal waits for a hand-over.
-fn is_end_of_input(e: &AgentError) -> bool {
-    matches!(e, AgentError::Other(_)) && e.to_string() == "EOF"
+    eof()
 }
 
 /// What `send` does next, decided under the lock.
@@ -617,7 +610,7 @@ mod tests {
     impl LiveSession for FakeSub {
         async fn send(&self, req: LiveRequest) -> Result<(), AgentError> {
             if self.ended.is_cancelled() {
-                return Err(AgentError::other("EOF"));
+                return Err(eof());
             }
             let t = req
                 .content

@@ -892,7 +892,17 @@ mod tests {
         // "second" is queued; the busy sender cannot take it.
         let s2 = sess.clone();
         let second = tokio::spawn(async move { s2.send(text_req("second")).await });
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        let live = sess
+            .as_any()
+            .downcast_ref::<LiveSessionImpl>()
+            .expect("the live flow's session");
+        tokio::time::timeout(DRAIN_TIMEOUT, async {
+            while live.queued_inputs() < 1 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the second request was never queued");
         assert!(!second.is_finished(), "the second request was taken");
         llm.fail_connections("scripted connection failed");
         let err = tokio::time::timeout(DRAIN_TIMEOUT, second)
@@ -927,7 +937,7 @@ mod tests {
     /// grace window fails with `EOF` and never reaches the connection.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn task_completed_stops_taking_input_before_the_grace_wait() {
-        let llm = go_live_test_llm(vec![tool_call(&[("call_1", "task_completed")])]);
+        let llm = go_live_test_llm(vec![tool_call(&[("call_1", TASK_COMPLETED)])]);
         let flow = Arc::new(Flow {
             model: Some(llm.clone() as Arc<dyn Llm>),
             request_processors: vec![live_config_processor as RequestProcessor],
@@ -946,7 +956,7 @@ mod tests {
                 c.parts.iter().any(|p| {
                     p.function_response
                         .as_ref()
-                        .is_some_and(|fr| fr.name == "task_completed")
+                        .is_some_and(|fr| fr.name == TASK_COMPLETED)
                 })
             });
             if is_response {
