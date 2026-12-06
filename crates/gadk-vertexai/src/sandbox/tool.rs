@@ -323,8 +323,13 @@ impl Tool for SandboxCodeExecution {
 
 #[async_trait]
 impl RunnableTool for SandboxCodeExecution {
-    /// Runs `args.code` and returns `{"stdout", "stderr", "exit_status", "files"}`, or an
-    /// `INVALID_ARGUMENTS` error result for malformed arguments.
+    /// Runs `args.code` and returns `{"stdout", "stderr", "exit_status", "files"}`. `files` lists
+    /// the artifact names of the files the code wrote; when files were written and there is no
+    /// artifact service, the result has `files_not_saved` (the sandbox file names) instead of
+    /// saving them. Failures the model can correct come back as `{"error", "error_code"}`
+    /// results: `INVALID_ARGUMENTS` for malformed arguments, `INPUT_FILE_NOT_FOUND` when an
+    /// input file is not an artifact, and `NO_ARTIFACT_SERVICE` when input files are requested
+    /// without an artifact service.
     async fn run(&self, ctx: Context, args: Value) -> Result<Map<String, Value>, ToolError> {
         let Some(code) = args.get("code").and_then(Value::as_str) else {
             return Ok(error_result(

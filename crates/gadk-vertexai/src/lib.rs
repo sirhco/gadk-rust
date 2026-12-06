@@ -22,7 +22,8 @@
 //! session as a file of a Vertex AI RAG Engine corpus and searches it with RAG retrieval;
 //! [`reasoning_engine::ReasoningEngineClient`] creates and updates the engine itself (the calls
 //! a deploy makes for an Agent Engine); [`sandbox::SandboxClient`] runs code in an Agent
-//! Engine code-execution sandbox; [`example_store::new_provider`] builds a
+//! Engine code-execution sandbox and [`sandbox::SandboxCodeExecution`] is the `execute_code` tool
+//! built on it; [`example_store::new_provider`] builds a
 //! `gadk_tools::example::Provider` that searches a Vertex AI Example Store for few-shot
 //! examples. The Agent Engine services speak the Vertex AI `v1beta1` REST API (the RAG memory
 //! service the RAG Engine `v1` API) through gadk's own REST transport, with the resource names,

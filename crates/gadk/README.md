@@ -72,7 +72,7 @@ Always present: `agent`, `artifact`, `auth`, `compaction`, `engine`, `genai`, `m
 | `database` | | Relational-database sessions: sqlite, or PostgreSQL (`gadk::session_database`) |
 | `session-firestore` | | Sessions in Google Cloud Firestore (`gadk::session_firestore`) |
 | `gcs` | | Artifacts in Google Cloud Storage (`gadk::artifact_gcs`) |
-| `vertexai` | | Sessions and memory in Vertex AI Agent Engine (`gadk::vertexai`) |
+| `vertexai` | | Sessions and memory in Vertex AI Agent Engine, and a code-execution sandbox tool (`gadk::vertexai`) |
 | `memory-bigquery` | | Long-term memory in BigQuery, searched with embeddings and `VECTOR_SEARCH` (`gadk::memory_bigquery`) |
 | `prompts` | | Versioned, labelled prompt registry (`gadk::prompts`) |
 | `prompts-firestore` | | The prompt registry's Firestore store (`gadk::prompts_firestore`); enables `prompts` |
