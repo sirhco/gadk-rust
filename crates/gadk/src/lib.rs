@@ -150,8 +150,9 @@ pub use gadk_telemetry as telemetry;
 /// the example tool, tool search, the skills toolset and the `toolauth` wire model (re-export of
 /// `gadk-tools`).
 pub use gadk_tools as tools;
-/// Sessions and memory in a Vertex AI Agent Engine and an example provider backed by a Vertex AI
-/// Example Store (feature `vertexai`, not on by default; re-export of `gadk-vertexai`).
+/// Sessions and memory in a Vertex AI Agent Engine, a code-execution sandbox tool, and an example
+/// provider backed by a Vertex AI Example Store (feature `vertexai`, not on by default;
+/// re-export of `gadk-vertexai`).
 #[cfg(feature = "vertexai")]
 pub use gadk_vertexai as vertexai;
 

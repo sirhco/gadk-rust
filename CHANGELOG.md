@@ -7,6 +7,18 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- Code execution in a Vertex AI Agent Engine sandbox.
+  - `gadk-vertexai`: `sandbox::SandboxCodeExecution`, the `execute_code` tool, runs
+    model-written Python or JavaScript in an Agent Engine code-execution sandbox. With a
+    reasoning engine it creates one sandbox per session (its name is kept in the session state
+    key `code_execution_sandbox`) and re-creates it once if it has expired. Input files come
+    from artifacts and output files are saved as artifacts. `sandbox::SandboxClient` creates,
+    gets, runs code in and deletes sandboxes.
+  - `gadk-artifact`: `file_extension` and `mime_type_for_file_name`.
+  - New example `sandbox_code_execution`: an agent that runs its code in a sandbox.
+
 ## [0.5.47] - 2026-12-05
 
 ### Fixed

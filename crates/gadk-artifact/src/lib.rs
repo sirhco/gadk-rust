@@ -32,3 +32,4 @@ pub use service::{
     GetArtifactVersionResponse, ListRequest, ListResponse, LoadRequest, LoadResponse, SaveRequest,
     SaveResponse, VersionsRequest, VersionsResponse,
 };
+pub use util::{file_extension, mime_type_for_file_name};

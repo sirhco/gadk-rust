@@ -78,7 +78,7 @@ The `gadk` crate re-exports the member crates as modules (`gadk::agent`, `gadk::
 | `database` | | Relational-database sessions: sqlite, or PostgreSQL (`gadk::session_database`) |
 | `session-firestore` | | Sessions in Google Cloud Firestore (`gadk::session_firestore`) |
 | `gcs` | | Artifacts in Google Cloud Storage (`gadk::artifact_gcs`) |
-| `vertexai` | | Sessions and memory in Vertex AI Agent Engine (`gadk::vertexai`) |
+| `vertexai` | | Sessions and memory in Vertex AI Agent Engine, and a code-execution sandbox tool (`gadk::vertexai`) |
 | `memory-bigquery` | | Long-term memory in BigQuery, searched with embeddings and `VECTOR_SEARCH` (`gadk::memory_bigquery`) |
 | `server` | | ADK REST API server with authn/authz (`gadk::server`) |
 | `a2a` | | Agent2Agent protocol: serve agents and call remote agents (`gadk::a2a`) |

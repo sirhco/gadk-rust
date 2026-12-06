@@ -142,6 +142,55 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/js
 curl -H "Authorization: Bearer $TOKEN" "$BASE/ragEngineConfig"
 ```
 
+## Code execution sandbox
+
+`sandbox::SandboxCodeExecution` is an `execute_code` tool that runs model-written Python or
+JavaScript in a Vertex AI Agent Engine code-execution sandbox.
+
+```rust,ignore
+use std::time::Duration;
+use gadk_vertexai::sandbox::{SandboxCodeExecution, SandboxOptions, SandboxSpec, SandboxTarget};
+
+let tool = SandboxCodeExecution::new(
+    SandboxTarget::engine(
+        "projects/my-project/locations/us-central1/reasoningEngines/123",
+        SandboxSpec::new().with_ttl(Duration::from_secs(3600)),
+    ),
+    SandboxOptions::default(),
+)?;
+```
+
+With `SandboxTarget::engine` the first call in a session creates a sandbox (this can take a few
+minutes the first time) and stores its name in the session state under `code_execution_sandbox`.
+Later calls in the session reuse it, and it is re-created once if it has expired. The
+one-sandbox-per-session guarantee holds for calls through one tool instance in one process:
+separate tool instances, processes, or concurrent invocations that each load their own copy of
+the session may create more than one.
+`SandboxTarget::sandbox` uses an existing sandbox instead. See the `sandbox_code_execution`
+example in the `gadk` crate.
+
+The result is `{"stdout", "stderr", "exit_status", "files"}`. `exit_status` appears when the
+sandbox reports one. `files` lists the artifact names of the files the code wrote. When files
+were written and the runner has no artifact service, the result has `files_not_saved` (the
+sandbox file names) instead. Input files named by the model are read from artifacts and placed
+in the working directory. Output artifacts are named `code_execution_<function_call_id>_<n>.<ext>`.
+
+Failures the model can correct come back as `{"error", "error_code"}`:
+
+| `error_code` | Meaning |
+|---|---|
+| `INVALID_ARGUMENTS` | The arguments are missing `code` or are malformed. |
+| `INPUT_FILE_NOT_FOUND` | An input file is not an artifact of the session. |
+| `NO_ARTIFACT_SERVICE` | Input files were requested but the runner has no artifact service. |
+
+**Cost.** A sandbox lives until its TTL (by default set by the service, about 1 hour), and each
+execution resets it. To stop one early, call `SandboxClient::delete`. If a call is cancelled or
+`create` hits the operation timeout (`SandboxOptions::operation_timeout`), the sandbox may still be
+created server-side without its name being stored, and lives until its TTL.
+
+**Regions.** Use an Agent Engine in a region where Agent Engine code execution is available, such
+as `us-central1`.
+
 ## Notes
 
 - `VertexAiSessionServiceConfig::reasoning_engine` may be `None`: the engine is then taken from

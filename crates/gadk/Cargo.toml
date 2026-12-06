@@ -215,6 +215,10 @@ name = "code_execution"
 required-features = ["gemini", "launcher"]
 
 [[example]]
+name = "sandbox_code_execution"
+required-features = ["vertexai", "gemini", "launcher"]
+
+[[example]]
 name = "planner"
 required-features = ["gemini", "launcher"]
 
