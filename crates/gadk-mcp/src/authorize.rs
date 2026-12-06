@@ -114,7 +114,8 @@ impl Tool for McpAuthorizeTool {
 impl RunnableTool for McpAuthorizeTool {
     /// Lists the server's tools for the caller. When that needs consent, `consent::handle`
     /// either records the request (pending result) or completes the user's answer, after which
-    /// the listing is tried once more.
+    /// the listing is tried once more. When the listing after that still needs consent, the
+    /// result is `consent_failed` (`gadk_auth::consent::consent_failed_result`).
     async fn run(&self, ctx: Context, _args: Value) -> Result<Map<String, Value>, ToolError> {
         let cx = CallContext::from(&ctx);
         let err = match self.client.list_tools(&cx).await {
@@ -127,6 +128,10 @@ impl RunnableTool for McpAuthorizeTool {
         match gadk_auth::consent::handle(&ctx, self.auth.as_ref(), &consent).await {
             Ok(ConsentStep::Retry) => match self.client.list_tools(&cx).await {
                 Ok(_) => Ok(authorized()),
+                // Granted, yet the server still asks: tell the model instead of looping.
+                Err(err) if find_consent(&err).is_some() => {
+                    Ok(gadk_auth::consent::consent_failed_result())
+                }
                 Err(err) => Err(Self::execution(err)),
             },
             Ok(_) => Ok(gadk_auth::consent::pending_result()),

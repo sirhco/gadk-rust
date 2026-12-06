@@ -160,7 +160,7 @@ impl RestApiTool {
 
     /// Sends `parts`. On a consent error from the credential provider it asks
     /// `gadk_auth::consent::handle`: on `Retry` it builds the request again from `args` and sends
-    /// it once more; on `Requested` (or any later step) it returns the pending result.
+    /// it once more (a consent error then gives the `consent_failed` result); on `Requested` (or any later step) it returns the pending result.
     async fn call(
         &self,
         ctx: &Context,
@@ -183,9 +183,14 @@ impl RestApiTool {
                     self.shared.query_api_key.as_ref(),
                     args,
                 )?;
-                self.exchange(ctx, parts)
-                    .await
-                    .map_err(|err| ToolError::Execution(Box::new(err)))
+                match self.exchange(ctx, parts).await {
+                    Ok(result) => Ok(result),
+                    // Granted, yet the provider still asks: tell the model instead of looping.
+                    Err(err) if consent_error(&err).is_some() => {
+                        Ok(gadk_auth::consent::consent_failed_result())
+                    }
+                    Err(err) => Err(ToolError::Execution(Box::new(err))),
+                }
             }
             Ok(_) => Ok(gadk_auth::consent::pending_result()),
             Err(err) => Err(ToolError::Execution(Box::new(err))),

@@ -28,7 +28,7 @@ use gadk_auth::{
     AuthContext, ConsentRequiredError, ConsentResponse, Credential, CredentialProvider,
     OAuth2UserProvider,
 };
-use gadk_openapi::{Error, OpenApiConfig, OpenApiSpec, OpenApiToolset, RequireConfirmation};
+use gadk_openapi::{OpenApiConfig, OpenApiSpec, OpenApiToolset, RequireConfirmation};
 use gadk_session::state_util::check_requested_auth_configs;
 use serde_json::{Map, Value, json};
 
@@ -225,7 +225,7 @@ impl CredentialProvider for NoCompletion {
 }
 
 #[tokio::test]
-async fn a_second_consent_error_after_the_retry_is_a_tool_error() {
+async fn a_second_consent_error_after_the_retry_is_a_consent_failed_result() {
     let api = bearer_api().await;
     let provider = Arc::new(AlwaysConsent::default());
     let tool = get_item(api.url(), provider.clone()).await;
@@ -236,19 +236,8 @@ async fn a_second_consent_error_after_the_retry_is_a_tool_error() {
             json!({"authType": "oauth2", "oauth2": {"authCode": "c", "state": "st-1"}}),
         )
         .unwrap();
-    let err = run(&tool, ctx).await.unwrap_err();
-    match &err {
-        ToolError::Execution(source) => assert!(
-            matches!(source.downcast_ref::<Error>(), Some(Error::Request { .. })),
-            "{err:?}"
-        ),
-        other => panic!("want ToolError::Execution, got {other:?}"),
-    }
-    assert!(
-        err.to_string()
-            .ends_with("auth: interactive consent required"),
-        "{err}"
-    );
+    let result = run(&tool, ctx).await.unwrap();
+    assert_eq!(result, gadk_auth::consent::consent_failed_result());
     assert_eq!(provider.completions.load(Ordering::SeqCst), 1);
     assert_eq!(api.calls(), 0);
 }

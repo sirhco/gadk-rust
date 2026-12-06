@@ -729,7 +729,7 @@ mod consent {
         assert_eq!(
             result,
             json!({"status": "authorization_required",
-                   "message": "Access to this server is needed again. Call mcp_authorize to ask the user, then retry."})
+                   "message": "Access to this server is needed again. Call mcp_authorize to ask the user, then retry. If mcp_authorize is not available, tell the user the server refused access and do not retry."})
         );
         // No credential request: consent goes through the authorize tool only.
         assert!(ctx.actions().requested_auth_configs.is_empty());
@@ -740,7 +740,7 @@ mod consent {
         let (result, _) = whoami_after_revoke("bq").await;
         assert_eq!(
             result["message"],
-            "Access to this server is needed again. Call bq_authorize to ask the user, then retry."
+            "Access to this server is needed again. Call bq_authorize to ask the user, then retry. If bq_authorize is not available, tell the user the server refused access and do not retry."
         );
     }
 }
