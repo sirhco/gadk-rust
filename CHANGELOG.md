@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.50] - 2026-12-07
+
 ### Added
 
 - `gadk-openapi`: `ConnectorToolset` and `ConnectorConfig`. They turn a Google Integration
@@ -18,11 +20,6 @@ the public API.
   - Writes and actions need confirmation by default.
   - Also new: `Error::Connector` and `DEFAULT_POLL_TIMEOUT`.
 - Example `integration_connectors`.
-
-### Changed
-
-- `gadk-openapi`: asking `ConnectorToolset` for an entity operation the entity does not support
-  fails with an error that lists the entity's supported operations.
 
 ## [0.5.49] - 2026-12-06
 
@@ -1530,7 +1527,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.49...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.50...HEAD
+[0.5.50]: https://github.com/sirhco/gadk-rust/compare/v0.5.49...v0.5.50
 [0.5.49]: https://github.com/sirhco/gadk-rust/compare/v0.5.48...v0.5.49
 [0.5.48]: https://github.com/sirhco/gadk-rust/compare/v0.5.47...v0.5.48
 [0.5.47]: https://github.com/sirhco/gadk-rust/compare/v0.5.46...v0.5.47
