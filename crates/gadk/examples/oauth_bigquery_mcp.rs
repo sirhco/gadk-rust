@@ -90,7 +90,9 @@ async fn main() -> anyhow::Result<()> {
              If bigquery_authorize is your only tool, call it first. If a tool result has status \
              authorization_required, call bigquery_authorize. If a result has status pending, tell \
              the user to finish granting access in the browser. If a result has status authorized, \
-             tell the user access is granted and to ask again."
+             tell the user access is granted and to ask again. If a result has status \
+             consent_failed, tell the user the server still refused access and do not call \
+             bigquery_authorize again."
         ),
         toolsets: vec![bigquery.clone()],
         ..Default::default()

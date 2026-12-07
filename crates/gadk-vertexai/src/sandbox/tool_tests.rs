@@ -537,6 +537,51 @@ fn artifact_ctx() -> Context {
         })
 }
 
+/// An [`Artifacts`] that lists `names` and fails or misbehaves on load and save.
+struct FaultyArtifacts {
+    names: Vec<String>,
+    /// `true`: load fails; `false`: load returns no part.
+    load_fails: bool,
+}
+
+#[async_trait]
+impl Artifacts for FaultyArtifacts {
+    async fn save(&self, _name: &str, _data: Part) -> Result<SaveResponse, AgentError> {
+        Err(AgentError::other("disk full"))
+    }
+
+    async fn list(&self) -> Result<ListResponse, AgentError> {
+        Ok(ListResponse {
+            file_names: self.names.clone(),
+        })
+    }
+
+    async fn load(&self, name: &str) -> Result<LoadResponse, AgentError> {
+        self.load_version(name, 0).await
+    }
+
+    async fn load_version(&self, _name: &str, _version: i64) -> Result<LoadResponse, AgentError> {
+        if self.load_fails {
+            Err(AgentError::other("store down"))
+        } else {
+            Ok(LoadResponse::default())
+        }
+    }
+}
+
+fn faulty_ctx(names: &[&str], load_fails: bool) -> Context {
+    Context::builder()
+        .artifacts(Arc::new(FaultyArtifacts {
+            names: names.iter().map(|n| (*n).to_owned()).collect(),
+            load_fails,
+        }))
+        .build()
+        .with_delta(ContextDelta {
+            function_call_id: Some("call-1".into()),
+            ..Default::default()
+        })
+}
+
 /// The recorded execute response: stdout/stderr plus `dot.png` and `out.txt`.
 fn exec_with_files() -> FakeResponse {
     FakeResponse::json(
@@ -665,4 +710,93 @@ async fn no_output_files_no_files_not_saved_key() {
     let tool = fixed_tool(&client);
     let result = run(&tool, &tool_ctx(), json!({"code": "1"})).await.unwrap();
     assert!(!result.contains_key("files_not_saved"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn input_artifact_load_error_is_a_tool_error() {
+    let client = ScriptedClient::json("{}");
+    let tool = fixed_tool(&client);
+    let ctx = faulty_ctx(&["in.txt"], true);
+    let text =
+        execution_text(run(&tool, &ctx, json!({"code": "1", "input_files": ["in.txt"]})).await);
+    assert!(
+        text.starts_with("failed to load input file in.txt: "),
+        "{text}"
+    );
+    assert_eq!(client.hits(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn input_artifact_without_data_is_a_tool_error() {
+    let client = ScriptedClient::json("{}");
+    let tool = fixed_tool(&client);
+    let ctx = faulty_ctx(&["in.txt"], false);
+    let text =
+        execution_text(run(&tool, &ctx, json!({"code": "1", "input_files": ["in.txt"]})).await);
+    assert_eq!(
+        text,
+        "failed to load input file in.txt: artifact has no data"
+    );
+    assert_eq!(client.hits(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn output_artifact_save_error_is_a_tool_error() {
+    let client = ScriptedClient::sequence(vec![exec_with_files()]);
+    let tool = fixed_tool(&client);
+    let ctx = faulty_ctx(&[], false);
+    let text = execution_text(run(&tool, &ctx, json!({"code": "1"})).await);
+    assert!(
+        text.starts_with("failed to save code execution artifact code_execution_call-1_0.png: "),
+        "{text}"
+    );
+}
+
+/// The stored sandbox is gone, but another call already stored a new one: that one is used and
+/// no sandbox is created.
+#[tokio::test(start_paused = true)]
+async fn recovery_uses_a_name_another_call_stored() {
+    let ctx = tool_ctx();
+    ctx.state().set(SANDBOX_STATE_KEY, json!(SB1)).unwrap();
+    let other_call = ctx.clone();
+    let client = ScriptedClient::new(move |r| {
+        if r.path == format!("/v1beta1/{SB1}:execute") {
+            // Another call replaced the sandbox while this execute was in flight.
+            other_call
+                .state()
+                .set(SANDBOX_STATE_KEY, json!(SB2))
+                .unwrap();
+            FakeResponse::json_status(404, NOT_FOUND)
+        } else {
+            exec_ok("y\n")
+        }
+    });
+    let tool = engine_tool(&client);
+    let result = run(&tool, &ctx, json!({"code": "1"})).await.unwrap();
+    assert_eq!(result["stdout"], json!("y\n"));
+    assert_eq!(creates(&client), 0);
+    assert_eq!(stored(&ctx), json!(SB2));
+    let requests = client.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].path, format!("/v1beta1/{SB2}:execute"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn saved_png_artifact_has_the_exact_bytes_and_type() {
+    let client = ScriptedClient::sequence(vec![exec_with_files()]);
+    let tool = fixed_tool(&client);
+    let ctx = artifact_ctx();
+    run(&tool, &ctx, json!({"code": "1"})).await.unwrap();
+    let loaded = ctx
+        .artifacts()
+        .unwrap()
+        .load("code_execution_call-1_0.png")
+        .await
+        .unwrap();
+    let blob = loaded.part.unwrap().inline_data.unwrap();
+    assert_eq!(blob.mime_type, "image/png");
+    let want = STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+        .unwrap();
+    assert_eq!(blob.data.as_ref(), want.as_slice());
 }

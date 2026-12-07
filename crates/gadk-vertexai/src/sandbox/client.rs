@@ -451,6 +451,10 @@ impl ExecuteResult {
                         .and_then(Value::as_str)
                         .unwrap_or_default(),
                 )?;
+                if data.is_empty() {
+                    // No data is an empty JSON object: no output and no exit status.
+                    continue;
+                }
                 let parsed: Value = serde_json::from_slice(&data)
                     .map_err(|e| format!("invalid sandbox output: {e}"))?;
                 if let Some(out) = parsed.get("msg_out").and_then(Value::as_str) {

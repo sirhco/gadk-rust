@@ -29,6 +29,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::agents::graph_resume::graph_resume_indexes;
+use crate::llm::live::session::{eof, is_end_of_input};
 use crate::llm::state::reveal;
 use crate::runner::wrap;
 use crate::tool::{FunctionTool, FunctionToolConfig};
@@ -218,17 +219,9 @@ impl Default for SequentialLiveSession {
     }
 }
 
-/// The end-of-run error of a sequential live session.
+/// The end-of-run error of a sequential live session: the shared end-of-input error.
 fn ended() -> AgentError {
-    AgentError::other("EOF")
-}
-
-/// Whether `e` is the end-of-input error a sub-session refuses with once it stopped taking input:
-/// `AgentError::other("EOF")`, as the live flow's session builds it (`eof()` in
-/// `llm/live/session.rs`, returned after close and after the `task_completed` hand-over) and as a
-/// finished sequential session does ([`ended`]). Only this refusal waits for a hand-over.
-fn is_end_of_input(e: &AgentError) -> bool {
-    matches!(e, AgentError::Other(_)) && e.to_string() == "EOF"
+    eof()
 }
 
 /// What `send` does next, decided under the lock.
@@ -276,9 +269,17 @@ impl SequentialLiveSession {
         activated
     }
 
-    /// The active sub-agent ended normally and another one follows.
-    fn set_between(&self) {
-        self.update(|g| g.state = SeqState::Between);
+    /// The active sub-agent's stream ended and another sub-agent follows: `Finished` when
+    /// `close()` ran (no later sub-agent starts), otherwise `Between`. One update under the lock,
+    /// so `close()` cannot run between the check and the change.
+    fn end_active(&self) {
+        self.update(|g| {
+            g.state = if g.closed {
+                SeqState::Finished
+            } else {
+                SeqState::Between
+            };
+        });
     }
 
     /// No sub-agent will start any more.
@@ -523,7 +524,7 @@ fn sequential_live_stream(
             if i + 1 == count {
                 seq_sess.finish();
             } else {
-                seq_sess.set_between();
+                seq_sess.end_active();
             }
             guard.close().await;
         }
@@ -595,6 +596,8 @@ mod tests {
         ended: CancellationToken,
         got: parking_lot::Mutex<Vec<String>>,
         closed: AtomicBool,
+        /// When set, `close` ends the sub-session and then waits until this token is cancelled.
+        close_gate: parking_lot::Mutex<Option<CancellationToken>>,
     }
 
     impl FakeSub {
@@ -603,6 +606,7 @@ mod tests {
                 ended: CancellationToken::new(),
                 got: parking_lot::Mutex::new(Vec::new()),
                 closed: AtomicBool::new(false),
+                close_gate: parking_lot::Mutex::new(None),
             })
         }
         fn got(&self) -> Vec<String> {
@@ -617,7 +621,7 @@ mod tests {
     impl LiveSession for FakeSub {
         async fn send(&self, req: LiveRequest) -> Result<(), AgentError> {
             if self.ended.is_cancelled() {
-                return Err(AgentError::other("EOF"));
+                return Err(eof());
             }
             let t = req
                 .content
@@ -629,6 +633,10 @@ mod tests {
         async fn close(&self) -> Result<(), AgentError> {
             self.closed.store(true, Ordering::SeqCst);
             self.ended.cancel();
+            let gate = self.close_gate.lock().clone();
+            if let Some(gate) = gate {
+                gate.cancelled().await;
+            }
             Ok(())
         }
         fn as_any(&self) -> &dyn Any {
@@ -768,6 +776,54 @@ mod tests {
             0,
             "the second sub-agent started after close"
         );
+        let err = sess.send(text("late")).await.unwrap_err();
+        assert_eq!(err.to_string(), "session is closed");
+    }
+
+    /// The state of the sequential session behind `sess`.
+    fn seq_state(sess: &Arc<dyn LiveSession>) -> &'static str {
+        let seq = sess
+            .as_any()
+            .downcast_ref::<SequentialLiveSession>()
+            .expect("a sequential live session");
+        match seq.inner.lock().state {
+            SeqState::Starting => "starting",
+            SeqState::Active { .. } => "active",
+            SeqState::Between => "between",
+            SeqState::Finished => "finished",
+        }
+    }
+
+    /// R3: when close() ends the active (not last) sub-agent, the run moves straight to
+    /// Finished, in one locked update, while the sub-session's close is still running.
+    #[tokio::test(start_paused = true)]
+    async fn close_during_a_sub_agent_finishes_before_its_close_returns() {
+        let (a1, l1) = fake_agent("first", false);
+        let (a2, l2) = fake_agent("second", false);
+        let gate = CancellationToken::new();
+        *l1.sub.close_gate.lock() = Some(gate.clone());
+        let seq = seq_of(vec![a1, a2]);
+        let (sess, mut events) = start(&seq).await;
+        assert_eq!(first_author(&mut events).await, "first");
+        let drained = drain(events);
+        let closer = Arc::clone(&sess);
+        let closing = tokio::spawn(async move { closer.close().await });
+        tokio::time::timeout(WAIT, async {
+            while seq_state(&sess) == "active" {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("the first sub-agent's stream never ended");
+        assert_eq!(seq_state(&sess), "finished");
+        gate.cancel();
+        closing.await.unwrap().unwrap();
+        let rest = tokio::time::timeout(WAIT, drained)
+            .await
+            .expect("the sequential stream did not end")
+            .unwrap();
+        assert!(rest.is_empty(), "events after close: {rest:?}");
+        assert_eq!(l2.starts.load(Ordering::SeqCst), 0);
         let err = sess.send(text("late")).await.unwrap_err();
         assert_eq!(err.to_string(), "session is closed");
     }

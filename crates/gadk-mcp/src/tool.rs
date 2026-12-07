@@ -254,7 +254,9 @@ fn authorization_required(name: &str) -> Map<String, Value> {
         (
             "message".to_owned(),
             Value::from(format!(
-                "Access to this server is needed again. Call {name} to ask the user, then retry."
+                "Access to this server is needed again. Call {name} to ask the user, then retry. \
+                 If {name} is not available, tell the user the server refused access and do not \
+                 retry."
             )),
         ),
     ])

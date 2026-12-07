@@ -144,6 +144,24 @@ pub fn pending_result() -> serde_json::Map<String, serde_json::Value> {
     ])
 }
 
+/// The result a tool returns when the user granted access but the call after that still needed
+/// consent: the model should tell the user instead of asking again.
+pub fn consent_failed_result() -> serde_json::Map<String, serde_json::Value> {
+    serde_json::Map::from_iter([
+        (
+            "status".to_owned(),
+            serde_json::Value::from("consent_failed"),
+        ),
+        (
+            "message".to_owned(),
+            serde_json::Value::from(
+                "Access was granted but the server still refused it; tell the user instead of \
+                 asking again.",
+            ),
+        ),
+    ])
+}
+
 /// The config of the `adk_request_credential` request for `consent`.
 fn request_config(
     provider: &dyn CredentialProvider,
@@ -191,6 +209,17 @@ mod tests {
         assert_eq!(
             serde_json::Value::Object(pending_result()),
             json!({"status": "pending", "message": "waiting for the user to grant access"})
+        );
+    }
+
+    #[test]
+    fn consent_failed_result_text() {
+        assert_eq!(
+            serde_json::Value::Object(consent_failed_result()),
+            serde_json::json!({
+                "status": "consent_failed",
+                "message": "Access was granted but the server still refused it; tell the user instead of asking again."
+            })
         );
     }
 

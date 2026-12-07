@@ -27,7 +27,7 @@
 //!
 //! Exit status: 0 when the session ends after stdin is closed; 1 when the session or a send
 //! fails (the error, for example the server refusing the model, is printed to stderr); 2 when
-//! `GADK_MODEL` is not set.
+//! `GADK_MODEL` is unset or empty.
 
 use std::io::BufRead;
 

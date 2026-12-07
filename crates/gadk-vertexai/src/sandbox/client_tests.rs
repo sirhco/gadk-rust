@@ -406,3 +406,19 @@ fn options_debug_hides_secrets() {
     assert_eq!(SandboxLanguage::Python.display_name(), "Python");
     assert_eq!(SandboxLanguage::JavaScript.display_name(), "JavaScript");
 }
+
+#[tokio::test]
+async fn execute_json_chunk_without_data_is_empty() {
+    let server = FakeServer::sequence(vec![
+        FakeResponse::json(r#"{"outputs":[{"mimeType":"application/json"}]}"#),
+        FakeResponse::json(r#"{"outputs":[{"mimeType":"application/json","data":""}]}"#),
+    ]);
+    let client = fake_client(&server);
+    for _ in 0..2 {
+        let result = client
+            .execute(SANDBOX, &ExecuteRequest::new("pass"))
+            .await
+            .unwrap();
+        assert_eq!(result, ExecuteResult::default());
+    }
+}

@@ -7,6 +7,28 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-auth`: `consent::consent_failed_result()`, the `{"status": "consent_failed", …}` result a
+  tool returns when access was granted but the call after it still needed consent.
+
+### Fixed
+
+- `gadk-engine`: after `LiveSession::close()`, `send` always fails with `EOF`, even when a
+  terminal error is recorded in the same instant.
+- `gadk-engine`: a sequential live run closed while a sub-agent is active is finished as soon as
+  that sub-agent's stream ends, instead of briefly waiting between sub-agents.
+- `gadk-engine`: two declared tools with one name now fail the step with
+  `duplicate tool "<name>" from <source> and <source>`, naming the agent's tools or each tool
+  set; an `_authorize` name adds a hint to give each MCP toolset with auth a distinct prefix.
+- `gadk-mcp`, `gadk-openapi`: when access was granted but the call after it still needs consent,
+  the tool now returns an `Ok` result with `status` `consent_failed` instead of an error, so the
+  model tells the user instead of asking for consent again. Other failures stay tool errors.
+- `gadk-mcp`: the `authorization_required` message tells the model what to do when the
+  authorize tool is not available.
+- `gadk-vertexai`: a sandbox JSON output chunk without data is read as empty output instead of
+  `invalid sandbox output`.
+
 ## [0.5.48] - 2026-12-06
 
 ### Added

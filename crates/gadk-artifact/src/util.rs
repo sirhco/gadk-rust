@@ -147,7 +147,7 @@ mod tests {
             ("", "bin"),
         ];
         for (mime, want) in cases {
-            assert_eq!(super::file_extension(mime), want, "{mime}");
+            assert_eq!(file_extension(mime), want, "{mime}");
         }
     }
 
@@ -171,7 +171,7 @@ mod tests {
             ("", "application/octet-stream"),
         ];
         for (name, want) in cases {
-            assert_eq!(super::mime_type_for_file_name(name), want, "{name}");
+            assert_eq!(mime_type_for_file_name(name), want, "{name}");
         }
     }
 

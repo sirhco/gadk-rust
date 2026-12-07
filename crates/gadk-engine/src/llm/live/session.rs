@@ -76,9 +76,9 @@ pub(crate) struct LiveSessionImpl {
     output_tx: mpsc::Sender<OutputMsg>,
     output_rx: parking_lot::Mutex<Option<mpsc::Receiver<OutputMsg>>>,
     done: CancellationToken,
-    /// Cancelled when the input side closes (a terminal error or the `task_completed`
-    /// hand-over): `send` fails with the error for `input_closed_reason` and `next_input` takes
-    /// nothing more.
+    /// Cancelled when the input side closes (a terminal error, the `task_completed` hand-over,
+    /// or `close()`, which closes it with `Closed`): `send` fails with the error for
+    /// `input_closed_reason` and `next_input` takes nothing more.
     input_closed: CancellationToken,
     /// Why the input side closed; recorded before `input_closed` is cancelled, never replaced.
     input_closed_reason: parking_lot::Mutex<Option<InputClosed>>,
@@ -87,9 +87,17 @@ pub(crate) struct LiveSessionImpl {
     probe: Arc<LiveProbe>,
 }
 
-fn eof() -> AgentError {
-    // The end-of-stream error.
+/// The end-of-input error. A live session's `send` that returns an error whose text is `EOF`
+/// means the session's input side has ended (closed, finished or handed over). That text is the
+/// contract: the sequential live session waits for the next sub-agent on it, and a custom
+/// `LiveSession` signals the same thing by returning `AgentError::Other` with that text.
+pub(crate) fn eof() -> AgentError {
     AgentError::other("EOF")
+}
+
+/// Whether `e` is the end-of-input error (see [`eof`]): `AgentError::Other` whose text is `EOF`.
+pub(crate) fn is_end_of_input(e: &AgentError) -> bool {
+    matches!(e, AgentError::Other(_)) && e.to_string() == "EOF"
 }
 
 /// The result of a `send` whose wait for the acknowledgement was ended by `err` (the input side
@@ -115,6 +123,8 @@ pub(crate) enum InputClosed {
     Cancelled,
     /// `task_completed` was handled: the next sub-agent takes the input from here on.
     HandedOver,
+    /// `close()` ran: `send` fails with `EOF`.
+    Closed,
 }
 
 impl LiveSessionImpl {
@@ -194,7 +204,9 @@ impl LiveSessionImpl {
     /// Ends the session with a terminal error: closes the input side (`Cancelled` for
     /// [`AgentError::Cancelled`], otherwise `Failed` with the error's text), so every waiting and
     /// later `send` fails at once even while nobody polls the event stream, then hands `err` to
-    /// the event stream. After `close` it records nothing, so `send` keeps failing with `EOF`.
+    /// the event stream. `close()` closes the input side with `Closed` first, so a failure after
+    /// (or racing) `close` records nothing and `send` keeps failing with `EOF`. The
+    /// `done` check keeps a stream dropped without `close()` at `EOF` too.
     /// `false` once the session is done.
     pub(crate) async fn fail(&self, err: AgentError) -> bool {
         if !self.done.is_cancelled() {
@@ -207,6 +219,12 @@ impl LiveSessionImpl {
         self.push_error(err).await
     }
 
+    /// Requests waiting in the input channel, not yet taken by a sender task.
+    #[cfg(test)]
+    pub(crate) fn queued_inputs(&self) -> usize {
+        self.input_tx.max_capacity() - self.input_tx.capacity()
+    }
+
     /// The error `send` returns once the input side is closed.
     fn input_closed_error(&self) -> AgentError {
         match &*self.input_closed_reason.lock() {
@@ -214,7 +232,7 @@ impl LiveSessionImpl {
                 AgentError::other(format!("live session failed: {cause}"))
             }
             Some(InputClosed::Cancelled) => AgentError::Cancelled,
-            Some(InputClosed::HandedOver) | None => eof(),
+            Some(InputClosed::HandedOver | InputClosed::Closed) | None => eof(),
         }
     }
 
@@ -394,8 +412,11 @@ impl LiveSession for LiveSessionImpl {
         }
     }
 
-    /// Closes the session and cancels every streaming tool.
+    /// Closes the session: closes the input side with `Closed` first (so `send` fails with `EOF`
+    /// even if a terminal error is recorded in the same instant, because the first reason wins),
+    /// then cancels `done` and every streaming tool.
     async fn close(&self) -> Result<(), AgentError> {
+        self.close_input(InputClosed::Closed);
         self.done.cancel();
         self.cancel_every_streaming_tool();
         Ok(())
@@ -447,6 +468,41 @@ mod tests {
             content: Some(Content::from_text(t, "user")),
             ..Default::default()
         }
+    }
+
+    /// R1: a failure recorded after close (the race where `fail` checked `done` just before
+    /// `close` cancelled it) leaves sends at `EOF`.
+    #[tokio::test]
+    async fn close_wins_over_a_failure_recorded_after_it() {
+        let sess = LiveSessionImpl::new();
+        sess.close().await.unwrap();
+        sess.close_input(InputClosed::Failed("x".into()));
+        assert_eq!(
+            sess.send(text_req("late")).await.unwrap_err().to_string(),
+            "EOF"
+        );
+    }
+
+    /// R1: the first reason still wins the other way round. (`fail` is not called here: with no
+    /// event stream polled its `push_error` would wait; this records the failure as `fail` does.)
+    #[tokio::test]
+    async fn a_failure_before_close_is_still_reported() {
+        let sess = LiveSessionImpl::new();
+        sess.close_input(InputClosed::Failed("x".into()));
+        sess.close().await.unwrap();
+        assert_eq!(
+            sess.send(text_req("late")).await.unwrap_err().to_string(),
+            "live session failed: x"
+        );
+    }
+
+    /// R2: the end-of-input contract is the error text `EOF` on `AgentError::Other`.
+    #[test]
+    fn eof_is_the_end_of_input_contract() {
+        assert!(is_end_of_input(&eof()));
+        assert!(is_end_of_input(&AgentError::Other("EOF".into())));
+        assert!(!is_end_of_input(&AgentError::other("x")));
+        assert!(!is_end_of_input(&AgentError::Cancelled));
     }
 
     fn event(author: &str) -> Event {

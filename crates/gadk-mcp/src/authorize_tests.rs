@@ -172,7 +172,7 @@ impl CredentialProvider for NeverGrants {
 }
 
 #[tokio::test]
-async fn consent_again_after_retry_is_an_error_not_a_loop() {
+async fn consent_again_after_retry_is_a_consent_failed_result() {
     let server = HttpTestServer::user_bound().await;
     let mut cfg = Config::new(McpTransport::Endpoint(server.url()));
     cfg.auth = Some(Arc::new(NeverGrants) as Arc<dyn CredentialProvider>);
@@ -180,8 +180,54 @@ async fn consent_again_after_retry_is_an_error_not_a_loop() {
     let authorize = tools_for(&ts, "alice").await.unwrap()[0].clone();
     let ctx = user_tool_ctx("alice").await;
     answer(&ctx);
+    let result = run_in(&authorize, ctx).await.unwrap();
+    assert_eq!(
+        result,
+        Value::Object(gadk_auth::consent::consent_failed_result())
+    );
+}
+
+/// Asks for consent, accepts the answer, then fails the credential with a plain error.
+#[derive(Default)]
+struct FailsAfterTheAnswer {
+    answered: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl CredentialProvider for FailsAfterTheAnswer {
+    async fn credential(
+        &self,
+        cx: &gadk_auth::AuthContext,
+    ) -> Result<Arc<dyn gadk_auth::Credential>, gadk_auth::Error> {
+        if self.answered.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(gadk_auth::Error::msg("token store down"));
+        }
+        NeverGrants.credential(cx).await
+    }
+
+    async fn complete_consent(
+        &self,
+        _cx: &gadk_auth::AuthContext,
+        _response: &gadk_auth::ConsentResponse,
+    ) -> Result<(), gadk_auth::Error> {
+        self.answered
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_non_consent_failure_after_retry_is_an_error() {
+    let server = HttpTestServer::user_bound().await;
+    let mut cfg = Config::new(McpTransport::Endpoint(server.url()));
+    cfg.auth = Some(Arc::new(FailsAfterTheAnswer::default()) as Arc<dyn CredentialProvider>);
+    let ts = crate::new(cfg).unwrap();
+    let authorize = tools_for(&ts, "alice").await.unwrap()[0].clone();
+    let ctx = user_tool_ctx("alice").await;
+    answer(&ctx);
     let err = run_in(&authorize, ctx).await.unwrap_err();
     assert!(matches!(err, ToolError::Execution(_)), "{err:?}");
+    assert!(err.to_string().contains("token store down"), "{err}");
 }
 
 /// Asks for consent, and rejects every answer.
