@@ -291,7 +291,14 @@ pub(crate) fn select_operations(
         .map(|name| match EntityOp::parse(name) {
             Some(op) if supports(op) => Ok(op),
             _ => Err(Error::Connector {
-                message: format!("entity {entity} does not support {name}"),
+                message: format!(
+                    "entity {entity} does not support {name} (supported: {})",
+                    if supported.is_empty() {
+                        "none".to_string()
+                    } else {
+                        supported.join(", ")
+                    }
+                ),
             }),
         })
         .collect()

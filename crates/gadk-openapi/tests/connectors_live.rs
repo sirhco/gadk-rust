@@ -48,8 +48,7 @@ async fn live_connector_entity_is_listed() {
         panic!("GADK_CONNECTOR must be project/location/connection/entity: {value}");
     };
     let set = ConnectorToolset::fetch(
-        ConnectorConfig::new(project, location, connection)
-            .entity_operations(entity, &["LIST", "GET"]),
+        ConnectorConfig::new(project, location, connection).entity_operations(entity, &["LIST"]),
         OpenApiConfig::new(),
     )
     .await

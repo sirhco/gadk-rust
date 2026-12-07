@@ -150,9 +150,18 @@ fn requested_operations_keep_their_order_and_must_be_supported() {
     );
     match select_operations("Issues", &strings(&["DELETE"]), &supported) {
         Err(Error::Connector { message }) => {
-            assert!(
-                message.contains("Issues") && message.contains("DELETE"),
-                "{message}"
+            assert_eq!(
+                message,
+                "entity Issues does not support DELETE (supported: LIST, GET, CREATE)"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    match select_operations("Issues", &strings(&["GET"]), &[]) {
+        Err(Error::Connector { message }) => {
+            assert_eq!(
+                message,
+                "entity Issues does not support GET (supported: none)"
             );
         }
         other => panic!("{other:?}"),
