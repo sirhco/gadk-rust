@@ -33,6 +33,10 @@
 //! through `adk_request_credential`; after the user's answer it completes the consent and
 //! repeats its request once.
 //!
+//! [`ConnectorToolset`] turns a Google Integration Connectors connection's entity operations and
+//! actions into tools ([`ConnectorConfig`]); every call goes through the project's
+//! `ExecuteConnection` Application Integration integration.
+//!
 //! ```no_run
 //! # async fn example() -> Result<(), gadk_openapi::Error> {
 //! use gadk_openapi::{OpenApiConfig, OpenApiSpec, OpenApiToolset};

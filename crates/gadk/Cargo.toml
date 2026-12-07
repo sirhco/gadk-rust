@@ -207,6 +207,10 @@ name = "openapi_agent"
 required-features = ["gemini", "openapi"]
 
 [[example]]
+name = "integration_connectors"
+required-features = ["gemini", "openapi"]
+
+[[example]]
 name = "oauth_calendar"
 required-features = ["gemini", "openapi", "launcher"]
 
