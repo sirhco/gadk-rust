@@ -86,14 +86,13 @@ impl RestApiTool {
 
     /// Whether a call with `args` needs confirmation, before any confirmation is given.
     fn confirmation_required(&self, args: &Value) -> bool {
-        match &self.shared.confirmation_provider {
-            Some(provider) => provider(&self.name, args),
-            None => match self.shared.require_confirmation {
-                RequireConfirmation::Mutating => self.operation.mutating,
-                RequireConfirmation::Always => true,
-                RequireConfirmation::Never => false,
-            },
-        }
+        crate::call::confirmation_required(
+            self.shared.confirmation_provider.as_ref(),
+            self.shared.require_confirmation,
+            &self.name,
+            args,
+            self.operation.mutating,
+        )
     }
 
     /// Sends the request and shapes the response into `{status, body[, truncated]}`.
@@ -123,39 +122,11 @@ impl RestApiTool {
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .is_some_and(is_json);
-        let max = self.shared.max_response_bytes;
-        let mut bytes = Vec::new();
-        let mut truncated = false;
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|err| self.request_error(Box::new(err)))?
-        {
-            let room = max - bytes.len();
-            if chunk.len() > room {
-                bytes.extend_from_slice(&chunk[..room]);
-                truncated = true;
-                break;
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        let text = || Value::String(String::from_utf8_lossy(&bytes).into_owned());
-        let body = if truncated {
-            text()
-        } else if bytes.is_empty() {
-            Value::Null
-        } else if json {
-            serde_json::from_slice(&bytes).unwrap_or_else(|_| text())
-        } else {
-            text()
-        };
-        let mut result = Map::new();
-        result.insert("status".to_string(), Value::from(status));
-        result.insert("body".to_string(), body);
-        if truncated {
-            result.insert("truncated".to_string(), Value::Bool(true));
-        }
-        Ok(result)
+        let (bytes, truncated) =
+            crate::call::read_capped(&mut response, self.shared.max_response_bytes)
+                .await
+                .map_err(|err| self.request_error(Box::new(err)))?;
+        Ok(crate::call::status_body(status, &bytes, truncated, json))
     }
 
     /// Sends `parts`. On a consent error from the credential provider it asks
@@ -240,27 +211,7 @@ impl RunnableTool for RestApiTool {
     /// `adk_request_credential` request; once the user has answered, it completes the consent
     /// and repeats the request once, inside the same timeout.
     async fn run(&self, ctx: Context, args: Value) -> Result<Map<String, Value>, ToolError> {
-        match ctx.tool_confirmation() {
-            Some(confirmation) => {
-                if !confirmation.confirmed {
-                    return Err(ToolError::ConfirmationRejected);
-                }
-            }
-            None => {
-                if self.confirmation_required(&args) {
-                    // `request_confirmation` also sets `skip_summarization`.
-                    ctx.request_confirmation(
-                        &format!(
-                            "Please approve or reject the tool call {}() by responding with a \
-                             FunctionResponse with an expected ToolConfirmation payload.",
-                            self.name
-                        ),
-                        None,
-                    )?;
-                    return Err(ToolError::ConfirmationRequired);
-                }
-            }
-        }
+        crate::call::check_confirmation(&ctx, &self.name, || self.confirmation_required(&args))?;
 
         let parts = request::build(
             &self.operation,
@@ -268,20 +219,13 @@ impl RunnableTool for RestApiTool {
             self.shared.query_api_key.as_ref(),
             &args,
         )?;
-        let token = ctx.cancellation_token().clone();
-        tokio::select! {
-            biased;
-            () = token.cancelled() => Err(ToolError::Execution(Box::new(Error::Cancelled {
-                tool: self.name.clone(),
-            }))),
-            result = tokio::time::timeout(self.shared.timeout, self.call(&ctx, &args, parts)) => {
-                result.unwrap_or_else(|_| {
-                    Err(ToolError::Execution(Box::new(Error::Timeout {
-                        tool: self.name.clone(),
-                    })))
-                })
-            }
-        }
+        crate::call::with_deadline(
+            &ctx,
+            &self.name,
+            self.shared.timeout,
+            self.call(&ctx, &args, parts),
+        )
+        .await
     }
 }
 

@@ -33,6 +33,10 @@
 //! through `adk_request_credential`; after the user's answer it completes the consent and
 //! repeats its request once.
 //!
+//! [`ConnectorToolset`] turns a Google Integration Connectors connection's entity operations and
+//! actions into tools ([`ConnectorConfig`]); every call goes through the project's
+//! `ExecuteConnection` Application Integration integration.
+//!
 //! ```no_run
 //! # async fn example() -> Result<(), gadk_openapi::Error> {
 //! use gadk_openapi::{OpenApiConfig, OpenApiSpec, OpenApiToolset};
@@ -49,7 +53,9 @@
 //! Out of scope: Swagger 2.0, remote `$ref`s, cookie parameters, form and multipart bodies,
 //! choosing credentials from `securitySchemes`, response schemas and streaming responses.
 
+mod call;
 mod config;
+mod connectors;
 mod discovery;
 mod error;
 mod google;
@@ -61,6 +67,7 @@ mod tool;
 mod toolset;
 
 pub use config::{DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT, OpenApiConfig, RequireConfirmation};
+pub use connectors::{ConnectorConfig, ConnectorToolset, DEFAULT_POLL_TIMEOUT};
 pub use error::Error;
 pub use operation::SkippedOperation;
 pub use spec::OpenApiSpec;

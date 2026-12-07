@@ -228,8 +228,6 @@ let orders = Arc::new(OpenApiToolset::new(
   that does not parse is `Error::Parse`, and an unsupported version is
   `Error::UnsupportedVersion`.
 
-Integration Connectors (a connection's entities and actions) are not supported yet.
-
 ## Results
 
 A call returns, for any HTTP status:
@@ -264,6 +262,54 @@ and `Never` none; a `confirmation_provider` overrides the mode per call.
 Not supported: Swagger 2.0, remote `$ref`s, cookie parameters, form and multipart bodies,
 choosing credentials from `securitySchemes`, response schemas in the declaration, and streaming
 responses. Fetched documents are limited to 10 MiB and 30 s.
+
+## Integration Connectors
+
+`ConnectorToolset` turns a Google Integration Connectors connection's entity operations and
+actions into tools. Every call goes through the project's `ExecuteConnection` Application
+Integration integration, the same way Python ADK's `ApplicationIntegrationToolset` does.
+
+```rust
+use gadk_openapi::{ConnectorConfig, ConnectorToolset, OpenApiConfig};
+
+let toolset = ConnectorToolset::fetch(
+    ConnectorConfig::new("my-project", "us-central1", "jira-conn")
+        .entity_operations("Issues", &[])           // every operation Issues supports
+        .entity_operations("Projects", &["LIST", "GET"])
+        .actions(&["ExecuteCustomQuery"])
+        .tool_instructions("Only touch project ABC."),
+    OpenApiConfig::new().prefix("jira"),             // jira_list_issues, …
+)
+.await?;
+```
+
+- **Setup:**
+  - Create the connection in Integration Connectors.
+  - Provision the `ExecuteConnection` integration in the same project and region. The
+    Application Integration console offers it when you first set up a connector task; a
+    different integration name goes in `ConnectorConfig::integration`.
+  - The credentials (Application Default Credentials by default, or
+    `ConnectorConfig::credentials`) need `roles/connectors.viewer` to read the schemas and
+    `roles/integrations.integrationInvoker` to run the calls.
+- **Tools:**
+  - Each entity gets `list_{entity}`, `get_{entity}`, `create_{entity}`, `update_{entity}` and
+    `delete_{entity}`, as the entity supports them. The names are in snake_case.
+  - Each action becomes a tool named after its display name.
+  - `ExecuteCustomQuery` becomes a query tool taking `query`, `pageSize` and `timeout`.
+  - The connection, service, host, operation and entity or action are filled in by the tool; the
+    model never sets them.
+- **Building:** `fetch` reads each schema through a long-running operation, polled every second
+  for up to five minutes (`poll_interval`, `poll_timeout`). A cold connection can take a while.
+- **Confirmation:** list and get run straight away. Create, update, delete, actions and the query
+  tool need confirmation unless `OpenApiConfig::require_confirmation` says otherwise.
+- **Results:**
+  - A call returns `{"result": <connectorOutputPayload>}`, plus `"nextPageToken"` when there are
+    more records.
+  - An error status comes back as `{"status", "error"}`. A 404 adds a `"hint"` that the
+    integration may not be provisioned.
+- **Not used:** `OpenApiConfig::base_url`, `auth` and `query_api_key` are not used and are
+  rejected.
+- **Not supported:** per-user end-user auth for the connection.
 
 ## License
 

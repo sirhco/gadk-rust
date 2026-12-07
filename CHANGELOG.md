@@ -7,6 +7,18 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-openapi`: `ConnectorToolset` and `ConnectorConfig`. They turn a Google Integration
+  Connectors connection's entity operations (list, get, create, update, delete) and actions,
+  including `ExecuteCustomQuery`, into tools that call the project's `ExecuteConnection`
+  integration.
+  - Schemas are read from the Connectors API.
+  - The connection fields are filled in by the tool.
+  - Writes and actions need confirmation by default.
+  - Also new: `Error::Connector` and `DEFAULT_POLL_TIMEOUT`.
+- Example `integration_connectors`.
+
 ## [0.5.49] - 2026-12-06
 
 ### Added
