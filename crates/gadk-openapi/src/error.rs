@@ -98,4 +98,11 @@ pub enum Error {
         /// The exposed tool name.
         tool: String,
     },
+    /// An Integration Connectors toolset could not be built: an invalid input, a schema operation
+    /// that failed or did not finish, or a tool name that is empty.
+    #[error("integration connector: {message}")]
+    Connector {
+        /// What went wrong.
+        message: String,
+    },
 }
