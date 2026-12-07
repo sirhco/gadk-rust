@@ -18,10 +18,32 @@
 use std::future::Future;
 use std::time::Duration;
 
+use gadk_agent::tool::ConfirmationProvider;
 use gadk_agent::{Context, ToolError};
 use serde_json::{Map, Value};
 
+use crate::config::RequireConfirmation;
 use crate::error::Error;
+
+/// Whether a call needs confirmation, before any is given. A provider decides alone, called
+/// with the exposed tool `name` and `args`; without one, `policy` decides, where
+/// [`RequireConfirmation::Mutating`] follows `mutating`.
+pub(crate) fn confirmation_required(
+    provider: Option<&ConfirmationProvider>,
+    policy: RequireConfirmation,
+    name: &str,
+    args: &Value,
+    mutating: bool,
+) -> bool {
+    match provider {
+        Some(provider) => provider(name, args),
+        None => match policy {
+            RequireConfirmation::Mutating => mutating,
+            RequireConfirmation::Always => true,
+            RequireConfirmation::Never => false,
+        },
+    }
+}
 
 /// Checks the call's confirmation. With an answer, a confirmed call runs and a rejected one is
 /// [`ToolError::ConfirmationRejected`]. Without one, `required` decides: when it is true the call

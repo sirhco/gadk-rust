@@ -235,14 +235,13 @@ impl ConnectorTool {
     }
 
     fn confirmation_required(&self, args: &Value) -> bool {
-        match &self.shared.confirmation_provider {
-            Some(provider) => provider(&self.name, args),
-            None => match self.shared.require_confirmation {
-                RequireConfirmation::Mutating => self.kind.mutating(),
-                RequireConfirmation::Always => true,
-                RequireConfirmation::Never => false,
-            },
-        }
+        call::confirmation_required(
+            self.shared.confirmation_provider.as_ref(),
+            self.shared.require_confirmation,
+            &self.name,
+            args,
+            self.kind.mutating(),
+        )
     }
 
     fn request_error(&self, source: Box<dyn std::error::Error + Send + Sync>) -> Error {

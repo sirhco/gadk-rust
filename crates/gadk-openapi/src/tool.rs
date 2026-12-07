@@ -86,14 +86,13 @@ impl RestApiTool {
 
     /// Whether a call with `args` needs confirmation, before any confirmation is given.
     fn confirmation_required(&self, args: &Value) -> bool {
-        match &self.shared.confirmation_provider {
-            Some(provider) => provider(&self.name, args),
-            None => match self.shared.require_confirmation {
-                RequireConfirmation::Mutating => self.operation.mutating,
-                RequireConfirmation::Always => true,
-                RequireConfirmation::Never => false,
-            },
-        }
+        crate::call::confirmation_required(
+            self.shared.confirmation_provider.as_ref(),
+            self.shared.require_confirmation,
+            &self.name,
+            args,
+            self.operation.mutating,
+        )
     }
 
     /// Sends the request and shapes the response into `{status, body[, truncated]}`.

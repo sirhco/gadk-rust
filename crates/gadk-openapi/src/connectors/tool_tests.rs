@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Unit tests of the connector tool's body building, result shaping and confirmation rule.
+//! Unit tests of the connector tool's body building, result shaping and the mutating flag.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
