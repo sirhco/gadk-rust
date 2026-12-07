@@ -228,6 +228,41 @@ let orders = Arc::new(OpenApiToolset::new(
   that does not parse is `Error::Parse`, and an unsupported version is
   `Error::UnsupportedVersion`.
 
+## Results
+
+A call returns, for any HTTP status:
+
+```json
+{"status": 404, "body": {"error": "no such pet"}}
+```
+
+`body` is the parsed JSON when the response `Content-Type` is JSON and the bytes parse, else the
+text (lossy UTF-8); an empty body is `null`. A body over `max_response_bytes` is cut, returned as
+text, and the result gains `"truncated": true`. Redirects are not followed: a 3xx comes back as a
+normal result.
+
+A missing required argument, a non-object `args`, an object or array for a path or header
+value, an object or a nested array for a query value (an array of scalars repeats the key), an
+empty path value, or a path value that makes a `.` or `..` segment (alone or together with the
+segment's other text, as `{x}{y}` with `.` and `.`) is `ToolError::InvalidArgument`, and no
+request is sent. A transport failure is `ToolError::Execution` holding `Error::Timeout`,
+`Error::Cancelled` (the invocation was cancelled) or `Error::Request` (connection, DNS, the
+credential provider, or the body read).
+
+## Confirmation
+
+By default (`RequireConfirmation::Mutating`) calls of `post`, `put`, `patch` and `delete`
+operations need the user's confirmation. Such a call requests confirmation and returns
+`ToolError::ConfirmationRequired` without sending anything; once the user confirms, the call is
+sent, and a rejected call returns `ToolError::ConfirmationRejected`. `Always` confirms every call
+and `Never` none; a `confirmation_provider` overrides the mode per call.
+
+## Limits
+
+Not supported: Swagger 2.0, remote `$ref`s, cookie parameters, form and multipart bodies,
+choosing credentials from `securitySchemes`, response schemas in the declaration, and streaming
+responses. Fetched documents are limited to 10 MiB and 30 s.
+
 ## Integration Connectors
 
 `ConnectorToolset` turns a Google Integration Connectors connection's entity operations and
@@ -275,41 +310,6 @@ let toolset = ConnectorToolset::fetch(
 - **Not used:** `OpenApiConfig::base_url`, `auth` and `query_api_key` are not used and are
   rejected.
 - **Not supported:** per-user end-user auth for the connection.
-
-## Results
-
-A call returns, for any HTTP status:
-
-```json
-{"status": 404, "body": {"error": "no such pet"}}
-```
-
-`body` is the parsed JSON when the response `Content-Type` is JSON and the bytes parse, else the
-text (lossy UTF-8); an empty body is `null`. A body over `max_response_bytes` is cut, returned as
-text, and the result gains `"truncated": true`. Redirects are not followed: a 3xx comes back as a
-normal result.
-
-A missing required argument, a non-object `args`, an object or array for a path or header
-value, an object or a nested array for a query value (an array of scalars repeats the key), an
-empty path value, or a path value that makes a `.` or `..` segment (alone or together with the
-segment's other text, as `{x}{y}` with `.` and `.`) is `ToolError::InvalidArgument`, and no
-request is sent. A transport failure is `ToolError::Execution` holding `Error::Timeout`,
-`Error::Cancelled` (the invocation was cancelled) or `Error::Request` (connection, DNS, the
-credential provider, or the body read).
-
-## Confirmation
-
-By default (`RequireConfirmation::Mutating`) calls of `post`, `put`, `patch` and `delete`
-operations need the user's confirmation. Such a call requests confirmation and returns
-`ToolError::ConfirmationRequired` without sending anything; once the user confirms, the call is
-sent, and a rejected call returns `ToolError::ConfirmationRejected`. `Always` confirms every call
-and `Never` none; a `confirmation_provider` overrides the mode per call.
-
-## Limits
-
-Not supported: Swagger 2.0, remote `$ref`s, cookie parameters, form and multipart bodies,
-choosing credentials from `securitySchemes`, response schemas in the declaration, and streaming
-responses. Fetched documents are limited to 10 MiB and 30 s.
 
 ## License
 

@@ -664,3 +664,71 @@ async fn a_stalled_call_times_out() {
         "{source}"
     );
 }
+
+#[tokio::test]
+async fn the_execute_call_does_not_follow_a_redirect() {
+    let srv = TestServer::start(|req| async move {
+        if req.path.ends_with(":execute") {
+            Reply::redirect("/elsewhere", 302)
+        } else if req.path.ends_with("/elsewhere") {
+            Reply::status(200, "followed")
+        } else {
+            routes(&req, false, &Reply::json(OK))
+        }
+    })
+    .await;
+    let set = ConnectorToolset::fetch(
+        connector(&srv).entity_operations("Issues", &["LIST"]),
+        OpenApiConfig::new(),
+    )
+    .await
+    .unwrap();
+    let list = tool_named(&set, "list_issues").await;
+    let out = run(&list, ctx(), json!({})).await.unwrap();
+    // A 302 is non-2xx; its empty body is not JSON, so shape_result gives the empty string.
+    assert_eq!(Value::Object(out), json!({"status": 302, "error": ""}));
+    assert!(
+        srv.requests()
+            .iter()
+            .all(|r| !r.path.ends_with("/elsewhere")),
+        "{:?}",
+        srv.requests()
+    );
+}
+
+#[tokio::test]
+async fn a_cancelled_invocation_stops_a_connector_call() {
+    let srv = TestServer::start(|req| async move {
+        if req.path.ends_with(":execute") {
+            std::future::pending::<()>().await;
+        }
+        routes(&req, false, &Reply::json(OK))
+    })
+    .await;
+    let set = ConnectorToolset::fetch(
+        connector(&srv).entity_operations("Issues", &["LIST"]),
+        OpenApiConfig::new().timeout(Duration::from_secs(10)),
+    )
+    .await
+    .unwrap();
+    let list = tool_named(&set, "list_issues").await;
+    let token = CancellationToken::new();
+    let cancel = token.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        cancel.cancel();
+    });
+    let err = run(&list, ctx_with(None, token), json!({}))
+        .await
+        .unwrap_err();
+    let ToolError::Execution(source) = err else {
+        panic!("{err:?}")
+    };
+    assert!(
+        matches!(
+            source.downcast_ref::<Error>(),
+            Some(Error::Cancelled { .. })
+        ),
+        "{source}"
+    );
+}

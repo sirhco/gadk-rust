@@ -215,3 +215,32 @@ fn failures_carry_status_error_and_a_404_hint() {
         json!({"status": 404, "error": "", "hint": "HINT"})
     );
 }
+
+#[test]
+fn the_allowlist_matches_the_parameter_schema_of_every_kind() {
+    use crate::connectors::schema;
+
+    let mut cases: Vec<(ToolKind, Value)> = EntityOp::ALL
+        .iter()
+        .map(|op| (entity(*op), schema::entity_parameters(*op, &json!({}))))
+        .collect();
+    cases.push((
+        ToolKind::Action {
+            action: "A".to_string(),
+        },
+        schema::action_parameters(&json!({})),
+    ));
+    cases.push((ToolKind::Query, schema::query_parameters()));
+    for (kind, params) in cases {
+        let mut allowed: Vec<String> = kind.allowed().iter().map(|s| s.to_string()).collect();
+        allowed.sort();
+        let mut keys: Vec<String> = params["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort();
+        assert_eq!(allowed, keys, "{kind:?}");
+    }
+}
