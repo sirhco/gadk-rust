@@ -49,6 +49,7 @@
 //! Out of scope: Swagger 2.0, remote `$ref`s, cookie parameters, form and multipart bodies,
 //! choosing credentials from `securitySchemes`, response schemas and streaming responses.
 
+mod call;
 mod config;
 mod discovery;
 mod error;
