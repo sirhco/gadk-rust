@@ -33,6 +33,8 @@ use serde_json::json;
 
 use super::*;
 
+/// A 1x1 PNG, base64 encoded.
+const PNG_BASE64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const ENGINE: &str = "projects/p/locations/us-central1/reasoningEngines/123";
 const SB1: &str = "projects/p/locations/us-central1/reasoningEngines/123/sandboxEnvironments/1";
 const SB2: &str = "projects/p/locations/us-central1/reasoningEngines/123/sandboxEnvironments/2";
@@ -584,13 +586,13 @@ fn faulty_ctx(names: &[&str], load_fails: bool) -> Context {
 
 /// The recorded execute response: stdout/stderr plus `dot.png` and `out.txt`.
 fn exec_with_files() -> FakeResponse {
-    FakeResponse::json(
-        r#"{"outputs":[
- {"mimeType":"application/json","data":"eyJleGl0X3N0YXR1c19pbnQiOjAsIm1zZ19lcnIiOiJoZWxsbyBlcnJcbiIsIm1zZ19vdXQiOiJoZWxsbyBvdXRcbiJ9"},
- {"data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==","metadata":{"attributes":{"file_name":"ZG90LnBuZw=="}}},
- {"data":"SEVMTE8gSU5QVVQ=","metadata":{"attributes":{"file_name":"b3V0LnR4dA=="}}}
-]}"#,
-    )
+    FakeResponse::json(format!(
+        r#"{{"outputs":[
+ {{"mimeType":"application/json","data":"eyJleGl0X3N0YXR1c19pbnQiOjAsIm1zZ19lcnIiOiJoZWxsbyBlcnJcbiIsIm1zZ19vdXQiOiJoZWxsbyBvdXRcbiJ9"}},
+ {{"data":"{PNG_BASE64}","metadata":{{"attributes":{{"file_name":"ZG90LnBuZw=="}}}}}},
+ {{"data":"SEVMTE8gSU5QVVQ=","metadata":{{"attributes":{{"file_name":"b3V0LnR4dA=="}}}}}}
+]}}"#
+    ))
 }
 
 #[tokio::test(start_paused = true)]
@@ -795,8 +797,6 @@ async fn saved_png_artifact_has_the_exact_bytes_and_type() {
         .unwrap();
     let blob = loaded.part.unwrap().inline_data.unwrap();
     assert_eq!(blob.mime_type, "image/png");
-    let want = STANDARD
-        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
-        .unwrap();
+    let want = STANDARD.decode(PNG_BASE64).unwrap();
     assert_eq!(blob.data.as_ref(), want.as_slice());
 }

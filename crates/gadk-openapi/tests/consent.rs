@@ -261,3 +261,47 @@ async fn a_consent_helper_error_is_a_tool_error_with_its_text() {
     );
     assert_eq!(api.calls(), 0);
 }
+
+/// Asks for consent, accepts the answer, then fails the credential with a plain error.
+#[derive(Default)]
+struct FailsAfterTheAnswer {
+    answered: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl CredentialProvider for FailsAfterTheAnswer {
+    async fn credential(&self, cx: &AuthContext) -> Result<Arc<dyn Credential>, gadk_auth::Error> {
+        if self.answered.load(Ordering::SeqCst) > 0 {
+            return Err(gadk_auth::Error::msg("token store down"));
+        }
+        AlwaysConsent::default().credential(cx).await
+    }
+
+    async fn complete_consent(
+        &self,
+        _cx: &AuthContext,
+        _response: &ConsentResponse,
+    ) -> Result<(), gadk_auth::Error> {
+        self.answered.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_non_consent_failure_after_the_retry_is_a_tool_error() {
+    let api = bearer_api().await;
+    let provider = Arc::new(FailsAfterTheAnswer::default());
+    let tool = get_item(api.url(), provider.clone()).await;
+    let ctx = ctx();
+    ctx.state()
+        .set(
+            "temp:always",
+            json!({"authType": "oauth2", "oauth2": {"authCode": "c", "state": "st-1"}}),
+        )
+        .unwrap();
+    let err = run(&tool, ctx).await.unwrap_err();
+    assert!(matches!(err, ToolError::Execution(_)), "{err:?}");
+    assert!(err.to_string().contains("token store down"), "{err}");
+    assert_eq!(provider.answered.load(Ordering::SeqCst), 1);
+    assert_eq!(api.calls(), 0);
+}
