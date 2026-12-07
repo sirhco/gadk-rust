@@ -145,7 +145,10 @@ async fn first_listed(
 
 /// GETs `url` with `credentials` and parses the body as JSON; a body that is not JSON is
 /// `Value::Null`, so every field lookup on it finds nothing.
-async fn get_json(url: &str, credentials: &Arc<dyn CredentialProvider>) -> Result<Value, Error> {
+pub(crate) async fn get_json(
+    url: &str,
+    credentials: &Arc<dyn CredentialProvider>,
+) -> Result<Value, Error> {
     let (text, _) = send(Request {
         credentials: Some(credentials.clone()),
         ..Request::get(url)

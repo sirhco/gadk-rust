@@ -129,3 +129,40 @@ fn openapi_fields_the_toolset_does_not_use_are_rejected_by_name() {
     assert!(key.contains("OpenApiConfig::query_api_key"), "{key}");
     assert!(key.contains("ConnectorConfig::credentials"), "{key}");
 }
+
+fn strings(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn an_empty_request_picks_every_supported_operation_in_order() {
+    let ops =
+        select_operations("Issues", &[], &strings(&["DELETE", "GET", "LIST", "OTHER"])).unwrap();
+    assert_eq!(ops, [EntityOp::List, EntityOp::Get, EntityOp::Delete]);
+}
+
+#[test]
+fn requested_operations_keep_their_order_and_must_be_supported() {
+    let supported = strings(&["LIST", "GET", "CREATE"]);
+    assert_eq!(
+        select_operations("Issues", &strings(&["GET", "LIST"]), &supported).unwrap(),
+        [EntityOp::Get, EntityOp::List]
+    );
+    match select_operations("Issues", &strings(&["DELETE"]), &supported) {
+        Err(Error::Connector { message }) => {
+            assert!(
+                message.contains("Issues") && message.contains("DELETE"),
+                "{message}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_entity_with_no_supported_operations_is_an_error() {
+    match select_operations("Issues", &[], &[]) {
+        Err(Error::Connector { message }) => assert!(message.contains("Issues"), "{message}"),
+        other => panic!("{other:?}"),
+    }
+}

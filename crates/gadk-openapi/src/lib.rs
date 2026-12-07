@@ -51,7 +51,6 @@
 
 mod call;
 mod config;
-#[allow(dead_code)] // used from Task 4 on
 mod connectors;
 mod discovery;
 mod error;
@@ -64,7 +63,7 @@ mod tool;
 mod toolset;
 
 pub use config::{DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT, OpenApiConfig, RequireConfirmation};
-pub use connectors::{ConnectorConfig, DEFAULT_POLL_TIMEOUT};
+pub use connectors::{ConnectorConfig, ConnectorToolset, DEFAULT_POLL_TIMEOUT};
 pub use error::Error;
 pub use operation::SkippedOperation;
 pub use spec::OpenApiSpec;

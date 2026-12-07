@@ -19,16 +19,27 @@ pub(crate) mod metadata;
 pub(crate) mod schema;
 pub(crate) mod tool;
 
+use std::any::Any;
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gadk_agent::tool::{Tool, ToolPredicate, Toolset};
+use gadk_agent::{ReadonlyContext, ToolError};
 use gadk_auth::CredentialProvider;
+use serde_json::Value;
 
 use crate::config::OpenApiConfig;
 use crate::error::Error;
 use crate::google;
-use schema::EntityOp;
+use crate::operation::{MAX_NAME_BYTES, snake_case};
+use metadata::MetadataClient;
+use schema::{
+    EntityOp, QUERY_ACTION, action_description, action_parameters, action_tool_name,
+    entity_description, entity_parameters, entity_tool_name, query_parameters,
+};
+use tool::{ConnectorShared, ConnectorTool, ToolKind};
 
 /// The default limit on waiting for one entity's or action's schema (300 s).
 pub const DEFAULT_POLL_TIMEOUT: Duration = Duration::from_secs(300);
@@ -251,6 +262,230 @@ impl fmt::Debug for ConnectorConfig {
             .field("connectors_endpoint", &self.connectors_endpoint)
             .field("integrations_endpoint", &self.integrations_endpoint)
             .finish_non_exhaustive()
+    }
+}
+
+/// The operations to build for `entity`: `requested` in its order (each must be in `supported`),
+/// or, when it is empty, every supported operation in the order LIST, GET, CREATE, UPDATE,
+/// DELETE.
+pub(crate) fn select_operations(
+    entity: &str,
+    requested: &[String],
+    supported: &[String],
+) -> Result<Vec<EntityOp>, Error> {
+    let supports = |op: EntityOp| supported.iter().any(|s| s == op.as_str());
+    if requested.is_empty() {
+        let ops: Vec<EntityOp> = EntityOp::ALL
+            .into_iter()
+            .filter(|op| supports(*op))
+            .collect();
+        if ops.is_empty() {
+            return Err(Error::Connector {
+                message: format!("entity {entity} supports no operations"),
+            });
+        }
+        return Ok(ops);
+    }
+    requested
+        .iter()
+        .map(|name| match EntityOp::parse(name) {
+            Some(op) if supports(op) => Ok(op),
+            _ => Err(Error::Connector {
+                message: format!("entity {entity} does not support {name}"),
+            }),
+        })
+        .collect()
+}
+
+/// The entity operations and actions of one Integration Connectors connection as a
+/// [`Toolset`] named `connector_toolset`. Build it with [`ConnectorToolset::fetch`].
+///
+/// Every call is a POST to the project's `ExecuteConnection` Application Integration
+/// integration. The connection, service, host, operation and entity or action are filled in by
+/// the tool; the model only sets the operation's own fields. A call returns
+/// `{"result": <connectorOutputPayload>}`, plus `"nextPageToken"` when there are more records. An
+/// error status comes back as `{"status", "error"}` (with a `"hint"` for a 404).
+pub struct ConnectorToolset {
+    tools: Vec<ConnectorTool>,
+    prefix: String,
+    tool_filter: Option<ToolPredicate>,
+}
+
+impl ConnectorToolset {
+    /// Reads the connection's details and each entity's and action's schema, then builds one
+    /// tool per entity operation and per action.
+    ///
+    /// `config` supplies the tool name prefix, the tool filter, confirmation (by default, LIST
+    /// and GET run straight away; everything else needs confirmation), extra headers, the call
+    /// timeout and the response cap. Its `base_url`, `auth` and `query_api_key` must not be set.
+    ///
+    /// Each schema is a long-running operation polled every `poll_interval` for up to
+    /// `poll_timeout`, one entity or action after another, so the first build of a cold
+    /// connection can take a while.
+    ///
+    /// Errors:
+    /// - Invalid inputs, unsupported operations, failed or unfinished schema operations, and
+    ///   empty tool names are [`Error::Connector`].
+    /// - Request failures are [`Error::Fetch`].
+    /// - Name clashes are [`Error::DuplicateName`], and names over 64 bytes are
+    ///   [`Error::NameTooLong`].
+    /// - An HTTP client that cannot be built is [`Error::HttpClient`].
+    pub async fn fetch(connector: ConnectorConfig, config: OpenApiConfig) -> Result<Self, Error> {
+        connector.validate(&config)?;
+        let meta = MetadataClient::new(&connector);
+        let details = meta.details().await?;
+        let instructions = connector.tool_instructions.as_deref();
+        let mut planned: Vec<(String, String, Value, ToolKind)> = Vec::new();
+        for (entity, requested) in &connector.entities {
+            let metadata = meta.entity(entity).await?;
+            if snake_case(entity).is_empty() {
+                return Err(Error::Connector {
+                    message: format!("entity {entity:?} gives an empty tool name"),
+                });
+            }
+            for op in select_operations(entity, requested, &metadata.operations)? {
+                planned.push((
+                    entity_tool_name(op, entity),
+                    entity_description(op, entity, instructions),
+                    entity_parameters(op, &metadata.json_schema),
+                    ToolKind::Entity {
+                        entity: entity.clone(),
+                        op,
+                    },
+                ));
+            }
+        }
+        for action in &connector.actions {
+            let metadata = meta.action(action).await?;
+            let name = action_tool_name(&metadata.display_name);
+            if name.is_empty() {
+                return Err(Error::Connector {
+                    message: format!(
+                        "action {action}: display name {:?} gives an empty tool name",
+                        metadata.display_name
+                    ),
+                });
+            }
+            let (kind, parameters) = if action == QUERY_ACTION {
+                (ToolKind::Query, query_parameters())
+            } else {
+                (
+                    ToolKind::Action {
+                        action: action.clone(),
+                    },
+                    action_parameters(&metadata.input_schema),
+                )
+            };
+            planned.push((
+                name,
+                action_description(action, &metadata.description, instructions),
+                parameters,
+                kind,
+            ));
+        }
+        let mut seen = HashSet::new();
+        for (name, ..) in &planned {
+            if !seen.insert(name.clone()) {
+                return Err(Error::DuplicateName { name: name.clone() });
+            }
+            let exposed = if config.prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{}_{name}", config.prefix)
+            };
+            if exposed.len() > MAX_NAME_BYTES {
+                return Err(Error::NameTooLong { name: exposed });
+            }
+        }
+        let integration = &connector.integration;
+        let shared = Arc::new(ConnectorShared {
+            // Redirects are not followed, so the credentials and the body never reach another
+            // host.
+            client: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|err| Error::HttpClient {
+                    source: Box::new(err),
+                })?,
+            credentials: connector.credentials.clone(),
+            execute_url: format!(
+                "{}/v2/projects/{}/locations/{}/integrations/{integration}:execute{}",
+                connector.integrations_url(),
+                connector.project,
+                connector.location,
+                format_args!("?triggerId=api_trigger/{integration}"),
+            ),
+            project: connector.project.clone(),
+            not_found_hint: format!(
+                "the {integration} integration may not be provisioned in projects/{}/locations/{}; \
+                 see the gadk-openapi README",
+                connector.project, connector.location
+            ),
+            details,
+            headers: config.headers,
+            timeout: config.timeout,
+            max_response_bytes: config.max_response_bytes,
+            require_confirmation: config.require_confirmation,
+            confirmation_provider: config.confirmation_provider,
+        });
+        let tools = planned
+            .into_iter()
+            .map(|(name, description, parameters, kind)| {
+                ConnectorTool::new(name, description, parameters, kind, shared.clone())
+            })
+            .collect();
+        Ok(Self {
+            tools,
+            prefix: config.prefix,
+            tool_filter: config.tool_filter,
+        })
+    }
+}
+
+impl fmt::Debug for ConnectorToolset {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConnectorToolset")
+            .field(
+                "tools",
+                &self
+                    .tools
+                    .iter()
+                    .map(ConnectorTool::original_name)
+                    .collect::<Vec<_>>(),
+            )
+            .field("prefix", &self.prefix)
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait::async_trait]
+impl Toolset for ConnectorToolset {
+    /// `connector_toolset`.
+    fn name(&self) -> &str {
+        "connector_toolset"
+    }
+
+    /// The tools in build order, filtered by `tool_filter` (which sees the unprefixed names),
+    /// then renamed `<prefix>_<name>` when `prefix` is set.
+    async fn tools(&self, ctx: &ReadonlyContext) -> Result<Vec<Arc<dyn Tool>>, ToolError> {
+        let mut tools: Vec<Arc<dyn Tool>> = Vec::with_capacity(self.tools.len());
+        for tool in &self.tools {
+            if let Some(filter) = &self.tool_filter
+                && !filter(ctx, tool)
+            {
+                continue;
+            }
+            let mut tool = tool.clone();
+            if !self.prefix.is_empty() {
+                tool.expose_as(format!("{}_{}", self.prefix, tool.original_name()));
+            }
+            tools.push(Arc::new(tool));
+        }
+        Ok(tools)
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
     }
 }
 
