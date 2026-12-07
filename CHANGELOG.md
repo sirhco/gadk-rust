@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.49] - 2026-12-06
+
 ### Added
 
 - `gadk-auth`: `consent::consent_failed_result()`, the `{"status": "consent_failed", â€¦}` result a
@@ -1511,7 +1513,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.48...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.49...HEAD
+[0.5.49]: https://github.com/sirhco/gadk-rust/compare/v0.5.48...v0.5.49
 [0.5.48]: https://github.com/sirhco/gadk-rust/compare/v0.5.47...v0.5.48
 [0.5.47]: https://github.com/sirhco/gadk-rust/compare/v0.5.46...v0.5.47
 [0.5.46]: https://github.com/sirhco/gadk-rust/compare/v0.5.45...v0.5.46
