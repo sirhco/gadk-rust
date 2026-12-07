@@ -160,8 +160,8 @@ impl RestApiTool {
 
     /// Sends `parts`. On a consent error from the credential provider it asks
     /// `gadk_auth::consent::handle`: on `Retry` it builds the request again from `args` and sends
-    /// it once more (a consent error then gives the `consent_failed` result); on `Requested` (or any
-    /// later step) it returns the pending result.
+    /// it once more (a consent error then gives the `consent_failed` result); on `Requested` (or
+    /// any later step) it returns the pending result.
     async fn call(
         &self,
         ctx: &Context,
@@ -251,7 +251,8 @@ impl RunnableTool for RestApiTool {
                     // `request_confirmation` also sets `skip_summarization`.
                     ctx.request_confirmation(
                         &format!(
-                            "Please approve or reject the tool call {}() by responding with a FunctionResponse with an expected ToolConfirmation payload.",
+                            "Please approve or reject the tool call {}() by responding with a \
+                             FunctionResponse with an expected ToolConfirmation payload.",
                             self.name
                         ),
                         None,

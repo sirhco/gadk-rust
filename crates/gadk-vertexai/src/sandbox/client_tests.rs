@@ -407,6 +407,7 @@ fn options_debug_hides_secrets() {
     assert_eq!(SandboxLanguage::JavaScript.display_name(), "JavaScript");
 }
 
+/// A JSON output chunk with no or empty `data` yields empty output.
 #[tokio::test]
 async fn execute_json_chunk_without_data_is_empty() {
     let server = FakeServer::sequence(vec![
