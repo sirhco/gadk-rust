@@ -15,7 +15,9 @@
 //! Integration Connectors: a connection's entity operations and actions as tools
 //! ([`ConnectorConfig`], and the toolset built from it).
 
+pub(crate) mod metadata;
 pub(crate) mod schema;
+pub(crate) mod tool;
 
 use std::fmt;
 use std::sync::Arc;
