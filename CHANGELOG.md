@@ -19,6 +19,11 @@ the public API.
   - Also new: `Error::Connector` and `DEFAULT_POLL_TIMEOUT`.
 - Example `integration_connectors`.
 
+### Changed
+
+- `gadk-openapi`: asking `ConnectorToolset` for an entity operation the entity does not support
+  fails with an error that lists the entity's supported operations.
+
 ## [0.5.49] - 2026-12-06
 
 ### Added

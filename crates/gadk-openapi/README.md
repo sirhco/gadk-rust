@@ -291,6 +291,20 @@ let toolset = ConnectorToolset::fetch(
   - The credentials (Application Default Credentials by default, or
     `ConnectorConfig::credentials`) need `roles/connectors.viewer` to read the schemas and
     `roles/integrations.integrationInvoker` to run the calls.
+- **Setup notes:**
+  - A connection created through the Connectors REST API without authentication still needs
+    `"authConfig": {"authType": "AUTH_TYPE_UNSPECIFIED"}`. Without it the connection goes to
+    state `ERROR` with "Unable to create a connector instance."; the cause ("No Auth type
+    configured") shows only in the connection's Cloud Logging logs, turned on with
+    `logConfig.enabled`.
+  - For the BigQuery connector, the connection's service account needs
+    `roles/bigquery.jobUser` and `roles/bigquery.readSessionUser` on the project, and
+    `roles/bigquery.dataViewer` on the dataset (plus `roles/bigquery.dataEditor` for create,
+    update and delete). List calls use the BigQuery Storage Read API; without
+    `readSessionUser` they fail with "does not have 'bigquery.readsessions.create' permission".
+  - An entity only offers the operations its schema lists; a BigQuery table without a primary
+    key, for example, has no GET. Asking for an unsupported operation in `entity_operations`
+    fails with an error naming the supported ones.
 - **Tools:**
   - Each entity gets `list_{entity}`, `get_{entity}`, `create_{entity}`, `update_{entity}` and
     `delete_{entity}`, as the entity supports them. The names are in snake_case.
