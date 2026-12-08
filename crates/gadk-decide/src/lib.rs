@@ -17,6 +17,27 @@
 //! or rate on a scale ([`Question::Score`]). A [`DecisionBackend`] answers them with
 //! probabilities and a confidence instead of generated text. The types follow the concepts of
 //! Google's Decisions API.
+//!
+//! [`SamplingBackend`] answers on Vertex AI by sampling a Gemini model (default
+//! `gemini-3.5-flash-lite`): each question is asked in several prompt variations, each call
+//! returns several samples, and the pooled votes become probabilities. They are vote shares, not
+//! trained calibration.
+//!
+//! ```no_run
+//! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+//! use gadk_decide::{Answer, DecisionBackend, DecisionRequest, Question, SamplingBackend};
+//! use gadk_gemini::{ClientConfig, GeminiModel};
+//!
+//! let model = GeminiModel::new_concrete("gemini-3.5-flash-lite", ClientConfig::default()).await?;
+//! let backend = SamplingBackend::new(model);
+//! let request = DecisionRequest::new("I was charged twice.")
+//!     .question("urgent", Question::noul("Does this need action today?"));
+//! let response = backend.decide(&request).await?;
+//! if let Some(Answer::Noul { noul, .. }) = response.answers.get("urgent") {
+//!     println!("P(urgent) = {noul:.2}");
+//! }
+//! # Ok(()) }
+//! ```
 
 mod backend;
 mod error;

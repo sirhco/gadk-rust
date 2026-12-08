@@ -68,6 +68,11 @@ pub use gadk_auth as auth;
 /// of `gadk-bigquery`).
 #[cfg(feature = "bigquery")]
 pub use gadk_bigquery as bigquery;
+/// Typed decisions with probabilities: yes/no, choice and score questions about an input,
+/// answered by sampling Gemini (feature `decide`, not on by default; re-export of
+/// `gadk-decide`).
+#[cfg(feature = "decide")]
+pub use gadk_decide as decide;
 pub use gadk_engine as engine;
 /// Offline agent evaluation: YAML eval sets, deterministic, tool-trajectory and LLM-judge
 /// scorers, and per-variant reports (feature `eval`, not on by default; re-export of `gadk-eval`).

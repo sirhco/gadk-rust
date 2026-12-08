@@ -1276,6 +1276,7 @@ dependencies = [
  "gadk-artifact-gcs",
  "gadk-auth",
  "gadk-bigquery",
+ "gadk-decide",
  "gadk-engine",
  "gadk-eval",
  "gadk-gemini",

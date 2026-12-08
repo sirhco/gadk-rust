@@ -671,6 +671,14 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-decide -> gadk-gemini is missing" in e for e in errs), errs)
 
+    def test_only_the_facade_depends_on_decide_and_optionally(self):
+        self.assertEqual([c for c, deps in cwd.ALLOWED.items() if "gadk-decide" in deps], ["gadk"])
+        self.assertIn(("gadk", "gadk-decide"), cwd.OPTIONAL)
+        self.edit("gadk", "gadk-decide = { workspace = true, optional = true }",
+                  "gadk-decide = { workspace = true }")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk -> gadk-decide must be optional = true" in e for e in errs), errs)
+
 
 if __name__ == "__main__":
     unittest.main()
