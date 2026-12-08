@@ -1,0 +1,26 @@
+[package]
+name = "gadk-decide"
+description = "Typed decisions with probabilities for gadk: yes/no, choice and score questions answered by sampling Gemini"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gadk-genai = { workspace = true }
+gadk-model = { workspace = true }
+gadk-gemini = { workspace = true }
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+gadk-model = { workspace = true, features = ["test-util"] }
+tokio = { workspace = true }

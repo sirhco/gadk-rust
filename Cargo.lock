@@ -1276,6 +1276,7 @@ dependencies = [
  "gadk-artifact-gcs",
  "gadk-auth",
  "gadk-bigquery",
+ "gadk-decide",
  "gadk-engine",
  "gadk-eval",
  "gadk-gemini",
@@ -1700,6 +1701,20 @@ dependencies = [
  "thiserror",
  "tokio",
  "url",
+]
+
+[[package]]
+name = "gadk-decide"
+version = "0.5.50"
+dependencies = [
+ "futures",
+ "gadk-gemini",
+ "gadk-genai",
+ "gadk-model",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

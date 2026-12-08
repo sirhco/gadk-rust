@@ -7,6 +7,21 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-gemini`: `GeminiModel::generate_content_response` returns the whole
+  `GenerateContentResponse` with every candidate; the `Llm` trait keeps only the first.
+- `gadk-decide`: typed decisions with probabilities. A `DecisionRequest` holds an input and
+  `noul` (yes/no), `choice` and `score` questions; a `DecisionBackend` answers each with
+  probabilities and a confidence. The types follow Google's Decisions API.
+  - `SamplingBackend` answers on Vertex AI with `gemini-3.5-flash-lite`: each question is asked
+    in several prompt variations, each call returning several samples restricted to the allowed
+    labels, and the pooled votes become smoothed probabilities, optionally rescaled by a
+    `Calibration` temperature.
+  - Builder settings with range checks, a call limit, a concurrency limit and partial-failure
+    tolerance; a blocked input returns `prompt_feedback` and no answers.
+  - Façade feature `decide` (`gadk::decide`); example `decide_triage`.
+
 ## [0.5.50] - 2026-12-07
 
 ### Added

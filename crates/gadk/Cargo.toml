@@ -32,6 +32,9 @@ session-firestore = ["dep:gadk-session-firestore"]
 # Long-term memory in BigQuery, searched with embeddings and VECTOR_SEARCH
 # (gadk-memory-bigquery); not in `default`.
 memory-bigquery = ["dep:gadk-memory-bigquery"]
+# Typed decisions with probabilities: yes/no, choice and score questions answered by sampling
+# Gemini (gadk-decide); not in `default`.
+decide = ["dep:gadk-decide"]
 # Artifacts in Google Cloud Storage (gadk-artifact-gcs); not in `default`.
 gcs = ["dep:gadk-artifact-gcs"]
 # Versioned prompt registry (gadk-prompts); not in `default`.
@@ -85,6 +88,7 @@ gadk-artifact = { workspace = true }
 gadk-artifact-gcs = { workspace = true, optional = true }
 gadk-memory = { workspace = true }
 gadk-memory-bigquery = { workspace = true, optional = true }
+gadk-decide = { workspace = true, optional = true }
 gadk-agent = { workspace = true }
 gadk-engine = { workspace = true }
 gadk-tools = { workspace = true }
@@ -261,6 +265,10 @@ required-features = ["session-firestore", "gemini"]
 [[example]]
 name = "bigquery_memory"
 required-features = ["memory-bigquery", "gemini"]
+
+[[example]]
+name = "decide_triage"
+required-features = ["decide", "gemini"]
 
 [[example]]
 name = "gcs_artifacts"

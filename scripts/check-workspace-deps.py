@@ -191,6 +191,7 @@ ALLOWED = {
     "gadk-eval-monitor": {"gadk-agent", "gadk-cloudtrace", "gadk-engine", "gadk-eval",
                           "gadk-gemini", "gadk-model", "gadk-platform", "gadk-prompts",
                           "gadk-prompts-cli"},
+    "gadk-decide": {"gadk-genai", "gadk-model", "gadk-gemini"},
     "gadk": {"gadk-genai", "gadk-platform", "gadk-model", "gadk-session", "gadk-gemini",
              "gadk-agent", "gadk-engine", "gadk-tools", "gadk-auth", "gadk-mcp", "gadk-artifact",
              "gadk-memory", "gadk-anthropic", "gadk-openai", "gadk-session-database",
@@ -198,7 +199,7 @@ ALLOWED = {
              "gadk-a2a", "gadk-launcher", "gadk-agentregistry", "gadk-telemetry",
              "gadk-agentanalytics", "gadk-prompts", "gadk-prompts-firestore", "gadk-eval",
              "gadk-bigquery", "gadk-openapi",
-             "gadk-memory-bigquery"},
+             "gadk-memory-bigquery", "gadk-decide"},
 }
 # (crate, dependency) normal edges that must be `optional = true`.
 OPTIONAL = {("gadk-engine", "gadk-gemini"), ("gadk-engine", "gadk-httprr"), ("gadk-a2a", "gadk-server"),
@@ -209,7 +210,7 @@ OPTIONAL = {("gadk-engine", "gadk-gemini"), ("gadk-engine", "gadk-httprr"), ("ga
             ("gadk", "gadk-prompts-firestore"), ("gadk", "gadk-eval"),
             ("gadk", "gadk-bigquery"), ("gadk-analytics", "gadk-model"),
             ("gadk", "gadk-openapi"), ("gadk", "gadk-session-firestore"),
-            ("gadk", "gadk-memory-bigquery")}
+            ("gadk", "gadk-memory-bigquery"), ("gadk", "gadk-decide")}
 FACADE = "gadk"  # no crate may dev-depend on the façade
 ENGINE_DEPENDENTS = ("gadk", "gadk-tools", "gadk-server", "gadk-a2a", "gadk-launcher",
                      "gadk-agentregistry", "gadk-telemetry", "gadk-configurable",
