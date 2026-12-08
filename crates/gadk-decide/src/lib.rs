@@ -21,6 +21,7 @@
 mod backend;
 mod error;
 mod types;
+mod validate;
 
 pub use backend::DecisionBackend;
 pub use error::DecideError;
@@ -28,3 +29,4 @@ pub use types::{
     Answer, DecisionInput, DecisionRequest, DecisionResponse, NoulCriteria, PromptFeedback,
     Question, Usage,
 };
+pub use validate::validate;
