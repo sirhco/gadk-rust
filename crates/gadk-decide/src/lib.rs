@@ -20,6 +20,8 @@
 
 mod backend;
 mod error;
+mod prompt;
+mod rng;
 mod types;
 mod validate;
 
