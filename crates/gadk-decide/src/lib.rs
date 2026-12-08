@@ -22,12 +22,18 @@ mod backend;
 mod error;
 mod prompt;
 mod rng;
+mod sampling;
 mod types;
 mod validate;
 mod vote;
 
 pub use backend::DecisionBackend;
 pub use error::DecideError;
+pub use sampling::{
+    Calibration, DEFAULT_MAX_CALLS, DEFAULT_MAX_CONCURRENCY, DEFAULT_MIN_VALID_FRACTION,
+    DEFAULT_SAMPLES, DEFAULT_SEED, DEFAULT_TEMPERATURE, DEFAULT_VARIATIONS, SamplingBackend,
+    SamplingBackendBuilder,
+};
 pub use types::{
     Answer, DecisionInput, DecisionRequest, DecisionResponse, NoulCriteria, PromptFeedback,
     Question, Usage,

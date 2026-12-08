@@ -13,7 +13,6 @@
 // limitations under the License.
 
 //! Pooled votes → smoothed, optionally calibrated probabilities → answers.
-#![allow(dead_code)] // used by SamplingBackend; removed in Task 7
 
 use std::collections::BTreeMap;
 

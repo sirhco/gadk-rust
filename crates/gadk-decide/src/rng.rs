@@ -15,7 +15,6 @@
 //! A small, portable PRNG: splitmix64 with a Fisher–Yates shuffle, and FNV-1a for seeding.
 //! Fixed algorithms keep the prompts of a seed identical across platforms and dependency
 //! versions.
-#![allow(dead_code)] // used by prompt.rs; removed in Task 7 when SamplingBackend uses it
 
 /// splitmix64 (Steele, Lea and Flood 2014).
 pub(crate) struct SplitMix64(u64);

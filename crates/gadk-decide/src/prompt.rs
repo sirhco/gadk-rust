@@ -13,7 +13,6 @@
 // limitations under the License.
 
 //! Prompt variations for one question.
-#![allow(dead_code)] // used by SamplingBackend; removed in Task 7
 
 use crate::rng::{SplitMix64, fnv1a64};
 use crate::{DecisionInput, DecisionRequest, Question};
