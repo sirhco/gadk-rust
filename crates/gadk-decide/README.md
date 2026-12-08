@@ -37,9 +37,10 @@ Credentials instead.
 ## Cost and latency
 
 A request makes `questions × variations` model calls, all in parallel up to `max_concurrency`.
-Each call bills the prompt (the input plus the question) once and one output token per sample,
-so billed input ≈ calls × prompt tokens. The input comes first in every prompt so Vertex can
-cache it across calls.
+Each call bills the prompt (the input plus the question) once and a label's worth of output
+tokens per sample (usually one), so billed input ≈ calls × prompt tokens. The input comes first
+in every prompt so Vertex's implicit caching can reuse it across calls, but only once prompts
+pass Vertex's minimum cacheable size; short inputs don't.
 
 Measured on 20 synthetic support tickets with one noul and one 3-option choice question
 (2026-12, `us`, defaults K=4, N=4, concurrency 8): p50 1.13 s, p95 11.53 s per request, about
@@ -67,8 +68,8 @@ checks every setting.
 | `max_concurrency` | `DEFAULT_MAX_CONCURRENCY` (8) | ≥ 1 |
 
 A request is all-or-nothing: if a question gets too few usable samples, `decide` fails with
-`DecideError::Incomplete` (or `DecideError::Model` when every call for it failed). A blocked
-input returns a response with `prompt_feedback` and no answers.
+`DecideError::Incomplete` (or `DecideError::Model` when it got no usable samples and at least
+one call failed). A blocked input returns a response with `prompt_feedback` and no answers.
 
 ## Example
 
@@ -76,20 +77,17 @@ input returns a response with `prompt_feedback` and no answers.
 use gadk_decide::{Answer, DecisionBackend, DecisionRequest, Question, SamplingBackend};
 use gadk_gemini::{ClientConfig, GeminiModel};
 
-async fn triage() -> Result<(), Box<dyn std::error::Error>> {
-let model = GeminiModel::new_concrete("gemini-3.5-flash-lite", ClientConfig::default()).await?;
-let backend = SamplingBackend::new(model);
-let request = DecisionRequest::new("I was charged twice and nobody answers my emails.")
-    .question("urgent", Question::noul("Does this ticket need action today?"))
-    .question(
-        "team",
-        Question::choice("Which team?", [("billing", "payments"), ("technical", "bugs")]),
-    );
-let response = backend.decide(&request).await?;
-if let Some(Answer::Choice { choice, confidence, .. }) = response.answers.get("team") {
-    println!("{choice} ({confidence:.2})");
-}
-Ok(())
+async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+    let model =
+        GeminiModel::new_concrete("gemini-3.5-flash-lite", ClientConfig::default()).await?;
+    let backend = SamplingBackend::new(model);
+    let request = DecisionRequest::new("I was charged twice.")
+        .question("urgent", Question::noul("Does this need action today?"));
+    let response = backend.decide(&request).await?;
+    if let Some(Answer::Noul { noul, .. }) = response.answers.get("urgent") {
+        println!("P(urgent) = {noul:.2}");
+    }
+    Ok(())
 }
 ```
 

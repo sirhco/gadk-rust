@@ -310,7 +310,7 @@ impl SamplingBackend {
         }
 
         let total = k * self.settings.samples;
-        let required = (self.settings.min_valid_fraction * total as f64).ceil() as usize;
+        let required = required_samples(self.settings.min_valid_fraction, total);
         let mut results = results.into_iter();
         let mut answers = BTreeMap::new();
         for (id, question, variations) in &plans {
@@ -389,6 +389,12 @@ impl DecisionBackend for SamplingBackend {
     ) -> BoxFuture<'a, Result<DecisionResponse, DecideError>> {
         Box::pin(self.run(req))
     }
+}
+
+/// Usable samples needed out of `total`: `ceil(fraction × total)`, ignoring float error (so
+/// 0.1 × 30 needs 3, not 4), and at least 1.
+fn required_samples(fraction: f64, total: usize) -> usize {
+    ((fraction * total as f64 - 1e-9).ceil() as usize).max(1)
 }
 
 fn candidate_text(candidate: &Candidate) -> String {
@@ -541,5 +547,13 @@ mod builder {
             .unwrap();
         assert_eq!(backend.settings.variations, 32);
         assert_eq!(backend.settings.calibration.noul, Some(1.5));
+    }
+
+    #[test]
+    fn required_samples_ignores_float_error() {
+        assert_eq!(required_samples(0.1, 30), 3);
+        assert_eq!(required_samples(0.5, 16), 8);
+        assert_eq!(required_samples(0.5, 15), 8);
+        assert_eq!(required_samples(1e-12, 1), 1);
     }
 }

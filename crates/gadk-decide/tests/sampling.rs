@@ -183,6 +183,39 @@ async fn choice_follows_option_through_shuffles() {
 }
 
 #[tokio::test]
+async fn score_answer_through_backend() {
+    let client = ScriptedClient::new(|req| {
+        let label = label_of(&prompt_of(req), "level 1");
+        reply(&[label.as_str(); DEFAULT_SAMPLES])
+    });
+    let backend = SamplingBackend::new(model(&client).await);
+    let req = DecisionRequest::new("I was charged twice.").question(
+        "mood",
+        Question::score("How upset is the customer?", ["calm", "annoyed", "angry"]),
+    );
+    let resp = backend.decide(&req).await.unwrap();
+    let total = (DEFAULT_VARIATIONS * DEFAULT_SAMPLES) as f64;
+    let top = (total + 0.5) / (total + 1.5);
+    match &resp.answers["mood"] {
+        Answer::Score {
+            score,
+            probabilities,
+            legend,
+            confidence,
+            ..
+        } => {
+            // Every vote on level 1, smoothed symmetrically: the expectation stays at 1.
+            assert!((score - 1.0).abs() < 1e-9, "{score}");
+            assert!((probabilities["1"] - top).abs() < 1e-9);
+            assert!((probabilities["0"] - probabilities["2"]).abs() < 1e-12);
+            assert!((confidence - top).abs() < 1e-9);
+            assert_eq!(legend["1"], "annoyed");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
 async fn usage_is_summed() {
     let client = ScriptedClient::always(all("true"));
     let backend = SamplingBackend::new(model(&client).await);
@@ -225,6 +258,7 @@ async fn off_label_sample_is_unusable() {
             question,
             valid,
             required,
+            ..
         }) => {
             assert_eq!(question, "urgent");
             assert_eq!(valid, 0);
@@ -270,6 +304,7 @@ async fn partial_failure_below_threshold_is_incomplete() {
             question,
             valid,
             required,
+            ..
         }) => {
             assert_eq!(question, "urgent");
             assert_eq!(valid, DEFAULT_SAMPLES);
@@ -287,6 +322,24 @@ async fn all_calls_failed_is_model_error() {
         Err(DecideError::Model(ModelError::Api { code: 500, .. })) => {}
         other => panic!("{other:?}"),
     }
+}
+
+#[tokio::test]
+async fn failed_call_and_off_label_rest_is_model_error() {
+    let seen = AtomicUsize::new(0);
+    let client = ScriptedClient::new(move |_| {
+        if seen.fetch_add(1, Ordering::SeqCst) == 0 {
+            FakeResponse::json_status(500, SERVER_ERROR)
+        } else {
+            all("maybe")
+        }
+    });
+    let backend = SamplingBackend::new(model(&client).await);
+    match backend.decide(&ticket()).await {
+        Err(DecideError::Model(ModelError::Api { code: 500, .. })) => {}
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(client.hits(), DEFAULT_VARIATIONS);
 }
 
 #[tokio::test]

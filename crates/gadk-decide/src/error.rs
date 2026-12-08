@@ -23,11 +23,13 @@ pub enum DecideError {
     /// The request or the backend settings break a rule; no model call was made.
     #[error("invalid decision request: {0}")]
     Invalid(String),
-    /// A model call failed and no question could be answered without it.
+    /// A question got no usable samples and at least one of its calls failed; holds the
+    /// first such failure.
     #[error("model call failed: {0}")]
     Model(#[from] ModelError),
     /// Too few usable samples to answer `question`.
     #[error("question {question:?}: only {valid} usable samples, {required} required")]
+    #[non_exhaustive]
     Incomplete {
         /// The question ID.
         question: String,

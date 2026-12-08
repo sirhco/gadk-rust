@@ -18,9 +18,9 @@ use crate::{DecideError, DecisionInput, DecisionRequest, Question};
 
 const MAX_OPTIONS: usize = 255;
 
-/// Checks `req` against the rules every backend shares: at least one question, non-empty input
-/// text, question IDs of 1–64 characters of `[A-Za-z0-9_-]`, non-empty instructions and
-/// paraphrases, 2–255 choice options with valid option IDs, and 2–255 non-empty score levels.
+/// Checks `req` against the rules every backend shares: at least one question, non-blank input
+/// text, question IDs of 1–64 characters of `[A-Za-z0-9_-]`, non-blank instructions and
+/// paraphrases, 2–255 choice options with valid option IDs, and 2–255 non-blank score levels.
 pub fn validate(req: &DecisionRequest) -> Result<(), DecideError> {
     if req.questions.is_empty() {
         return Err(invalid("the request has no questions"));
