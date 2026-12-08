@@ -38,6 +38,242 @@
 //! }
 //! # Ok(()) }
 //! ```
+//!
+//! # Examples
+//!
+//! Each example below starts from a backend built like the one above.
+//!
+//! ## Choice: the chosen option and per-option probabilities
+//!
+//! ```no_run
+//! # use gadk_decide::SamplingBackend;
+//! # use gadk_gemini::{ClientConfig, GeminiModel};
+//! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+//! # let model =
+//! #     GeminiModel::new_concrete("gemini-3.5-flash-lite", ClientConfig::default()).await?;
+//! # let backend = SamplingBackend::new(model);
+//! use gadk_decide::{Answer, DecisionBackend, DecisionRequest, Question};
+//!
+//! let request = DecisionRequest::new("The app crashes when I open settings.").question(
+//!     "team",
+//!     Question::choice(
+//!         "Which team should handle this ticket?",
+//!         [("billing", "charges and refunds"), ("technical", "bugs and outages")],
+//!     ),
+//! );
+//! let response = backend.decide(&request).await?;
+//! if let Some(Answer::Choice { choice, probabilities, confidence, .. }) =
+//!     response.answers.get("team")
+//! {
+//!     println!("{choice} (confidence {confidence:.2})");
+//!     for (option, p) in probabilities {
+//!         println!("  {option}: {p:.2}");
+//!     }
+//! }
+//! # Ok(()) }
+//! ```
+//!
+//! ## Score: the expected level and the legend
+//!
+//! `score` is the expected level index (`0.0` = first level); `legend` maps each level index to
+//! its description.
+//!
+//! ```no_run
+//! # use gadk_decide::SamplingBackend;
+//! # use gadk_gemini::{ClientConfig, GeminiModel};
+//! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+//! # let model =
+//! #     GeminiModel::new_concrete("gemini-3.5-flash-lite", ClientConfig::default()).await?;
+//! # let backend = SamplingBackend::new(model);
+//! use gadk_decide::{Answer, DecisionBackend, DecisionRequest, Question};
+//!
+//! let request = DecisionRequest::new("Nobody has answered my emails for a week!").question(
+//!     "frustration",
+//!     Question::score("How frustrated is the customer?", ["calm", "annoyed", "furious"]),
+//! );
+//! let response = backend.decide(&request).await?;
+//! if let Some(Answer::Score { score, probabilities, legend, .. }) =
+//!     response.answers.get("frustration")
+//! {
+//!     println!("expected level {score:.2}");
+//!     for (level, description) in legend {
+//!         println!("  {level} {description}: {:.2}", probabilities[level]);
+//!     }
+//! }
+//! # Ok(()) }
+//! ```
+//!
+//! ## Noul with criteria and paraphrases
+//!
+//! [`NoulCriteria`] says what `true` and `false` mean; paraphrases are other wordings of the
+//! instructions that the prompt variations rotate through.
+//!
+//! ```no_run
+//! # use gadk_decide::SamplingBackend;
+//! # use gadk_gemini::{ClientConfig, GeminiModel};
+//! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+//! # let model =
+//! #     GeminiModel::new_concrete("gemini-3.5-flash-lite", ClientConfig::default()).await?;
+//! # let backend = SamplingBackend::new(model);
+//! use gadk_decide::{Answer, DecisionBackend, DecisionRequest, NoulCriteria, Question};
+//!
+//! let question = Question::noul("Does the customer ask to cancel the subscription?")
+//!     .with_criteria(
+//!         NoulCriteria::new()
+//!             .with_true_description("an explicit request to cancel or not renew")
+//!             .with_false_description("complaints or questions without a cancel request"),
+//!     )
+//!     .with_paraphrases(["Is the customer trying to end the subscription?"]);
+//! let request = DecisionRequest::new("Please stop charging me, I'm done.")
+//!     .question("cancel", question);
+//! let response = backend.decide(&request).await?;
+//! if let Some(Answer::Noul { noul, .. }) = response.answers.get("cancel") {
+//!     println!("P(cancel) = {noul:.2}");
+//! }
+//! # Ok(()) }
+//! ```
+//!
+//! ## Custom settings
+//!
+//! [`SamplingBackend::builder`] checks every setting in `build`.
+//!
+//! ```no_run
+//! # use gadk_gemini::{ClientConfig, GeminiModel};
+//! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+//! use gadk_decide::{Calibration, SamplingBackend};
+//!
+//! let model =
+//!     GeminiModel::new_concrete("gemini-3.5-flash-lite", ClientConfig::default()).await?;
+//! let backend = SamplingBackend::builder(model)
+//!     .variations(6) // prompt variations per question
+//!     .samples(4) // samples per call
+//!     .temperature(0.8)
+//!     .max_concurrency(4) // model calls in flight at once
+//!     .calibration(Calibration::new().with_noul(1.5).with_choice(1.2))
+//!     .build()?;
+//! # let _ = backend;
+//! # Ok(()) }
+//! ```
+//!
+//! ## Routing with a confidence threshold
+//!
+//! ```no_run
+//! # use gadk_decide::SamplingBackend;
+//! # use gadk_gemini::{ClientConfig, GeminiModel};
+//! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+//! # let model =
+//! #     GeminiModel::new_concrete("gemini-3.5-flash-lite", ClientConfig::default()).await?;
+//! # let backend = SamplingBackend::new(model);
+//! use gadk_decide::{Answer, DecisionBackend, DecisionRequest, Question};
+//!
+//! let options = [("billing", "charges and refunds"), ("technical", "bugs and outages")];
+//! let request = DecisionRequest::new("I was charged twice.")
+//!     .question("team", Question::choice("Which team should handle this?", options));
+//! let response = backend.decide(&request).await?;
+//! let handler = match response.answers.get("team") {
+//!     Some(Answer::Choice { choice, confidence, .. }) if *confidence >= 0.8 => {
+//!         choice.as_str()
+//!     }
+//!     _ => "human-review",
+//! };
+//! println!("route to {handler}");
+//! # Ok(()) }
+//! ```
+//!
+//! ## Agent guardrail
+//!
+//! Check an agent's drafted reply before it is sent.
+//!
+//! ```no_run
+//! # use gadk_decide::SamplingBackend;
+//! # use gadk_gemini::{ClientConfig, GeminiModel};
+//! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+//! # let model =
+//! #     GeminiModel::new_concrete("gemini-3.5-flash-lite", ClientConfig::default()).await?;
+//! # let backend = SamplingBackend::new(model);
+//! use gadk_decide::{Answer, DecisionBackend, DecisionRequest, Question};
+//!
+//! let draft = "No problem, I've refunded your last two payments.";
+//! let request = DecisionRequest::new(draft).question(
+//!     "risky",
+//!     Question::noul("Does this reply promise a refund or share account details?"),
+//! );
+//! let response = backend.decide(&request).await?;
+//! let risky = match response.answers.get("risky") {
+//!     Some(Answer::Noul { noul, .. }) => *noul,
+//!     _ => 1.0, // no answer: treat as risky
+//! };
+//! if risky > 0.3 {
+//!     println!("blocked (P = {risky:.2}); sending to a person");
+//! } else {
+//!     println!("send: {draft}");
+//! }
+//! # Ok(()) }
+//! ```
+//!
+//! ## Batch processing
+//!
+//! Decide over many records concurrently with one backend. Its `max_concurrency` limit covers
+//! every request in flight (clones of a backend share the same limit), so a large batch does
+//! not flood the model.
+//!
+//! ```no_run
+//! # use gadk_decide::SamplingBackend;
+//! # use gadk_gemini::{ClientConfig, GeminiModel};
+//! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+//! # let model =
+//! #     GeminiModel::new_concrete("gemini-3.5-flash-lite", ClientConfig::default()).await?;
+//! # let backend = SamplingBackend::new(model);
+//! use futures::future::join_all;
+//! use gadk_decide::{Answer, DecisionBackend, DecisionRequest, Question};
+//!
+//! let records = ["Great product, thanks!", "Refund me now or I sue.", "Where is my order?"];
+//! let decisions = join_all(records.iter().map(|record| {
+//!     let backend = &backend;
+//!     async move {
+//!         let request = DecisionRequest::new(*record)
+//!             .question("complaint", Question::noul("Is this a complaint?"));
+//!         backend.decide(&request).await
+//!     }
+//! }))
+//! .await;
+//! for (record, decision) in records.iter().zip(decisions) {
+//!     match decision?.answers.get("complaint") {
+//!         Some(Answer::Noul { noul, .. }) => println!("{noul:.2} {record}"),
+//!         _ => println!("-    {record}"),
+//!     }
+//! }
+//! # Ok(()) }
+//! ```
+//!
+//! ## Error handling
+//!
+//! ```no_run
+//! # use gadk_decide::SamplingBackend;
+//! # use gadk_gemini::{ClientConfig, GeminiModel};
+//! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+//! # let model =
+//! #     GeminiModel::new_concrete("gemini-3.5-flash-lite", ClientConfig::default()).await?;
+//! # let backend = SamplingBackend::new(model);
+//! use gadk_decide::{DecideError, DecisionBackend, DecisionRequest, Question};
+//!
+//! let request = DecisionRequest::new("some user text")
+//!     .question("spam", Question::noul("Is this spam?"));
+//! match backend.decide(&request).await {
+//!     Ok(response) if response.prompt_feedback.is_some() => {
+//!         let reason = response.prompt_feedback.and_then(|f| f.block_reason);
+//!         println!("input blocked: {reason:?}"); // no answers
+//!     }
+//!     Ok(response) => println!("{:?}", response.answers),
+//!     Err(DecideError::Incomplete { question, valid, required, .. }) => {
+//!         println!("{question}: {valid} of {required} usable samples; retry later");
+//!     }
+//!     Err(DecideError::Model(e)) => println!("model call failed: {e}"),
+//!     Err(DecideError::Invalid(why)) => println!("bad request or settings: {why}"),
+//!     Err(e) => println!("other error: {e}"),
+//! }
+//! # Ok(()) }
+//! ```
 
 mod backend;
 mod error;

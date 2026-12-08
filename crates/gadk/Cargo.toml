@@ -271,6 +271,10 @@ name = "decide_triage"
 required-features = ["decide", "gemini"]
 
 [[example]]
+name = "decide_guardrail"
+required-features = ["decide", "gemini"]
+
+[[example]]
 name = "gcs_artifacts"
 required-features = ["gcs"]
 
