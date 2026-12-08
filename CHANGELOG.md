@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.51] - 2026-12-08
+
 ### Added
 
 - `gadk-gemini`: `GeminiModel::generate_content_response` returns the whole
@@ -20,7 +22,8 @@ the public API.
     `Calibration` temperature.
   - Builder settings with range checks, a call limit, a concurrency limit and partial-failure
     tolerance; a blocked input returns `prompt_feedback` and no answers.
-  - Façade feature `decide` (`gadk::decide`); example `decide_triage`.
+  - Façade feature `decide` (`gadk::decide`); examples `decide_triage` and `decide_guardrail`;
+    usage examples in the crate docs and README.
 
 ## [0.5.50] - 2026-12-07
 
@@ -1542,7 +1545,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger �
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.50...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.51...HEAD
+[0.5.51]: https://github.com/sirhco/gadk-rust/compare/v0.5.50...v0.5.51
 [0.5.50]: https://github.com/sirhco/gadk-rust/compare/v0.5.49...v0.5.50
 [0.5.49]: https://github.com/sirhco/gadk-rust/compare/v0.5.48...v0.5.49
 [0.5.48]: https://github.com/sirhco/gadk-rust/compare/v0.5.47...v0.5.48
