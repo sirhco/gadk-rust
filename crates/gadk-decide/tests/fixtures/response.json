@@ -1,0 +1,9 @@
+{"answers": {
+   "urgent": {"type": "noul", "noul": 0.81, "confidence": 0.81},
+   "team":   {"type": "choice", "choice": "billing", "confidence": 0.9,
+              "probabilities": {"billing": 0.9, "technical": 0.05, "account": 0.05}},
+   "mood":   {"type": "score", "score": 1.2, "confidence": 0.6,
+              "probabilities": {"0": 0.1, "1": 0.6, "2": 0.3},
+              "legend": {"0": "calm", "1": "annoyed", "2": "angry"}}},
+ "usage": {"prompt_tokens": 420, "output_tokens": 96, "thinking_tokens": 0,
+           "cached_tokens": 0, "total_tokens": 516, "calls": 12}}

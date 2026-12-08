@@ -665,6 +665,12 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk -> gadk-memory-bigquery must be optional = true" in e for e in errs), errs)
 
+    def test_decide_edges_are_exactly_genai_model_gemini(self):
+        self.assertEqual(cwd.ALLOWED["gadk-decide"], {"gadk-genai", "gadk-model", "gadk-gemini"})
+        self.edit("gadk-decide", "gadk-gemini = { workspace = true }\n", "")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk-decide -> gadk-gemini is missing" in e for e in errs), errs)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,3 @@
+{"answers": {}, "prompt_feedback": {"block_reason": "safety", "block_reason_message": "..."},
+ "usage": {"prompt_tokens": 35, "output_tokens": 0, "thinking_tokens": 0,
+           "cached_tokens": 0, "total_tokens": 35, "calls": 1}}

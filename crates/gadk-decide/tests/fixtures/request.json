@@ -1,0 +1,8 @@
+{"input": "I was charged twice.",
+ "questions": {
+   "urgent": {"type": "noul", "instructions": "Is this urgent?",
+              "criteria": {"true_description": "needs action today"}},
+   "team":   {"type": "choice", "instructions": "Which team?",
+              "criteria": {"billing": "payments", "technical": "", "account": ""}},
+   "mood":   {"type": "score", "instructions": "How frustrated?",
+              "criteria": ["calm", "annoyed", "angry"]}}}

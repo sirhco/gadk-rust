@@ -191,6 +191,7 @@ ALLOWED = {
     "gadk-eval-monitor": {"gadk-agent", "gadk-cloudtrace", "gadk-engine", "gadk-eval",
                           "gadk-gemini", "gadk-model", "gadk-platform", "gadk-prompts",
                           "gadk-prompts-cli"},
+    "gadk-decide": {"gadk-genai", "gadk-model", "gadk-gemini"},
     "gadk": {"gadk-genai", "gadk-platform", "gadk-model", "gadk-session", "gadk-gemini",
              "gadk-agent", "gadk-engine", "gadk-tools", "gadk-auth", "gadk-mcp", "gadk-artifact",
              "gadk-memory", "gadk-anthropic", "gadk-openai", "gadk-session-database",
