@@ -151,6 +151,18 @@ impl GeminiModel {
         &self.inner.resolved
     }
 
+    /// Sends `req` to `generateContent` and returns the whole response with every candidate
+    /// (set `candidate_count` in the request config to get several). [`Llm::generate_content`]
+    /// keeps only the first candidate. Preparation, request options, extras, headers, timeout
+    /// and automatic continuation are the same as for the non-streaming `generate_content`.
+    pub async fn generate_content_response(
+        &self,
+        req: LlmRequest,
+    ) -> Result<GenerateContentResponse, ModelError> {
+        let prepared = self.inner.prepare(req)?;
+        generate_hops(prepared).await
+    }
+
     /// Opens a Live (bidi streaming) connection to this model (with
     /// the model's name and client configuration).
     pub async fn live_connect(

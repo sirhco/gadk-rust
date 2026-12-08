@@ -7,6 +7,11 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-gemini`: `GeminiModel::generate_content_response` returns the whole
+  `GenerateContentResponse` with every candidate; the `Llm` trait keeps only the first.
+
 ## [0.5.50] - 2026-12-07
 
 ### Added
