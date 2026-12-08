@@ -24,6 +24,7 @@ mod prompt;
 mod rng;
 mod types;
 mod validate;
+mod vote;
 
 pub use backend::DecisionBackend;
 pub use error::DecideError;
