@@ -38,7 +38,10 @@ async fn vertex_generate_through_the_retrying_transport() {
     .await
     .expect("model");
     let req = LlmRequest {
-        contents: vec![Content::from_text("Reply with the single word: pong", "user")],
+        contents: vec![Content::from_text(
+            "Reply with the single word: pong",
+            "user",
+        )],
         ..Default::default()
     };
     let out: Vec<_> = model.generate_content(req, false).collect().await;
