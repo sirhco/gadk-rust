@@ -66,10 +66,28 @@ checks every setting.
 | `min_valid_fraction` | 0.5 | (0, 1] |
 | `max_calls` (questions × variations) | 64 | ≥ 1 |
 | `max_concurrency` | `DEFAULT_MAX_CONCURRENCY` (8) | ≥ 1 |
+| `timeout` | none | > 0 |
 
 A request is all-or-nothing: if a question gets too few usable samples, `decide` fails with
 `DecideError::Incomplete` (or `DecideError::Model` when it got no usable samples and at least
 one call failed). A blocked input returns a response with `prompt_feedback` and no answers.
+
+### Failures, usage and timeouts
+
+- `decide_with_usage` returns a `DecisionOutcome` with the result and the usage of every call
+  that returned a response, also when the decision failed, so failed decisions can be billed
+  and logged. `decide` returns the same result without the usage on failure.
+- `timeout(Duration)` bounds one decision, counted from the start of its calls and including
+  time waiting for a concurrency permit (shared by clones of the backend). Calls still running
+  at the deadline are dropped and count as failed; if every question still has enough usable
+  samples the decision answers, otherwise it fails with `DecideError::Timeout`. Once the
+  deadline has passed, any question short of usable samples fails with `Timeout`, even if its
+  own calls failed with errors.
+- A call failing with HTTP 401, 403 or 404 (bad credentials, no access, unknown model) stops
+  the remaining calls at once and fails with `DecideError::Model`. Other failures (400, 429,
+  5xx, network) count against `min_valid_fraction` and the other calls go on.
+- Usage covers calls that returned a response. A call dropped by a timeout or an early stop may
+  still be billed by Vertex but is not counted.
 
 ## Usage examples
 
@@ -292,6 +310,7 @@ async fn demo(backend: &SamplingBackend) -> Result<(), Box<dyn std::error::Error
         }
         Err(DecideError::Model(e)) => println!("model call failed: {e}"),
         Err(DecideError::Invalid(why)) => println!("bad request or settings: {why}"),
+        Err(DecideError::Timeout { after, .. }) => println!("no answer within {after:?}"),
         Err(e) => println!("other error: {e}"),
     }
     Ok(())

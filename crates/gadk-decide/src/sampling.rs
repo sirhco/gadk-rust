@@ -16,8 +16,11 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
-use futures::future::{BoxFuture, join_all};
+use futures::StreamExt;
+use futures::future::BoxFuture;
+use futures::stream::FuturesUnordered;
 use gadk_gemini::GeminiModel;
 use gadk_genai::{
     Candidate, GenerateContentConfig, GenerateContentResponse, Schema, ThinkingConfig, Type,
@@ -27,8 +30,8 @@ use tokio::sync::Semaphore;
 
 use crate::prompt::{Variation, build_variations, input_text, option_count};
 use crate::{
-    DecideError, DecisionBackend, DecisionRequest, DecisionResponse, PromptFeedback, Question,
-    Usage, validate, vote,
+    DecideError, DecisionBackend, DecisionOutcome, DecisionRequest, DecisionResponse,
+    PromptFeedback, Question, Usage, validate, vote,
 };
 
 /// Prompt variations per question (K). Set from the 2026-12 measurement.
@@ -103,6 +106,7 @@ struct Settings {
     min_valid_fraction: f64,
     max_calls: usize,
     max_concurrency: usize,
+    timeout: Option<Duration>,
 }
 
 impl Default for Settings {
@@ -117,6 +121,7 @@ impl Default for Settings {
             min_valid_fraction: DEFAULT_MIN_VALID_FRACTION,
             max_calls: DEFAULT_MAX_CALLS,
             max_concurrency: DEFAULT_MAX_CONCURRENCY,
+            timeout: None,
         }
     }
 }
@@ -146,6 +151,9 @@ impl Settings {
         }
         if self.max_concurrency == 0 {
             return bad("max_concurrency must be at least 1, got 0".to_string());
+        }
+        if self.timeout == Some(Duration::ZERO) {
+            return bad("timeout must be greater than 0, got 0ns".to_string());
         }
         let c = self.calibration;
         for (kind, t) in [("noul", c.noul), ("choice", c.choice), ("score", c.score)] {
@@ -226,6 +234,17 @@ impl SamplingBackendBuilder {
         self
     }
 
+    /// Most time one decision may take, greater than 0 (default: no timeout). It runs from the
+    /// start of the model calls and includes time spent waiting for a concurrency permit, which
+    /// clones of this backend share. Calls still running at the deadline are dropped and count
+    /// as failed: the decision still answers when every question has enough usable samples,
+    /// else it fails with [`DecideError::Timeout`]. Once the deadline has passed, any question
+    /// short of usable samples fails with `Timeout`, even if its own calls failed with errors.
+    pub fn timeout(mut self, t: Duration) -> Self {
+        self.settings.timeout = Some(t);
+        self
+    }
+
     /// The backend, or [`DecideError::Invalid`] naming the first setting out of range.
     pub fn build(self) -> Result<SamplingBackend, DecideError> {
         self.settings.check()?;
@@ -266,12 +285,15 @@ impl SamplingBackend {
         }
     }
 
-    async fn run(&self, req: &DecisionRequest) -> Result<DecisionResponse, DecideError> {
-        validate(req)?;
+    async fn run_with_usage(&self, req: &DecisionRequest) -> DecisionOutcome {
+        let fail = |e: DecideError| DecisionOutcome::new(Err(e), Usage::default());
+        if let Err(e) = validate(req) {
+            return fail(e);
+        }
         let k = self.settings.variations;
         let calls = req.questions.len() * k;
         if calls > self.settings.max_calls {
-            return Err(DecideError::Invalid(format!(
+            return fail(DecideError::Invalid(format!(
                 "the request needs {calls} calls ({} questions x {k} variations), more than \
                  max_calls {}",
                 req.questions.len(),
@@ -290,36 +312,72 @@ impl SamplingBackend {
                 )
             })
             .collect();
-        let results = join_all(
-            plans
-                .iter()
-                .flat_map(|(_, _, variations)| variations.iter().map(|v| self.call(v))),
-        )
-        .await;
 
+        // Slot i holds the result of call i in (question, variation) order; `None` = the call
+        // was cut off by the deadline.
+        let mut slots: Vec<Option<Result<GenerateContentResponse, ModelError>>> =
+            (0..calls).map(|_| None).collect();
         let mut usage = Usage::default();
-        let mut feedback = None;
-        for resp in results.iter().flatten() {
-            add_usage(&mut usage, resp);
-            if feedback.is_none() {
-                feedback = block_feedback(resp);
+        let mut timed_out = false;
+        {
+            let mut pending: FuturesUnordered<_> = plans
+                .iter()
+                .flat_map(|(_, _, variations)| variations.iter())
+                .enumerate()
+                .map(|(i, v)| async move { (i, self.call(v).await) })
+                .collect();
+            let deadline = self
+                .settings
+                .timeout
+                .map(|t| tokio::time::Instant::now() + t);
+            let expired = async {
+                match deadline {
+                    Some(d) => tokio::time::sleep_until(d).await,
+                    None => std::future::pending::<()>().await,
+                }
+            };
+            tokio::pin!(expired);
+            loop {
+                tokio::select! {
+                    biased;
+                    next = pending.next() => match next {
+                        None => break,
+                        Some((_, Err(e))) if stops_early(&e) => {
+                            // Dropping `pending` on return cancels the other calls.
+                            return DecisionOutcome::new(Err(DecideError::Model(e)), usage);
+                        }
+                        Some((i, result)) => {
+                            if let Ok(resp) = &result {
+                                add_usage(&mut usage, resp);
+                            }
+                            slots[i] = Some(result);
+                        }
+                    },
+                    () = &mut expired => {
+                        timed_out = true;
+                        break;
+                    }
+                }
             }
         }
+
+        let feedback = slots.iter().flatten().flatten().find_map(block_feedback);
         if feedback.is_some() {
-            return Ok(DecisionResponse::new(BTreeMap::new(), feedback, usage));
+            let resp = DecisionResponse::new(BTreeMap::new(), feedback, usage.clone());
+            return DecisionOutcome::new(Ok(resp), usage);
         }
 
         let total = k * self.settings.samples;
         let required = required_samples(self.settings.min_valid_fraction, total);
-        let mut results = results.into_iter();
+        let mut slots = slots.into_iter();
         let mut answers = BTreeMap::new();
         for (id, question, variations) in &plans {
             let mut counts = vec![0usize; option_count(question)];
             let mut valid = 0;
             let mut first_error = None;
-            for (variation, result) in variations.iter().zip(results.by_ref().take(k)) {
-                match result {
-                    Ok(resp) => {
+            for (variation, slot) in variations.iter().zip(slots.by_ref().take(k)) {
+                match slot {
+                    Some(Ok(resp)) => {
                         for candidate in &resp.candidates {
                             let text = candidate_text(candidate);
                             if let Some(j) = variation.labels.iter().position(|l| l == text.trim())
@@ -329,27 +387,31 @@ impl SamplingBackend {
                             }
                         }
                     }
-                    Err(e) => {
-                        if first_error.is_none() {
-                            first_error = Some(e);
-                        }
+                    Some(Err(e)) => {
+                        first_error.get_or_insert(e);
                     }
+                    None => {}
                 }
             }
             if valid < required {
-                return Err(match (valid, first_error) {
-                    (0, Some(e)) => DecideError::Model(e),
-                    _ => DecideError::Incomplete {
-                        question: (*id).clone(),
-                        valid,
-                        required,
+                let err = match (timed_out, self.settings.timeout) {
+                    (true, Some(after)) => DecideError::Timeout { after },
+                    _ => match (valid, first_error) {
+                        (0, Some(e)) => DecideError::Model(e),
+                        _ => DecideError::Incomplete {
+                            question: (*id).clone(),
+                            valid,
+                            required,
+                        },
                     },
-                });
+                };
+                return DecisionOutcome::new(Err(err), usage);
             }
             let temperature = self.settings.calibration.for_question(question);
             answers.insert((*id).clone(), vote::answer(question, &counts, temperature));
         }
-        Ok(DecisionResponse::new(answers, None, usage))
+        let resp = DecisionResponse::new(answers, None, usage.clone());
+        DecisionOutcome::new(Ok(resp), usage)
     }
 
     async fn call(&self, variation: &Variation) -> Result<GenerateContentResponse, ModelError> {
@@ -387,7 +449,13 @@ impl DecisionBackend for SamplingBackend {
         &'a self,
         req: &'a DecisionRequest,
     ) -> BoxFuture<'a, Result<DecisionResponse, DecideError>> {
-        Box::pin(self.run(req))
+        Box::pin(async move { self.run_with_usage(req).await.result })
+    }
+
+    /// Reports the usage of every call that returned a response, also when the decision fails
+    /// (after validation): on an early stop, a timeout or too few usable samples.
+    fn decide_with_usage<'a>(&'a self, req: &'a DecisionRequest) -> BoxFuture<'a, DecisionOutcome> {
+        Box::pin(self.run_with_usage(req))
     }
 }
 
@@ -414,6 +482,18 @@ fn add_usage(usage: &mut Usage, resp: &GenerateContentResponse) {
         usage.cached_tokens += i64::from(u.cached_content_token_count);
         usage.total_tokens += i64::from(u.total_token_count);
     }
+}
+
+/// Errors that every call of a decision would hit (bad credentials, no access, unknown model):
+/// stop the remaining calls instead of waiting for them.
+fn stops_early(e: &ModelError) -> bool {
+    matches!(
+        e,
+        ModelError::Api {
+            code: 401 | 403 | 404,
+            ..
+        }
+    )
 }
 
 fn block_feedback(resp: &GenerateContentResponse) -> Option<PromptFeedback> {
@@ -473,6 +553,7 @@ mod builder {
         assert_eq!(a.settings.samples, DEFAULT_SAMPLES);
         assert_eq!(a.settings.max_concurrency, DEFAULT_MAX_CONCURRENCY);
         assert_eq!(a.settings.thinking_budget, None);
+        assert_eq!(a.settings.timeout, None);
     }
 
     #[tokio::test]
@@ -529,6 +610,10 @@ mod builder {
             build_err(|b| b.calibration(Calibration::new().with_score(f64::INFINITY))).await,
             "calibration temperature for score must be finite and > 0, got inf"
         );
+        assert_eq!(
+            build_err(|b| b.timeout(Duration::ZERO)).await,
+            "timeout must be greater than 0, got 0ns"
+        );
     }
 
     #[tokio::test]
@@ -543,9 +628,11 @@ mod builder {
             .min_valid_fraction(1.0)
             .max_calls(1)
             .max_concurrency(1)
+            .timeout(Duration::from_millis(1))
             .build()
             .unwrap();
         assert_eq!(backend.settings.variations, 32);
+        assert_eq!(backend.settings.timeout, Some(Duration::from_millis(1)));
         assert_eq!(backend.settings.calibration.noul, Some(1.5));
     }
 

@@ -17,6 +17,7 @@
 //! Live check against Vertex AI. Run with
 //! `GADK_DECIDE_PROJECT=<project> cargo test -p gadk-decide --test live -- --ignored`.
 
+use std::time::Duration;
 use std::time::Instant;
 
 use gadk_decide::{Answer, DecisionBackend, DecisionRequest, Question, SamplingBackend};
@@ -44,7 +45,7 @@ async fn live_decide_answers_every_question_type() {
     )
     .await
     .unwrap();
-    let backend = SamplingBackend::new(model);
+    let backend = SamplingBackend::new(model.clone());
     let req = DecisionRequest::new("I was charged twice this month and nobody answers my emails.")
         .question(
             "urgent",
@@ -92,4 +93,15 @@ async fn live_decide_answers_every_question_type() {
         assert!((0.0..=1.0).contains(&c), "{id}: confidence {c}");
     }
     assert!(resp.usage.total_tokens > 0);
+
+    let timed = SamplingBackend::builder(model)
+        .timeout(Duration::from_secs(120))
+        .build()
+        .unwrap();
+    let outcome = timed.decide_with_usage(&req).await;
+    eprintln!("decide_with_usage usage: {:?}", outcome.usage);
+    let resp = outcome.result.unwrap();
+    assert!(outcome.usage.calls > 0);
+    assert_eq!(outcome.usage, resp.usage);
+    assert_eq!(resp.answers.len(), 3);
 }

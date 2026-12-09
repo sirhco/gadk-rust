@@ -7,6 +7,24 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-decide`: `DecisionBackend::decide_with_usage` returns a `DecisionOutcome` with the
+  result and the usage of every call that returned a response, also when the decision failed.
+  `SamplingBackend` reports the calls made before a failure; other backends get a default that
+  reports zero usage on failure.
+- `gadk-decide`: `SamplingBackendBuilder::timeout` bounds one decision. Calls still running at
+  the deadline are dropped; the decision answers if every question has enough samples, else
+  fails with the new `DecideError::Timeout`.
+
+### Changed
+
+- `gadk-decide`: the noul label order is a balanced, seeded shuffle per question instead of
+  alternating with the variation index, so it no longer moves in step with the prompt framing.
+  Noul prompts differ from 0.5.51 for the same seed; choice and score prompts are unchanged.
+- `gadk-decide`: a call failing with HTTP 401, 403 or 404 stops the decision's remaining calls
+  and fails with `DecideError::Model` right away.
+
 ## [0.5.51] - 2026-12-08
 
 ### Added

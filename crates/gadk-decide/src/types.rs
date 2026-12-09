@@ -20,6 +20,8 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
+use crate::DecideError;
+
 /// One piece of the shared input. Only text for now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -451,6 +453,24 @@ impl DecisionResponse {
             prompt_feedback,
             usage,
         }
+    }
+}
+
+/// A decision's result together with the usage billed for it, also when it failed.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct DecisionOutcome {
+    /// The answers, or why the decision failed.
+    pub result: Result<DecisionResponse, DecideError>,
+    /// Tokens and calls of the model calls that returned a response, including those made
+    /// before a failure. On success it equals the response's `usage`.
+    pub usage: Usage,
+}
+
+impl DecisionOutcome {
+    /// An outcome from its parts.
+    pub fn new(result: Result<DecisionResponse, DecideError>, usage: Usage) -> Self {
+        Self { result, usage }
     }
 }
 

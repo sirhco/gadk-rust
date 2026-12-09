@@ -14,6 +14,8 @@
 
 //! The error type.
 
+use std::time::Duration;
+
 use gadk_model::ModelError;
 
 /// Why a decision failed.
@@ -38,4 +40,26 @@ pub enum DecideError {
         /// Usable samples required.
         required: usize,
     },
+    /// The decision's timeout passed before every question had enough usable samples. Once the
+    /// deadline has passed, any question short of usable samples fails with this error, even if
+    /// its own calls failed with errors.
+    #[error("decision timed out after {after:?}")]
+    #[non_exhaustive]
+    Timeout {
+        /// The configured timeout.
+        after: Duration,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timeout_display() {
+        let e = DecideError::Timeout {
+            after: Duration::from_secs(2),
+        };
+        assert_eq!(e.to_string(), "decision timed out after 2s");
+    }
 }
