@@ -292,7 +292,7 @@ pub use sampling::{
     SamplingBackendBuilder,
 };
 pub use types::{
-    Answer, DecisionInput, DecisionRequest, DecisionResponse, NoulCriteria, PromptFeedback,
-    Question, Usage,
+    Answer, DecisionInput, DecisionOutcome, DecisionRequest, DecisionResponse, NoulCriteria,
+    PromptFeedback, Question, Usage,
 };
 pub use validate::validate;
