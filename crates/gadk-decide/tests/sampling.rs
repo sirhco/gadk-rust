@@ -421,6 +421,38 @@ fn answering_first(answered: usize) -> Arc<ScriptedClient> {
     })
 }
 
+#[tokio::test(start_paused = true)]
+async fn early_stop_drops_running_calls() {
+    let seen = AtomicUsize::new(0);
+    let seen = Arc::new(seen);
+    // The first request is answered with 401 only after a delay, so the other three are
+    // in flight (and never answered) when it arrives.
+    let client = ScriptedClient::new_async(move |_| {
+        let first = seen.fetch_add(1, Ordering::SeqCst) == 0;
+        async move {
+            if first {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                api_error(401, "UNAUTHENTICATED")
+            } else {
+                FakeResponse::never()
+            }
+        }
+    });
+    let backend = SamplingBackend::builder(model(&client).await)
+        .variations(4)
+        .max_concurrency(4)
+        .build()
+        .unwrap();
+    let outcome = backend.decide_with_usage(&ticket()).await;
+    match outcome.result {
+        Err(DecideError::Model(ModelError::Api { code: 401, .. })) => {}
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(outcome.usage, Usage::default());
+    client.wait_for_drops(3).await;
+    assert_eq!(client.hits(), 4);
+}
+
 #[tokio::test]
 async fn unauthorized_first_call_stops_the_rest() {
     let client = ScriptedClient::always(api_error(401, "UNAUTHENTICATED"));

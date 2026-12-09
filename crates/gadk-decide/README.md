@@ -80,7 +80,9 @@ one call failed). A blocked input returns a response with `prompt_feedback` and 
 - `timeout(Duration)` bounds one decision, counted from the start of its calls and including
   time waiting for a concurrency permit (shared by clones of the backend). Calls still running
   at the deadline are dropped and count as failed; if every question still has enough usable
-  samples the decision answers, otherwise it fails with `DecideError::Timeout`.
+  samples the decision answers, otherwise it fails with `DecideError::Timeout`. Once the
+  deadline has passed, any question short of usable samples fails with `Timeout`, even if its
+  own calls failed with errors.
 - A call failing with HTTP 401, 403 or 404 (bad credentials, no access, unknown model) stops
   the remaining calls at once and fails with `DecideError::Model`. Other failures (400, 429,
   5xx, network) count against `min_valid_fraction` and the other calls go on.

@@ -238,7 +238,8 @@ impl SamplingBackendBuilder {
     /// start of the model calls and includes time spent waiting for a concurrency permit, which
     /// clones of this backend share. Calls still running at the deadline are dropped and count
     /// as failed: the decision still answers when every question has enough usable samples,
-    /// else it fails with [`DecideError::Timeout`].
+    /// else it fails with [`DecideError::Timeout`]. Once the deadline has passed, any question
+    /// short of usable samples fails with `Timeout`, even if its own calls failed with errors.
     pub fn timeout(mut self, t: Duration) -> Self {
         self.settings.timeout = Some(t);
         self
@@ -338,6 +339,7 @@ impl SamplingBackend {
             tokio::pin!(expired);
             loop {
                 tokio::select! {
+                    biased;
                     next = pending.next() => match next {
                         None => break,
                         Some((_, Err(e))) if stops_early(&e) => {

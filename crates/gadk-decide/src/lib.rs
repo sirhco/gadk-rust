@@ -267,7 +267,7 @@
 //! let request = DecisionRequest::new("I was charged twice.")
 //!     .question("urgent", Question::noul("Does this need action today?"));
 //! let outcome = backend.decide_with_usage(&request).await;
-//! println!("billed calls: {}, tokens: {}", outcome.usage.calls, outcome.usage.total_tokens);
+//! println!("calls answered: {}, tokens: {}", outcome.usage.calls, outcome.usage.total_tokens);
 //! match outcome.result {
 //!     Ok(response) => println!("{:?}", response.answers),
 //!     Err(e) => println!("failed: {e}"),

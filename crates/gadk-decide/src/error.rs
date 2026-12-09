@@ -40,7 +40,9 @@ pub enum DecideError {
         /// Usable samples required.
         required: usize,
     },
-    /// The decision's timeout passed before every question had enough usable samples.
+    /// The decision's timeout passed before every question had enough usable samples. Once the
+    /// deadline has passed, any question short of usable samples fails with this error, even if
+    /// its own calls failed with errors.
     #[error("decision timed out after {after:?}")]
     #[non_exhaustive]
     Timeout {
