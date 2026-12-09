@@ -96,6 +96,12 @@ impl std::fmt::Debug for RestReply {
     }
 }
 
+/// A rule that reads a retryable response's body when it carries no `Retry-After` /
+/// `Retry-After-Ms` header (see [`RestTransport::send_method_with_body_rule`]):
+/// `Some(Wait(d))` retries after `d`, `Some(Stop)` makes the response final, `None` uses
+/// the policy's backoff.
+pub type BodyRule = dyn Fn(http::StatusCode, &[u8]) -> Option<RetryAfter> + Send + Sync;
+
 /// A provider's REST transport: the HTTP client, the retry policy and the response-header
 /// timeout.
 #[derive(Clone)]
@@ -126,8 +132,8 @@ enum Attempt {
     NoResponse(RestError),
     /// The attempt's deadline passed.
     TimedOut,
-    /// A response to retry after this wait; it was dropped unread.
-    Retry(Duration),
+    /// A response to retry after this wait (dropped unread, or read for the body rule).
+    Retry(Duration, http::StatusCode),
     /// A response that ends the call, its body read.
     Read(http::response::Parts, Bytes),
     /// A response that ends the call whose body could not be read.
@@ -163,10 +169,20 @@ fn body_with_deadline(body: BodyStream, deadline: Instant) -> BodyStream {
     .boxed()
 }
 
+/// The `reason` logged for a retry after an attempt without a response.
+fn no_response_reason(err: &RestError) -> &'static str {
+    match err {
+        RestError::Headers(_) => "headers error",
+        RestError::ResponseHeaderTimeout => "timeout",
+        _ => "connection error",
+    }
+}
+
 impl RestTransport {
     /// One attempt, up to the point where the loop decides on it: fetch the headers, send (under
     /// `response_header_timeout`), then either decide to retry (unread) or read the body of a
     /// response that ends the call unless it is a streaming status < 400.
+    #[allow(clippy::too_many_arguments)]
     async fn attempt(
         &self,
         method: &Method,
@@ -175,6 +191,7 @@ impl RestTransport {
         stream: bool,
         headers: &dyn RequestHeaders,
         retry_count: u32,
+        body_rule: Option<&BodyRule>,
     ) -> Attempt {
         let headers = match headers.headers().await {
             Ok(h) => h,
@@ -195,13 +212,28 @@ impl RestTransport {
             Ok(res) => res,
             Err(e) => return Attempt::NoResponse(RestError::Transport(e)),
         };
-        if retry_count < self.policy.max_retries
-            && should_retry(res.status(), res.headers())
-            && let RetryAfter::Wait(delay) =
+        if retry_count < self.policy.max_retries && should_retry(res.status(), res.headers()) {
+            let status = res.status();
+            if let Some(rule) = body_rule
+                && !res.headers().contains_key("retry-after")
+                && !res.headers().contains_key("retry-after-ms")
+            {
+                let (parts, body) = res.into_parts();
+                let Ok(bytes) = collect_body(body).await else {
+                    return Attempt::Retry(self.backoff(retry_count), status);
+                };
+                return match rule(status, &bytes) {
+                    Some(RetryAfter::Wait(delay)) => Attempt::Retry(delay, status),
+                    Some(RetryAfter::Stop) => Attempt::Read(parts, bytes),
+                    None => Attempt::Retry(self.backoff(retry_count), status),
+                };
+            }
+            if let RetryAfter::Wait(delay) =
                 self.policy.retry_delay(Some(res.headers()), retry_count)
-        {
-            // The response is dropped unread, which closes its connection.
-            return Attempt::Retry(delay);
+            {
+                // The response is dropped unread, which closes its connection.
+                return Attempt::Retry(delay, status);
+            }
         }
         if stream && res.status().as_u16() < 400 {
             return Attempt::Streaming(res);
@@ -263,6 +295,45 @@ impl RestTransport {
         headers: &dyn RequestHeaders,
         timeout: CallTimeout,
     ) -> Result<RestReply, RestError> {
+        self.send_inner(method, uri, body, stream, headers, timeout, None)
+            .await
+    }
+
+    /// [`send_method`](Self::send_method) with a [`BodyRule`] for retryable responses that
+    /// carry no `Retry-After` / `Retry-After-Ms` header: while retries remain, such a response's
+    /// body is read and passed to `body_rule` with its status. `Some(RetryAfter::Wait(d))`
+    /// retries after `d` (still cut short by a [`CallTimeout::Call`] deadline);
+    /// `Some(RetryAfter::Stop)` ends the call with that response as [`RestReply::Read`];
+    /// `None`, or a body that fails to read, retries after the policy's backoff. Everything
+    /// else is as in `send_method`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_method_with_body_rule(
+        &self,
+        method: Method,
+        uri: &Uri,
+        body: Bytes,
+        stream: bool,
+        headers: &dyn RequestHeaders,
+        timeout: CallTimeout,
+        body_rule: &BodyRule,
+    ) -> Result<RestReply, RestError> {
+        self.send_inner(method, uri, body, stream, headers, timeout, Some(body_rule))
+            .await
+    }
+
+    /// The attempt loop behind [`send_method`](Self::send_method) and
+    /// [`send_method_with_body_rule`](Self::send_method_with_body_rule).
+    #[allow(clippy::too_many_arguments)]
+    async fn send_inner(
+        &self,
+        method: Method,
+        uri: &Uri,
+        body: Bytes,
+        stream: bool,
+        headers: &dyn RequestHeaders,
+        timeout: CallTimeout,
+        body_rule: Option<&BodyRule>,
+    ) -> Result<RestReply, RestError> {
         let (per_attempt, call_deadline) = match timeout {
             CallTimeout::None => (None, None),
             CallTimeout::PerAttempt(d) => ((!d.is_zero()).then_some(d), None),
@@ -278,34 +349,38 @@ impl RestTransport {
             let deadline = per_attempt
                 .and_then(|t| Instant::now().checked_add(t))
                 .or(call_deadline);
-            let attempt = self.attempt(&method, uri, &body, stream, headers, retry_count);
+            let attempt =
+                self.attempt(&method, uri, &body, stream, headers, retry_count, body_rule);
             let outcome = match deadline {
                 Some(deadline) => tokio::time::timeout_at(deadline, attempt)
                     .await
                     .unwrap_or(Attempt::TimedOut),
                 None => attempt.await,
             };
-            let delay = match outcome {
+            let (delay, reason) = match outcome {
                 Attempt::NoResponse(err) => {
                     if last_attempt {
                         return Err(err);
                     }
-                    self.backoff(retry_count)
+                    (
+                        self.backoff(retry_count),
+                        no_response_reason(&err).to_string(),
+                    )
                 }
                 Attempt::TimedOut => {
                     if last_attempt || call_deadline.is_some() {
                         return Err(RestError::DeadlineExceeded);
                     }
-                    self.backoff(retry_count)
+                    (self.backoff(retry_count), "timeout".to_string())
                 }
-                Attempt::Retry(delay) => delay,
+                Attempt::Retry(delay, status) => (delay, status.as_u16().to_string()),
                 Attempt::DroppedBody(parts, source) => {
                     let retry = !last_attempt
                         && self.policy.retry_dropped_body
                         && should_retry_dropped_body(&parts.headers);
                     match retry.then(|| self.policy.retry_delay(Some(&parts.headers), retry_count))
                     {
-                        Some(RetryAfter::Wait(delay)) => delay,
+                        Some(RetryAfter::Wait(delay)) => (delay, "dropped body".to_string()),
                         _ => {
                             return Err(RestError::DroppedBody {
                                 parts: Box::new(parts),
@@ -322,6 +397,12 @@ impl RestTransport {
                     }));
                 }
             };
+            tracing::debug!(
+                target: "adk",
+                reason = %reason,
+                wait_ms = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX),
+                "retrying request"
+            );
             let sleep = tokio::time::sleep(delay);
             match call_deadline {
                 Some(at) => {
@@ -1303,5 +1384,133 @@ mod tests {
     #[test]
     fn call_timeout_default_is_none() {
         assert_eq!(CallTimeout::default(), CallTimeout::None);
+    }
+
+    // ------------------------------------------------------------ body rule
+
+    /// The `(status, body)` pairs a recording rule saw.
+    type Seen = Arc<parking_lot::Mutex<Vec<(u16, Bytes)>>>;
+
+    /// A body rule that records what it saw and answers `answer`.
+    fn recording_rule(answer: Option<RetryAfter>) -> (Seen, Box<BodyRule>) {
+        let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let rule: Box<BodyRule> = Box::new(move |status: StatusCode, body: &[u8]| {
+            log.lock()
+                .push((status.as_u16(), Bytes::copy_from_slice(body)));
+            answer
+        });
+        (seen, rule)
+    }
+
+    async fn send_rule(t: &RestTransport, rule: &BodyRule) -> Result<(u16, Bytes), RestError> {
+        Ok(
+            match t
+                .send_method_with_body_rule(
+                    Method::POST,
+                    &Uri::from_static(URI),
+                    Bytes::from_static(BODY),
+                    false,
+                    &fixed_headers(),
+                    CallTimeout::None,
+                    rule,
+                )
+                .await?
+            {
+                RestReply::Read(parts, body) => (parts.status.as_u16(), body),
+                RestReply::Streaming(res) => (
+                    res.status().as_u16(),
+                    collect_body(res.into_body()).await.unwrap(),
+                ),
+            },
+        )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn body_rule_wait_is_used() {
+        let fake = ScriptedClient::sequence(vec![reply(429, BOOM), reply(200, OK)]);
+        let (seen, rule) = recording_rule(Some(RetryAfter::Wait(Duration::from_secs(3))));
+        let got = send_rule(&openai(fake.clone(), 2), &*rule).await.unwrap();
+        assert_eq!(got, (200, Bytes::from_static(OK.as_bytes())));
+        assert_eq!(fake.hits(), 2);
+        assert_eq!(fake.gap(0), Duration::from_secs(3));
+        assert_eq!(
+            *seen.lock(),
+            vec![(429, Bytes::from_static(BOOM.as_bytes()))]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn body_rule_stop_returns_read() {
+        let fake = ScriptedClient::sequence(vec![reply(429, BOOM), reply(200, OK)]);
+        let (_, rule) = recording_rule(Some(RetryAfter::Stop));
+        let got = send_rule(&openai(fake.clone(), 2), &*rule).await.unwrap();
+        assert_eq!(got, (429, Bytes::from_static(BOOM.as_bytes())));
+        assert_eq!(fake.hits(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn body_rule_none_backs_off() {
+        let fake = ScriptedClient::sequence(vec![reply(503, BOOM), reply(200, OK)]);
+        let (seen, rule) = recording_rule(None);
+        let got = send_rule(&openai(fake.clone(), 2), &*rule).await.unwrap();
+        assert_eq!(got.0, 200);
+        assert_eq!(seen.lock().len(), 1);
+        assert_backoff(fake.gap(0), 0, Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn body_rule_unreadable_body_backs_off() {
+        let fake = ScriptedClient::sequence(vec![
+            FakeResponse::new(503).chunk("{").fail("unexpected EOF"),
+            reply(200, OK),
+        ]);
+        let (seen, rule) = recording_rule(Some(RetryAfter::Stop));
+        let got = send_rule(&openai(fake.clone(), 2), &*rule).await.unwrap();
+        assert_eq!(got.0, 200);
+        assert!(
+            seen.lock().is_empty(),
+            "the rule never sees an unreadable body"
+        );
+        assert_backoff(fake.gap(0), 0, Duration::ZERO);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn retry_after_header_skips_body_rule() {
+        for (name, value) in [("retry-after", "2"), ("retry-after-ms", "2000")] {
+            let fake = ScriptedClient::sequence(vec![
+                reply(429, BOOM).header(name, value),
+                reply(200, OK),
+            ]);
+            let (seen, rule) = recording_rule(Some(RetryAfter::Stop));
+            let got = send_rule(&openai(fake.clone(), 2), &*rule).await.unwrap();
+            assert_eq!(got.0, 200, "{name}");
+            assert!(seen.lock().is_empty(), "{name}");
+            assert_eq!(fake.gap(0), Duration::from_secs(2), "{name}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn non_retryable_status_skips_body_rule() {
+        let fake = ScriptedClient::always(reply(400, BOOM));
+        let (seen, rule) = recording_rule(Some(RetryAfter::Wait(Duration::from_secs(1))));
+        let got = send_rule(&openai(fake.clone(), 2), &*rule).await.unwrap();
+        assert_eq!(got, (400, Bytes::from_static(BOOM.as_bytes())));
+        assert_eq!(fake.hits(), 1);
+        assert!(seen.lock().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn last_attempt_skips_body_rule() {
+        let fake = ScriptedClient::always(reply(429, BOOM));
+        let (seen, rule) = recording_rule(Some(RetryAfter::Wait(Duration::from_secs(1))));
+        let got = send_rule(&openai(fake.clone(), 1), &*rule).await.unwrap();
+        assert_eq!(got, (429, Bytes::from_static(BOOM.as_bytes())));
+        assert_eq!(fake.hits(), 2);
+        assert_eq!(
+            seen.lock().len(),
+            1,
+            "only the first (non-last) attempt asks the rule"
+        );
     }
 }

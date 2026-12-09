@@ -42,5 +42,6 @@ pub use policy::{
     retry_header, should_retry, should_retry_dropped_body,
 };
 pub use transport::{
-    CallTimeout, DEFAULT_RESPONSE_HEADER_TIMEOUT, RequestHeaders, RestReply, RestTransport,
+    BodyRule, CallTimeout, DEFAULT_RESPONSE_HEADER_TIMEOUT, RequestHeaders, RestReply,
+    RestTransport,
 };
