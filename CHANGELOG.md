@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.52] - 2026-12-09
+
 ### Added
 
 - `gadk-decide`: `DecisionBackend::decide_with_usage` returns a `DecisionOutcome` with the
@@ -1563,7 +1565,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.51...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.52...HEAD
+[0.5.52]: https://github.com/sirhco/gadk-rust/compare/v0.5.51...v0.5.52
 [0.5.51]: https://github.com/sirhco/gadk-rust/compare/v0.5.50...v0.5.51
 [0.5.50]: https://github.com/sirhco/gadk-rust/compare/v0.5.49...v0.5.50
 [0.5.49]: https://github.com/sirhco/gadk-rust/compare/v0.5.48...v0.5.49
