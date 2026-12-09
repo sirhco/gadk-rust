@@ -23,6 +23,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use futures::stream::BoxStream;
+use gadk_model::rest::RetryPolicy;
 use gadk_model::{Backend, HttpClient, HttpOptions, Llm, LlmRequest, LlmResponse, ModelError};
 use gadk_platform::env::{EnvProvider, ProcessEnv};
 use gadk_platform::go_to_lower;
@@ -271,6 +272,18 @@ impl ApigeeModel {
             delegate,
             name: name.to_string(),
         })
+    }
+
+    /// See [`GeminiModel::with_retry_policy`].
+    pub fn with_retry_policy(mut self, policy: RetryPolicy) -> Self {
+        self.delegate = self.delegate.with_retry_policy(policy);
+        self
+    }
+
+    /// See [`GeminiModel::with_max_retries`].
+    pub fn with_max_retries(mut self, max_retries: u32) -> Self {
+        self.delegate = self.delegate.with_max_retries(max_retries);
+        self
     }
 }
 

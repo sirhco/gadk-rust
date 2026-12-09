@@ -23,6 +23,7 @@ use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use gadk_genai::{Content, GenerateContentConfig, GenerateContentResponse, LiveConnectConfig};
+use gadk_model::rest::RetryPolicy;
 use gadk_model::{
     ExtrasRequestProvider, HttpClient, Llm, LlmRequest, LlmResponse, ModelError, ReqwestClient,
     StreamingResponseAggregator, llm_response_from_genai,
@@ -38,6 +39,7 @@ use crate::continuation::{
 use crate::error::GeminiError;
 use crate::live::LiveConnection;
 use crate::request::{Target, build_body};
+use crate::retry::GEMINI_RETRY_POLICY;
 use crate::transport::Transport;
 
 /// The text of the user turn appended when the history ends on a non-user turn (see
@@ -116,6 +118,8 @@ impl Prepared {
 impl GeminiModel {
     /// Resolves `cfg` (building Application Default
     /// Credentials when needed) and returns the model as an [`Llm`].
+    /// Uses [`GEMINI_RETRY_POLICY`](crate::GEMINI_RETRY_POLICY); see
+    /// [`with_retry_policy`](Self::with_retry_policy).
     #[allow(clippy::new_ret_no_self)] // returns the model as `Arc<dyn Llm>`
     pub async fn new(model_name: &str, cfg: ClientConfig) -> Result<Arc<dyn Llm>, GeminiError> {
         Ok(Arc::new(Self::new_concrete(model_name, cfg).await?))
@@ -136,7 +140,7 @@ impl GeminiModel {
             None => Arc::new(ReqwestClient::default()),
         };
         let resolved = Arc::new(resolved);
-        let transport = Transport::new(http, resolved.clone());
+        let transport = Transport::new(http, resolved.clone(), GEMINI_RETRY_POLICY);
         Ok(Self {
             inner: Arc::new(Inner {
                 name: model_name.to_string(),
@@ -144,6 +148,31 @@ impl GeminiModel {
                 transport,
             }),
         })
+    }
+
+    /// This model with `policy` for its `generateContent` / `streamGenerateContent` requests
+    /// (the default is [`GEMINI_RETRY_POLICY`](crate::GEMINI_RETRY_POLICY)). While retries
+    /// remain, a 429's `google.rpc.RetryInfo` delay is honoured up to 60 s whatever the
+    /// policy. Clones made before this call keep their policy.
+    pub fn with_retry_policy(self, policy: RetryPolicy) -> Self {
+        let inner = &self.inner;
+        Self {
+            inner: Arc::new(Inner {
+                name: inner.name.clone(),
+                resolved: inner.resolved.clone(),
+                transport: inner.transport.with_policy(policy),
+            }),
+        }
+    }
+
+    /// This model with `max_retries` retries after the first attempt (`0` sends each
+    /// request once); the rest of the policy is kept.
+    pub fn with_max_retries(self, max_retries: u32) -> Self {
+        let policy = RetryPolicy {
+            max_retries,
+            ..self.inner.transport.policy()
+        };
+        self.with_retry_policy(policy)
     }
 
     /// The resolved client configuration.

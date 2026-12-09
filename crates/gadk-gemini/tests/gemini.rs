@@ -482,7 +482,12 @@ async fn test_model_tracking_headers() {
         let recorder = Recorder::new(rr(file));
         let mut cfg = gemini_test_config(file, recorder.clone());
         cfg.env = env(&[("GOOGLE_GENAI_USE_VERTEXAI", "false")]);
-        let model = GeminiModel::new("gemini-2.0-flash", cfg).await.unwrap();
+        // No transport retries: the replay miss is a transport error, and exactly one
+        // request is checked below.
+        let model = GeminiModel::new_concrete("gemini-2.0-flash", cfg)
+            .await
+            .unwrap()
+            .with_max_retries(0);
         let req = LlmRequest {
             contents: text("ping"),
             ..Default::default()
@@ -788,9 +793,10 @@ async fn model_api_error_is_reported() {
             .into(),
         seen: Default::default(),
     });
-    let model = GeminiModel::new("gemini-3.8-flash", vertex_config(http))
+    let model = GeminiModel::new_concrete("gemini-3.8-flash", vertex_config(http))
         .await
-        .unwrap();
+        .unwrap()
+        .with_max_retries(0);
     for stream in [false, true] {
         let out: Vec<_> = model
             .generate_content(

@@ -49,6 +49,7 @@ async fn model(client: &Arc<ScriptedClient>) -> GeminiModel {
     )
     .await
     .unwrap()
+    .with_max_retries(0)
 }
 
 fn reply(texts: &[&str]) -> FakeResponse {

@@ -75,8 +75,15 @@ fn client_config(backend: Backend, http: Arc<dyn HttpClient>) -> ClientConfig {
     }
 }
 
+/// A Gemini model without transport retries: these tests count the continuation loop's
+/// own requests.
 async fn new_continuation_model(cfg: ClientConfig) -> Arc<dyn Llm> {
-    GeminiModel::new("m", cfg).await.expect("NewModel")
+    Arc::new(
+        GeminiModel::new_concrete("m", cfg)
+            .await
+            .expect("NewModel")
+            .with_max_retries(0),
+    )
 }
 
 /// Port of Go `candidate`.

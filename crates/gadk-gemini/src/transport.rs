@@ -22,6 +22,9 @@ use bytes::Bytes;
 use futures::stream::BoxStream;
 use futures::{StreamExt, TryStreamExt};
 use gadk_genai::GenerateContentResponse;
+use gadk_model::rest::{
+    CallTimeout, RequestHeaders, RestError, RestReply, RestTransport, RetryPolicy,
+};
 use gadk_model::sse::sse_events;
 use gadk_model::{
     Backend, BodyStream, HttpClient, HttpOptions, ModelError, api_error_from_body, body_prefix,
@@ -32,6 +35,7 @@ use serde_json::{Map, Value};
 
 use crate::auth::auth_headers;
 use crate::config::ResolvedConfig;
+use crate::retry::gemini_body_rule;
 
 /// The request path below the API version: the model name, plus the Vertex AI
 /// `projects/{p}/locations/{l}/` prefix.
@@ -209,10 +213,44 @@ fn decode_response(
         .map_err(|e| decode_error(format!("invalid GenerateContentResponse: {e}"), data))
 }
 
+/// One attempt's headers: the request's own (content type, `x-server-timeout`, caller
+/// headers) plus auth headers fetched again for every attempt.
+struct GeminiHeaders {
+    base: HeaderMap,
+    resolved: Arc<ResolvedConfig>,
+}
+
+#[async_trait::async_trait]
+impl RequestHeaders for GeminiHeaders {
+    async fn headers(&self) -> Result<HeaderMap, RestError> {
+        let mut headers = self.base.clone();
+        // `extend` replaces each auth header name once and keeps all of its values (a
+        // `HeaderMap` yields `None` names for a header's second and later values).
+        headers.extend(
+            auth_headers(&self.resolved.auth)
+                .await
+                .map_err(|e| RestError::Headers(Box::new(e)))?,
+        );
+        Ok(headers)
+    }
+}
+
+/// The `ModelError` a transport failure is reported as (the same kinds as before retries).
+fn rest_error_to_model(err: RestError) -> ModelError {
+    match err {
+        RestError::Transport(e) | RestError::DroppedBody { source: e, .. } => e,
+        RestError::Headers(e) => match e.downcast::<ModelError>() {
+            Ok(e) => *e,
+            Err(e) => ModelError::Other(e),
+        },
+        RestError::ResponseHeaderTimeout | RestError::DeadlineExceeded => timed_out(),
+    }
+}
+
 /// Sends requests for one model client.
 #[derive(Clone)]
 pub(crate) struct Transport {
-    http: Arc<dyn HttpClient>,
+    rest: Arc<RestTransport>,
     resolved: Arc<ResolvedConfig>,
     base_url: String,
     api_version: String,
@@ -220,14 +258,38 @@ pub(crate) struct Transport {
 }
 
 impl Transport {
-    pub(crate) fn new(http: Arc<dyn HttpClient>, resolved: Arc<ResolvedConfig>) -> Self {
+    pub(crate) fn new(
+        http: Arc<dyn HttpClient>,
+        resolved: Arc<ResolvedConfig>,
+        policy: RetryPolicy,
+    ) -> Self {
         Self {
-            http,
+            rest: Arc::new(RestTransport {
+                http,
+                policy,
+                response_header_timeout: None,
+            }),
             base_url: resolved.base_url.clone(),
             api_version: resolved.api_version.clone(),
             timeout: resolved.http_options.timeout,
             resolved,
         }
+    }
+
+    /// The retry policy.
+    pub(crate) fn policy(&self) -> RetryPolicy {
+        self.rest.policy
+    }
+
+    /// This transport with `policy` (same HTTP client and settings).
+    pub(crate) fn with_policy(&self, policy: RetryPolicy) -> Self {
+        let mut t = self.clone();
+        t.rest = Arc::new(RestTransport {
+            http: self.rest.http.clone(),
+            policy,
+            response_header_timeout: None,
+        });
+        t
     }
 
     /// Applies a request's base URL, API version and timeout overrides (empty strings do
@@ -261,13 +323,15 @@ impl Transport {
         Ok(format!("{base}/{path}:{method}"))
     }
 
-    /// Sends `body` to `url` with `headers` plus auth and JSON content type;
-    /// a non-2xx status becomes the API error from the body.
+    /// Sends `body` to `url` with `headers` plus JSON content type and auth (fetched for
+    /// every attempt), retrying per the policy; a non-2xx final status becomes the API error
+    /// from the body.
     async fn send(
         &self,
         url: String,
         body: Map<String, Value>,
         mut headers: HeaderMap,
+        stream: bool,
     ) -> Result<http::Response<BodyStream>, ModelError> {
         if let Some(d) = self.timeout.filter(|d| !d.is_zero()) {
             let secs = d.as_secs() + u64::from(d.subsec_nanos() > 0);
@@ -277,24 +341,44 @@ impl Transport {
             http::header::CONTENT_TYPE,
             HeaderValue::from_static("application/json"),
         );
-        // `extend` replaces each auth header name once and keeps all of its values (a
-        // `HeaderMap` yields `None` names for a header's second and later values).
-        headers.extend(auth_headers(&self.resolved.auth).await?);
         let bytes = serde_json::to_vec(&body).map_err(|e| ModelError::Other(Box::new(e)))?;
-        let mut req = http::Request::builder()
-            .method(http::Method::POST)
-            .uri(&url)
-            .body(Bytes::from(bytes))
+        let uri: http::Uri = url
+            .parse()
             .map_err(|e| ModelError::Config(format!("invalid request URL {url:?}: {e}")))?;
-        *req.headers_mut() = headers;
-
-        let resp = self.http.send(req).await?;
-        let status = resp.status();
-        if !status.is_success() {
-            let body = collect_body(resp.into_body()).await?;
-            return Err(api_error_from_body(status.as_u16(), &body));
+        let headers = GeminiHeaders {
+            base: headers,
+            resolved: self.resolved.clone(),
+        };
+        let reply = self
+            .rest
+            .send_method_with_body_rule(
+                http::Method::POST,
+                &uri,
+                Bytes::from(bytes),
+                stream,
+                &headers,
+                CallTimeout::None,
+                &gemini_body_rule,
+            )
+            .await
+            .map_err(rest_error_to_model)?;
+        match reply {
+            RestReply::Read(parts, bytes) => {
+                if !parts.status.is_success() {
+                    return Err(api_error_from_body(parts.status.as_u16(), &bytes));
+                }
+                let body: BodyStream = futures::stream::once(async move { Ok(bytes) }).boxed();
+                Ok(http::Response::from_parts(parts, body))
+            }
+            RestReply::Streaming(res) => {
+                let status = res.status();
+                if !status.is_success() {
+                    let body = collect_body(res.into_body()).await?;
+                    return Err(api_error_from_body(status.as_u16(), &body));
+                }
+                Ok(res)
+            }
         }
-        Ok(resp)
     }
 
     /// `POST {model}:generateContent`.
@@ -307,7 +391,7 @@ impl Transport {
         let url = self.url(model, "generateContent")?;
         let backend = self.resolved.backend;
         with_timeout(self.timeout, async move {
-            let resp = self.send(url, body, headers).await?;
+            let resp = self.send(url, body, headers, false).await?;
             let bytes = collect_body(resp.into_body()).await?;
             decode_response(backend, &bytes, false)
         })
@@ -327,7 +411,7 @@ impl Transport {
         let backend = self.resolved.backend;
         let events = futures::stream::once(async move {
             let url = this.url(&model, "streamGenerateContent?alt=sse")?;
-            let resp = with_timeout(this.timeout, this.send(url, body, headers)).await?;
+            let resp = with_timeout(this.timeout, this.send(url, body, headers, true)).await?;
             Ok::<_, ModelError>(sse_events(chunk_timeout(resp.into_body(), this.timeout)))
         })
         .try_flatten();
