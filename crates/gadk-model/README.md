@@ -42,6 +42,40 @@ Registry::global().register("^(?i)gemini-.*", factory)?;
 let model = Registry::global().new_llm("gemini-3.8-flash").await?;
 ```
 
+## Fallback models
+
+`FallbackLlm` wraps an ordered list of models. A call goes to the first (primary) model; if
+that model fails *before it has produced any output* with a retry-worthy error, the same
+request goes to the next model.
+
+```rust,ignore
+let model = FallbackLlm::new(primary)
+    .with_fallback(backup)
+    .with_first_chunk_timeout(Duration::from_secs(20));
+```
+
+- **Before output only.** Once a model has yielded its first item, it owns the call; a later
+  error (for example a connection reset mid-stream) is returned, not retried elsewhere.
+- **Default errors** (`default_should_fail_over`): HTTP 408, 429, 500, 502, 503, 504,
+  transport errors and empty responses. Other errors, such as 400 or 404, would fail on every
+  model and are returned. Replace the check with `with_should_fail_over`; call
+  `default_should_fail_over` inside it to extend the defaults.
+- **First-chunk timeout** (`with_first_chunk_timeout`, off by default) moves on from a model
+  that sends nothing in time. With non-streaming calls the first item is the whole response,
+  so the limit covers the whole call.
+- **Which model answered:** items from a backup carry `custom_metadata["gadk_fallback_model"]`
+  with the backup's name (a value already set by a nested `FallbackLlm` is kept); items from
+  the primary are unchanged. `name()`, `google_variant()`
+  and live connections come from the primary, so telemetry names the primary.
+- **Keep backups in the same backend family** as the primary: requests are shaped for the
+  primary's backend.
+- **Backend retries run first.** The Anthropic and OpenAI backends retry 429 and 5xx with
+  backoff before returning an error, so failover waits for those retries (Anthropic's
+  `max_retries` config can lower them). The Gemini backend does not retry, so it fails over at
+  once.
+
+Example: `cargo run -p gadk --example fallback`.
+
 ## Features
 
 - `gcp-auth`: `gcp_auth`, Google Application Default Credentials and the request headers they

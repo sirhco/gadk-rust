@@ -7,6 +7,14 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-model`: `FallbackLlm`, an `Llm` over an ordered list of models that moves to the next
+  model when one fails before producing any output (default: HTTP 408, 429, 500, 502, 503, 504,
+  transport errors and empty responses; replaceable with `with_should_fail_over`), with an
+  optional first-chunk timeout. Backup answers carry `custom_metadata["gadk_fallback_model"]`.
+  New `fallback` example.
+
 ## [0.5.52] - 2026-12-09
 
 ### Added
