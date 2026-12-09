@@ -35,6 +35,7 @@ pub mod test_util;
 mod transport;
 
 pub use error::RestError;
+pub use googleapi::retry_info_delay;
 pub use policy::{
     DEFAULT_MAX_BACKOFF, DEFAULT_MAX_RETRIES, DEFAULT_MAX_RETRY_AFTER, GoParseFloatError,
     RetryAfter, RetryAfterRule, RetryPolicy, go_parse_float, header_str, parse_retry_after,
