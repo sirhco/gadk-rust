@@ -231,6 +231,10 @@ name = "planner"
 required-features = ["gemini", "launcher"]
 
 [[example]]
+name = "fallback"
+required-features = ["gemini"]
+
+[[example]]
 name = "oauth_bigquery_mcp"
 required-features = ["gemini", "mcp", "launcher"]
 
