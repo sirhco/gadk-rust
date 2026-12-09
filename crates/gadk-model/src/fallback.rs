@@ -20,7 +20,8 @@
 //! [`FallbackLlm::with_should_fail_over`]) accepts, the next model is tried with the same
 //! request. Once a model has yielded its first `Ok` item, that model owns the call: later
 //! errors are passed through and no other model is tried. Items from a backup model carry
-//! [`FALLBACK_MODEL_KEY`] in [`LlmResponse::custom_metadata`].
+//! [`FALLBACK_MODEL_KEY`] in [`LlmResponse::custom_metadata`]. An optional
+//! [`FallbackLlm::with_first_chunk_timeout`] moves on from a model that sends nothing in time.
 //!
 //! ```
 //! use std::any::Any;
@@ -148,6 +149,18 @@ impl FallbackLlm {
         self
     }
 
+    /// Gives each model at most `d` to yield its first item. A model that sends nothing in time
+    /// is dropped (cancelling its request) and treated as [`ModelError::Transport`] with an
+    /// [`std::io::ErrorKind::TimedOut`] source, which the failover check then sees like any
+    /// other first error. There is no limit once the first item has arrived. With
+    /// `stream = false` the first item is the whole response, so the limit covers the whole
+    /// call. Off by default.
+    #[must_use]
+    pub fn with_first_chunk_timeout(mut self, d: Duration) -> Self {
+        self.first_chunk_timeout = Some(d);
+        self
+    }
+
     /// The models in the order they are tried; the first is the primary.
     pub fn models(&self) -> &[Arc<dyn Llm>] {
         &self.models
@@ -170,13 +183,23 @@ impl fmt::Debug for FallbackLlm {
     }
 }
 
-/// The first item of `s`, or `None` when it ends empty. Task 2 adds the time limit here.
+/// The first item of `s`, or `None` when it ends empty. With `limit`, a model that yields
+/// nothing in time produces a timed-out [`ModelError::Transport`].
 async fn first_item(
-    _model: &dyn Llm,
+    model: &dyn Llm,
     s: &mut BoxStream<'static, Result<LlmResponse, ModelError>>,
-    _limit: Option<Duration>,
+    limit: Option<Duration>,
 ) -> Option<Result<LlmResponse, ModelError>> {
-    s.next().await
+    let Some(d) = limit else {
+        return s.next().await;
+    };
+    match tokio::time::timeout(d, s.next()).await {
+        Ok(item) => item,
+        Err(_) => Some(Err(ModelError::Transport(Box::new(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("model {} sent no response within {d:?}", model.name()),
+        ))))),
+    }
 }
 
 /// Walks the models and returns the stream the caller sees.

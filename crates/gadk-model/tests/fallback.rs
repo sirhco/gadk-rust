@@ -429,3 +429,79 @@ async fn drop_outer_drops_inner() {
     drop(s);
     assert_eq!(a.dropped.load(Ordering::SeqCst), 1);
 }
+
+const LIMIT: Duration = Duration::from_secs(2);
+
+#[tokio::test(start_paused = true)]
+async fn hung_primary_times_out() {
+    let a = ScriptedLlm::new("primary", vec![Step::Hang]);
+    let b = ScriptedLlm::new("backup", vec![Step::Items(vec![Ok(text("ok"))])]);
+    let f = wrap(&[&a, &b]).with_first_chunk_timeout(LIMIT);
+    let out = run(&f, true).await;
+    assert_eq!(out.len(), 1);
+    assert_eq!(
+        fallback_tag(out[0].as_ref().unwrap()),
+        Some(&Value::String("backup".into()))
+    );
+    assert_eq!(a.dropped.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn first_chunk_just_in_time_not_cut() {
+    // First item at LIMIT - 1ms is kept; the stall afterwards is not cut (no limit after the
+    // first item), so read only the first item and then drop the stream.
+    let a = ScriptedLlm::new(
+        "primary",
+        vec![Step::Delayed(
+            LIMIT - Duration::from_millis(1),
+            vec![Ok(partial("he"))],
+        )],
+    );
+    let b = ScriptedLlm::new("backup", vec![]);
+    let f = wrap(&[&a, &b]).with_first_chunk_timeout(LIMIT);
+    let out = run(&f, true).await;
+    assert_eq!(out.len(), 1);
+    assert!(fallback_tag(out[0].as_ref().unwrap()).is_none());
+    assert_eq!(b.calls(), 0);
+
+    let a = ScriptedLlm::new("primary", vec![Step::StallAfterFirst(Ok(partial("he")))]);
+    let b = ScriptedLlm::new("backup", vec![]);
+    let f = wrap(&[&a, &b]).with_first_chunk_timeout(LIMIT);
+    let mut s = f.generate_content(req(), true);
+    assert!(s.next().await.unwrap().is_ok());
+    let later = tokio::time::timeout(LIMIT * 10, s.next()).await;
+    assert!(later.is_err(), "no limit applies after the first item");
+    assert_eq!(b.calls(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn last_model_timeout_is_timed_out_transport() {
+    let a = ScriptedLlm::new("primary", vec![Step::Items(vec![Err(api(503))])]);
+    let b = ScriptedLlm::new("backup", vec![Step::Hang]);
+    let f = wrap(&[&a, &b]).with_first_chunk_timeout(LIMIT);
+    let out = run(&f, false).await;
+    assert_eq!(out.len(), 1);
+    match &out[0] {
+        Err(ModelError::Transport(src)) => {
+            let io = src.downcast_ref::<std::io::Error>().unwrap();
+            assert_eq!(io.kind(), std::io::ErrorKind::TimedOut);
+            assert_eq!(io.to_string(), "model backup sent no response within 2s");
+        }
+        other => panic!("want timed-out transport error, got {other:?}"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_timeout_by_default() {
+    let a = ScriptedLlm::new(
+        "primary",
+        vec![Step::Delayed(
+            Duration::from_secs(600),
+            vec![Ok(text("slow"))],
+        )],
+    );
+    let b = ScriptedLlm::new("backup", vec![]);
+    let out = run(&wrap(&[&a, &b]), false).await;
+    assert!(fallback_tag(out[0].as_ref().unwrap()).is_none());
+    assert_eq!(b.calls(), 0);
+}
