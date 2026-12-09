@@ -502,6 +502,24 @@ async fn no_timeout_by_default() {
     );
     let b = ScriptedLlm::new("backup", vec![]);
     let out = run(&wrap(&[&a, &b]), false).await;
+    assert_eq!(out.len(), 1);
     assert!(fallback_tag(out[0].as_ref().unwrap()).is_none());
     assert_eq!(b.calls(), 0);
+}
+
+#[tokio::test]
+async fn nested_wrapper_keeps_inner_tag() {
+    let inner_primary = ScriptedLlm::new("inner-primary", vec![Step::Items(vec![Err(api(503))])]);
+    let inner_backup = ScriptedLlm::new("inner-backup", vec![Step::Items(vec![Ok(text("hello"))])]);
+    let inner = wrap(&[&inner_primary, &inner_backup]);
+    let outer_primary = ScriptedLlm::new("outer-primary", vec![Step::Items(vec![Err(api(503))])]);
+    let outer = FallbackLlm::new(outer_primary.clone()).with_fallback(Arc::new(inner));
+    let out = run(&outer, false).await;
+    assert_eq!(out.len(), 1);
+    let r = out[0].as_ref().unwrap();
+    assert_eq!(text_of(r), "hello");
+    assert_eq!(fallback_tag(r), Some(&Value::String("inner-backup".into())));
+    assert_eq!(outer_primary.calls(), 1);
+    assert_eq!(inner_primary.calls(), 1);
+    assert_eq!(inner_backup.calls(), 1);
 }

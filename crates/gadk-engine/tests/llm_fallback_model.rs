@@ -26,7 +26,7 @@ use gadk_engine::testutil::MockModel;
 use gadk_genai::{Content, ROLE_MODEL, ROLE_USER};
 use gadk_model::{FALLBACK_MODEL_KEY, FallbackLlm, LlmResponse, ModelError};
 use gadk_platform::Platform;
-use gadk_session::{CreateRequest, Event, InMemorySessionService, SessionService};
+use gadk_session::{CreateRequest, Event, GetRequest, InMemorySessionService, SessionService};
 use serde_json::Value;
 
 #[tokio::test]
@@ -109,4 +109,25 @@ async fn fallback_agent_answers_from_backup() {
     );
     assert_eq!(backup.requests()[0].model, "backup");
     assert_eq!(primary.requests().len(), 1);
+
+    // The saved model event keeps the key too.
+    let stored = svc
+        .get(GetRequest {
+            app_name: "app".into(),
+            user_id: "u".into(),
+            session_id: session_id.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .events();
+    let saved: Vec<&Event> = stored
+        .iter()
+        .filter(|e| e.author == "helper" && e.response.content.is_some())
+        .collect();
+    assert_eq!(saved.len(), 1);
+    assert_eq!(
+        saved[0].response.custom_metadata.get(FALLBACK_MODEL_KEY),
+        Some(&Value::String("backup".into()))
+    );
 }

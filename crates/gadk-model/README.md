@@ -64,7 +64,8 @@ let model = FallbackLlm::new(primary)
   that sends nothing in time. With non-streaming calls the first item is the whole response,
   so the limit covers the whole call.
 - **Which model answered:** items from a backup carry `custom_metadata["gadk_fallback_model"]`
-  with the backup's name; items from the primary are unchanged. `name()`, `google_variant()`
+  with the backup's name (a value already set by a nested `FallbackLlm` is kept); items from
+  the primary are unchanged. `name()`, `google_variant()`
   and live connections come from the primary, so telemetry names the primary.
 - **Keep backups in the same backend family** as the primary: requests are shaped for the
   primary's backend.

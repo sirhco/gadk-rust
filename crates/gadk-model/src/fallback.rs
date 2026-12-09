@@ -20,8 +20,11 @@
 //! [`FallbackLlm::with_should_fail_over`]) accepts, the next model is tried with the same
 //! request. Once a model has yielded its first `Ok` item, that model owns the call: later
 //! errors are passed through and no other model is tried. Items from a backup model carry
-//! [`FALLBACK_MODEL_KEY`] in [`LlmResponse::custom_metadata`]. An optional
-//! [`FallbackLlm::with_first_chunk_timeout`] moves on from a model that sends nothing in time.
+//! [`FALLBACK_MODEL_KEY`] in [`LlmResponse::custom_metadata`]; a value already there (set by a
+//! nested `FallbackLlm` whose own backup answered) is kept. When a model's first item is an
+//! error the check does not accept, or the last model fails, only that error is returned and
+//! the call ends. An optional [`FallbackLlm::with_first_chunk_timeout`] moves on from a model
+//! that sends nothing in time.
 //!
 //! ```
 //! use std::any::Any;
@@ -84,13 +87,15 @@ use futures::future::BoxFuture;
 use futures::stream::{self, BoxStream};
 use gadk_genai::LiveConnectConfig;
 use serde_json::Value;
+use tracing::Instrument;
 
 use crate::error::ModelError;
 use crate::live::LiveConnection;
 use crate::llm::{Backend, Llm, LlmRequest, LlmResponse};
 
 /// The [`LlmResponse::custom_metadata`] key set on every item a backup model produced; its
-/// value is that model's [`Llm::name`].
+/// value is that model's [`Llm::name`]. An existing value is kept, so when the backup is itself
+/// a [`FallbackLlm`] whose own backup answered, the key names the innermost model that answered.
 pub const FALLBACK_MODEL_KEY: &str = "gadk_fallback_model";
 
 type ShouldFailOver = Arc<dyn Fn(&ModelError) -> bool + Send + Sync>;
@@ -205,21 +210,22 @@ async fn first_item(
 /// Walks the models and returns the stream the caller sees.
 async fn select(
     models: Vec<Arc<dyn Llm>>,
-    req: LlmRequest,
+    mut req: LlmRequest,
     stream: bool,
     should_fail_over: ShouldFailOver,
     limit: Option<Duration>,
 ) -> BoxStream<'static, Result<LlmResponse, ModelError>> {
     let last = models.len() - 1;
     for (i, model) in models.iter().enumerate() {
-        let attempt = if i == 0 {
-            req.clone()
+        // The last attempt takes the request; earlier ones send a copy.
+        let mut attempt = if i == last {
+            std::mem::take(&mut req)
         } else {
-            LlmRequest {
-                model: model.name().to_owned(),
-                ..req.clone()
-            }
+            req.clone()
         };
+        if i > 0 {
+            attempt.model = model.name().to_owned();
+        }
         let mut s = model.generate_content(attempt, stream);
         match first_item(model.as_ref(), &mut s, limit).await {
             Some(Ok(first)) => {
@@ -233,7 +239,8 @@ async fn select(
                     .map(move |item| {
                         item.map(|mut r| {
                             r.custom_metadata
-                                .insert(FALLBACK_MODEL_KEY.to_owned(), Value::String(name.clone()));
+                                .entry(FALLBACK_MODEL_KEY.to_owned())
+                                .or_insert_with(|| Value::String(name.clone()));
                             r
                         })
                     })
@@ -273,13 +280,17 @@ impl Llm for FallbackLlm {
         req: LlmRequest,
         stream: bool,
     ) -> BoxStream<'static, Result<LlmResponse, ModelError>> {
-        stream::once(select(
-            self.models.clone(),
-            req,
-            stream,
-            self.should_fail_over.clone(),
-            self.first_chunk_timeout,
-        ))
+        // The model calls run when the stream is polled; keep them in the caller's span.
+        stream::once(
+            select(
+                self.models.clone(),
+                req,
+                stream,
+                self.should_fail_over.clone(),
+                self.first_chunk_timeout,
+            )
+            .instrument(tracing::Span::current()),
+        )
         .flatten()
         .boxed()
     }
