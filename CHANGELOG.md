@@ -17,6 +17,11 @@ the public API.
 - `gadk-model`: `rest::retry_info_delay`, `RestTransport::send_method_with_body_rule` and
   `rest::BodyRule`; every `RestTransport` retry logs a `debug` event (target `adk`).
 
+### Changed
+
+- `gadk-gemini`: requests are now retried by default (see Added); a call can take longer and a
+  retried `generateContent` may run twice. `with_max_retries(0)` restores single attempts.
+
 ## [0.5.53] - 2026-12-09
 
 ### Added

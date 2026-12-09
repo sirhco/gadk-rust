@@ -315,9 +315,12 @@ pub fn gemini_test_config(path: impl AsRef<std::path::Path>) -> gadk_gemini::Cli
 /// A Gemini model replaying the recording at `path`.
 #[cfg(feature = "testutil")]
 pub async fn gemini_test_model(model: &str, path: impl AsRef<std::path::Path>) -> Arc<dyn Llm> {
-    gadk_gemini::GeminiModel::new(model, gemini_test_config(path))
+    // No retries: replay tests must fail on the first error, not after real backoff.
+    let m = gadk_gemini::GeminiModel::new_concrete(model, gemini_test_config(path))
         .await
         .unwrap_or_else(|e| panic!("GeminiModel::new({model}) failed: {e}"))
+        .with_max_retries(0);
+    Arc::new(m)
 }
 
 /// A runner over an in-memory session service with one session

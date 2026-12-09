@@ -287,7 +287,7 @@ impl Transport {
         t.rest = Arc::new(RestTransport {
             http: self.rest.http.clone(),
             policy,
-            response_header_timeout: None,
+            response_header_timeout: self.rest.response_header_timeout,
         });
         t
     }
