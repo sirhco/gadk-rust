@@ -246,6 +246,35 @@
 //! # Ok(()) }
 //! ```
 //!
+//! ## Failures, usage and timeouts
+//!
+//! `decide_with_usage` reports the usage of the calls that returned a response also when the
+//! decision fails; `timeout` bounds one decision. A call failing with HTTP 401, 403 or 404 stops
+//! the remaining calls.
+//!
+//! ```no_run
+//! # use gadk_gemini::{ClientConfig, GeminiModel};
+//! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+//! # let model =
+//! #     GeminiModel::new_concrete("gemini-3.5-flash-lite", ClientConfig::default()).await?;
+//! use std::time::Duration;
+//!
+//! use gadk_decide::{DecisionBackend, DecisionRequest, Question, SamplingBackend};
+//!
+//! let backend = SamplingBackend::builder(model)
+//!     .timeout(Duration::from_secs(20))
+//!     .build()?;
+//! let request = DecisionRequest::new("I was charged twice.")
+//!     .question("urgent", Question::noul("Does this need action today?"));
+//! let outcome = backend.decide_with_usage(&request).await;
+//! println!("billed calls: {}, tokens: {}", outcome.usage.calls, outcome.usage.total_tokens);
+//! match outcome.result {
+//!     Ok(response) => println!("{:?}", response.answers),
+//!     Err(e) => println!("failed: {e}"),
+//! }
+//! # Ok(()) }
+//! ```
+//!
 //! ## Error handling
 //!
 //! ```no_run
@@ -270,6 +299,7 @@
 //!     }
 //!     Err(DecideError::Model(e)) => println!("model call failed: {e}"),
 //!     Err(DecideError::Invalid(why)) => println!("bad request or settings: {why}"),
+//!     Err(DecideError::Timeout { after, .. }) => println!("no answer within {after:?}"),
 //!     Err(e) => println!("other error: {e}"),
 //! }
 //! # Ok(()) }
