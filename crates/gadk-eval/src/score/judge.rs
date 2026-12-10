@@ -21,12 +21,12 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::future::BoxFuture;
 use gadk_genai::{Content, GenerateContentConfig, ROLE_USER};
-use gadk_model::{Llm, LlmRequest, ModelError};
+use gadk_model::{FALLBACK_MODEL_KEY, Llm, LlmRequest, LlmResponse, MODEL_LABEL_KEY, ModelError};
 use serde_json::Value;
 
 #[cfg(test)]
 use super::backend::score_outcome;
-use super::backend::{JudgeBackend, JudgeKind, JudgeOutcome, JudgeRequest};
+use super::backend::{JudgeBackend, JudgeKind, JudgeOutcome, JudgeRequest, JudgedOutcome};
 #[cfg(test)]
 use crate::result::ScoreResult;
 use crate::result::{RunTranscript, excerpt};
@@ -107,6 +107,16 @@ fn safety_prompt(replies: &str) -> String {
     )
 }
 
+/// The model that wrote a reply: its [`MODEL_LABEL_KEY`] label, else its [`FALLBACK_MODEL_KEY`]
+/// backup name, else `name` (the judge model's own name).
+fn reply_model(resp: &LlmResponse, name: &str) -> String {
+    [MODEL_LABEL_KEY, FALLBACK_MODEL_KEY]
+        .iter()
+        .find_map(|key| resp.custom_metadata.get(*key).and_then(Value::as_str))
+        .unwrap_or(name)
+        .to_owned()
+}
+
 impl Judge {
     pub(crate) fn new(model: Arc<dyn Llm>, timeout: Duration) -> Self {
         Judge { model, timeout }
@@ -138,34 +148,46 @@ impl Judge {
         score_outcome("reference", self.ask(&prompt).await, min_score)
     }
 
-    /// Grades `req` with the prompt of its kind ([`judge_prompt`]).
-    pub(crate) async fn grade_request(&self, req: &JudgeRequest) -> JudgeOutcome {
+    /// Grades `req` with the prompt of its kind ([`judge_prompt`]), with the model that replied.
+    pub(crate) async fn grade_request(&self, req: &JudgeRequest) -> JudgedOutcome {
         self.ask(&judge_prompt(req)).await
     }
 
     /// Asks the judge, retrying once on an unparseable reply; a model error or a call that takes
-    /// longer than `timeout` is not retried.
-    async fn ask(&self, prompt: &str) -> JudgeOutcome {
+    /// longer than `timeout` is not retried. The model is the one that wrote the last reply
+    /// ([`reply_model`]); there is none when the outcome is a model error or a timeout.
+    async fn ask(&self, prompt: &str) -> JudgedOutcome {
         let mut last = String::new();
+        let mut model = None;
         for _ in 0..2 {
             match tokio::time::timeout(self.timeout, self.call(prompt)).await {
                 Err(_) => {
-                    return JudgeOutcome::Error(format!(
-                        "judge timed out after {:?}",
-                        self.timeout
-                    ));
+                    return JudgedOutcome::new(
+                        JudgeOutcome::Error(format!("judge timed out after {:?}", self.timeout)),
+                        None,
+                    );
                 }
-                Ok(Err(e)) => return JudgeOutcome::Error(format!("judge model error: {e}")),
-                Ok(Ok(text)) => match parse_judge_reply(&text) {
-                    JudgeOutcome::Error(e) => last = e,
-                    verdict => return verdict,
+                Ok(Err(e)) => {
+                    return JudgedOutcome::new(
+                        JudgeOutcome::Error(format!("judge model error: {e}")),
+                        None,
+                    );
+                }
+                Ok(Ok((text, replied))) => match parse_judge_reply(&text) {
+                    JudgeOutcome::Error(e) => {
+                        last = e;
+                        model = Some(replied);
+                    }
+                    verdict => return JudgedOutcome::new(verdict, Some(replied)),
                 },
             }
         }
-        JudgeOutcome::Error(last)
+        JudgedOutcome::new(JudgeOutcome::Error(last), model)
     }
 
-    async fn call(&self, prompt: &str) -> Result<String, ModelError> {
+    /// The non-thought text of the judge's reply and the model that wrote it: [`reply_model`] of
+    /// the last response, or the judge model's name when the stream is empty.
+    async fn call(&self, prompt: &str) -> Result<(String, String), ModelError> {
         let req = LlmRequest {
             model: self.model.name().to_owned(),
             contents: vec![Content::from_text(prompt, ROLE_USER)],
@@ -178,14 +200,17 @@ impl Judge {
         };
         let mut stream = self.model.generate_content(req, false);
         let mut text = String::new();
+        let mut model = self.model.name().to_owned();
         while let Some(resp) = stream.next().await {
-            if let Some(c) = resp?.content {
+            let resp = resp?;
+            model = reply_model(&resp, self.model.name());
+            if let Some(c) = resp.content {
                 for p in c.parts.iter().filter(|p| !p.thought) {
                     text.push_str(&p.text);
                 }
             }
         }
-        Ok(text)
+        Ok((text, model))
     }
 }
 
@@ -193,7 +218,10 @@ impl Judge {
 /// [`crate::Evaluator::new`] and [`crate::score_transcript`] use.
 ///
 /// Each call runs at temperature 0 and is bounded by `timeout`. An unparseable reply is retried
-/// once; a model error or a timeout is not.
+/// once; a model error or a timeout is not. [`JudgeBackend::grade_with_model`] reports the model
+/// that wrote the last reply: its [`gadk_model::MODEL_LABEL_KEY`] label (set by
+/// [`gadk_model::FallbackLlm::with_labels`]), else its [`gadk_model::FALLBACK_MODEL_KEY`] backup
+/// name, else the model's [`Llm::name`]; none for a model error or a timeout.
 #[non_exhaustive]
 pub struct GeminiJudge(Judge);
 
@@ -206,6 +234,10 @@ impl GeminiJudge {
 
 impl JudgeBackend for GeminiJudge {
     fn grade<'a>(&'a self, req: &'a JudgeRequest) -> BoxFuture<'a, JudgeOutcome> {
+        Box::pin(async move { self.0.grade_request(req).await.outcome })
+    }
+
+    fn grade_with_model<'a>(&'a self, req: &'a JudgeRequest) -> BoxFuture<'a, JudgedOutcome> {
         Box::pin(self.0.grade_request(req))
     }
 }
@@ -785,6 +817,137 @@ mod tests {
             graded_replies(&t, None),
             "Agent reply 1:\nWhich order?\n\n\
              Agent reply 2:\nRefunds close after 30 days; here is store credit."
+        );
+    }
+
+    const OK_VERDICT: &str = r#"{"pass": true, "score": 4, "rationale": "ok"}"#;
+
+    /// A reply with this text whose custom metadata holds the given keys as JSON strings.
+    fn marked(text: &str, keys: &[(&str, &str)]) -> Result<LlmResponse, ModelError> {
+        let mut r = LlmResponse {
+            content: Some(reply(text)),
+            ..Default::default()
+        };
+        for (k, v) in keys {
+            r.custom_metadata
+                .insert((*k).to_owned(), Value::String((*v).to_owned()));
+        }
+        Ok(r)
+    }
+
+    fn rubric_req() -> JudgeRequest {
+        JudgeRequest::new(
+            JudgeKind::Rubric { rubric: "r".into() },
+            "User: hi\nAgent: hello\n\n",
+            "hello",
+        )
+    }
+
+    #[tokio::test]
+    async fn the_model_is_the_label_else_the_backup_name_else_the_model_name() {
+        let cases: [(Arc<MockModel>, &str); 3] = [
+            (MockModel::from_contents(vec![reply(OK_VERDICT)]), "mock"),
+            (
+                MockModel::new(vec![marked(
+                    OK_VERDICT,
+                    &[
+                        (MODEL_LABEL_KEY, "gemini-3.8-flash@global"),
+                        (FALLBACK_MODEL_KEY, "gemini-3.8-flash"),
+                    ],
+                )]),
+                "gemini-3.8-flash@global",
+            ),
+            (
+                MockModel::new(vec![marked(
+                    OK_VERDICT,
+                    &[(FALLBACK_MODEL_KEY, "gemini-3.5-flash-lite")],
+                )]),
+                "gemini-3.5-flash-lite",
+            ),
+        ];
+        for (model, want) in cases {
+            let judged = GeminiJudge::new(model, T)
+                .grade_with_model(&rubric_req())
+                .await;
+            assert!(
+                matches!(judged.outcome, JudgeOutcome::Verdict { score: 4, .. }),
+                "{want}: {judged:?}"
+            );
+            assert_eq!(judged.model.as_deref(), Some(want));
+        }
+    }
+
+    #[tokio::test]
+    async fn reply_errors_name_the_model_and_model_errors_do_not() {
+        let twice = MockModel::from_contents(vec![reply("nope"), reply("still nope")]);
+        let judged = GeminiJudge::new(twice, T)
+            .grade_with_model(&rubric_req())
+            .await;
+        assert!(
+            matches!(&judged.outcome, JudgeOutcome::Error(e) if e.starts_with("unparseable judge reply: ")),
+            "{judged:?}"
+        );
+        assert_eq!(judged.model.as_deref(), Some("mock"));
+
+        let failing = MockModel::new(vec![Err(ModelError::Other("quota".into()))]);
+        let judged = GeminiJudge::new(failing, T)
+            .grade_with_model(&rubric_req())
+            .await;
+        assert_eq!(
+            judged,
+            JudgedOutcome::new(JudgeOutcome::Error("judge model error: quota".into()), None)
+        );
+
+        // The first reply was unparseable and the retry failed: the outcome is the model error.
+        let then_fails = MockModel::new(vec![
+            marked("nope", &[]),
+            Err(ModelError::Other("quota".into())),
+        ]);
+        let judged = GeminiJudge::new(then_fails, T)
+            .grade_with_model(&rubric_req())
+            .await;
+        assert_eq!(
+            judged,
+            JudgedOutcome::new(JudgeOutcome::Error("judge model error: quota".into()), None)
+        );
+
+        // grade returns the same outcome without the model.
+        let model = MockModel::from_contents(vec![reply(OK_VERDICT)]);
+        assert!(matches!(
+            GeminiJudge::new(model, T).grade(&rubric_req()).await,
+            JudgeOutcome::Verdict { score: 4, .. }
+        ));
+    }
+
+    /// A model that never answers.
+    struct Silent;
+
+    impl Llm for Silent {
+        fn name(&self) -> &str {
+            "silent"
+        }
+
+        fn generate_content(
+            &self,
+            _req: LlmRequest,
+            _stream: bool,
+        ) -> futures::stream::BoxStream<'static, Result<LlmResponse, ModelError>> {
+            futures::stream::pending().boxed()
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_timeout_reports_no_model() {
+        let judged = GeminiJudge::new(Arc::new(Silent), Duration::from_secs(1))
+            .grade_with_model(&rubric_req())
+            .await;
+        assert_eq!(
+            judged,
+            JudgedOutcome::new(JudgeOutcome::Error("judge timed out after 1s".into()), None)
         );
     }
 }

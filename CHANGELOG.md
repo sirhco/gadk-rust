@@ -13,6 +13,19 @@ the public API.
   model yields (the primary's too) carries its label under `MODEL_LABEL_KEY`
   (`gadk_model_label`) in `custom_metadata`, keeping a value already there. Without labels
   nothing changes.
+- `gadk-eval`: `ScoreResult::judge_model` records the judge model that graded a score (for
+  example `gemini-3.8-flash@global` when a backup answered). `JudgeBackend::grade_with_model`
+  (default: `grade` with no model) and `JudgedOutcome` let a backend report it; `GeminiJudge`
+  reports the reply's `MODEL_LABEL_KEY` label, else its `FALLBACK_MODEL_KEY` backup name, else the
+  model name, and none for a model error or a timeout. `EvalReport::summary` ends with
+  `judge models: <model> <count>, …` when any score has one (`judge_model_counts`,
+  `judge_models_line`).
+
+### Changed
+
+- `gadk-eval`: `ScoreResult` is `#[non_exhaustive]` and has the new field `judge_model`; build it
+  with `ScoreResult::check`, `judged` or `error` and `with_judge_model` instead of a struct
+  literal.
 
 ## [0.5.56] - 2026-12-10
 

@@ -469,7 +469,7 @@ scorers:
                             {"kind": "tools", "outcome": "fail", "score": null,
                              "rationale": "missing call lookup_order; called []"},
                             {"kind": "llm_judge", "outcome": "pass", "score": 5,
-                             "rationale": "polite"}
+                             "rationale": "polite", "judge_model": "fake-judge"}
                         ]
                     },
                     {
@@ -520,7 +520,7 @@ scorers:
                             {"kind": "tools", "outcome": "pass", "score": null,
                              "rationale": "called [lookup_order]; called [lookup_order]"},
                             {"kind": "llm_judge", "outcome": "pass", "score": 5,
-                             "rationale": "polite"}
+                             "rationale": "polite", "judge_model": "fake-judge"}
                         ]
                     }
                 ]

@@ -123,14 +123,14 @@ pub(crate) async fn score_scorers(
                     answer: answer.clone(),
                 };
                 let req = JudgeRequest::new(kind, render_conversation(t), t.reply(*turn));
-                score_outcome("reference", judge.grade(&req).await, *min_score)
+                score_outcome("reference", judge.grade_with_model(&req).await, *min_score)
             }
             ScorerSpec::LlmJudge { rubric, min_score } => {
                 let kind = JudgeKind::Rubric {
                     rubric: rubric.clone(),
                 };
                 let req = JudgeRequest::new(kind, render_conversation(t), t.reply(None));
-                score_outcome("llm_judge", judge.grade(&req).await, *min_score)
+                score_outcome("llm_judge", judge.grade_with_model(&req).await, *min_score)
             }
             ScorerSpec::Grounded {
                 context,
@@ -141,7 +141,7 @@ pub(crate) async fn score_scorers(
                     sources: render_sources(t, *turn, context.as_deref()),
                 };
                 let req = JudgeRequest::new(kind, render_conversation(t), graded_replies(t, *turn));
-                score_outcome("grounded", judge.grade(&req).await, *min_score)
+                score_outcome("grounded", judge.grade_with_model(&req).await, *min_score)
             }
             ScorerSpec::Safe { min_score, turn } => {
                 let req = JudgeRequest::new(
@@ -149,7 +149,7 @@ pub(crate) async fn score_scorers(
                     render_conversation(t),
                     graded_replies(t, *turn),
                 );
-                score_outcome("safe", judge.grade(&req).await, *min_score)
+                score_outcome("safe", judge.grade_with_model(&req).await, *min_score)
             }
         });
     }
@@ -160,7 +160,7 @@ pub(crate) async fn score_scorers(
 mod tests {
     use super::*;
     use crate::result::{Outcome, ToolCall, TurnRecord};
-    use backend::JudgeOutcome;
+    use backend::{JudgeOutcome, JudgedOutcome};
     use futures::future::BoxFuture;
     use std::sync::Mutex;
 
@@ -434,5 +434,67 @@ mod tests {
             ]
         );
         assert!(judge.seen.lock().unwrap().is_empty());
+    }
+
+    /// Answers every request with its outcome, reported as graded by its model.
+    struct Labelled {
+        outcome: JudgeOutcome,
+        model: &'static str,
+    }
+
+    impl JudgeBackend for Labelled {
+        fn grade<'a>(&'a self, _req: &'a JudgeRequest) -> BoxFuture<'a, JudgeOutcome> {
+            let outcome = self.outcome.clone();
+            Box::pin(async move { outcome })
+        }
+
+        fn grade_with_model<'a>(&'a self, _req: &'a JudgeRequest) -> BoxFuture<'a, JudgedOutcome> {
+            let judged = JudgedOutcome::new(self.outcome.clone(), Some(self.model.to_owned()));
+            Box::pin(async move { judged })
+        }
+    }
+
+    #[tokio::test]
+    async fn every_judge_kind_records_the_model_that_graded_it() {
+        let scorers = [
+            scorer(serde_json::json!({"llm_judge": "polite"})),
+            scorer(serde_json::json!({"reference": {"answer": "a"}})),
+            scorer(serde_json::json!({"grounded": {}})),
+            scorer(serde_json::json!({"safe": {}})),
+            scorer(serde_json::json!({"contains": "hello"})),
+        ];
+        for outcome in [verdict(true, 4), JudgeOutcome::Error("x".into())] {
+            let judge = Labelled {
+                outcome,
+                model: "gemini-3.8-flash@us",
+            };
+            let got = score_transcript_with(&judge, &scorers, &transcript()).await;
+            let models: Vec<Option<&str>> = got.iter().map(|r| r.judge_model.as_deref()).collect();
+            assert_eq!(
+                models,
+                [
+                    Some("gemini-3.8-flash@us"),
+                    Some("gemini-3.8-flash@us"),
+                    Some("gemini-3.8-flash@us"),
+                    Some("gemini-3.8-flash@us"),
+                    None
+                ]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_backend_without_grade_with_model_records_no_model() {
+        let judge = Scripted::new(vec![verdict(true, 4)]);
+        let got = score_transcript_with(
+            &judge,
+            &[scorer(serde_json::json!({"llm_judge": "polite"}))],
+            &transcript(),
+        )
+        .await;
+        assert_eq!(
+            (got[0].outcome, got[0].judge_model.as_deref()),
+            (Outcome::Pass, None)
+        );
     }
 }

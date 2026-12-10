@@ -42,6 +42,15 @@ use crate::guards::GuardCache;
 use crate::rubrics::Rubrics;
 use crate::traces::{SourceError, TraceDetail, TraceId, TracePage, TraceQuery, TraceSource};
 
+/// A `contains` score with this outcome and rationale and no judge score.
+fn contains_score(outcome: Outcome, rationale: String) -> ScoreResult {
+    match outcome {
+        Outcome::Pass => ScoreResult::check("contains", true, rationale),
+        Outcome::Fail => ScoreResult::check("contains", false, rationale),
+        Outcome::Error => ScoreResult::error("contains", rationale),
+    }
+}
+
 /// The port every test state claims to be bound to.
 pub(crate) const PORT: u16 = 8765;
 /// The CSRF token every test state carries (64 × 'a').
@@ -271,12 +280,7 @@ pub(crate) fn report(spec: &str, secs: i64, runs: &[&[Outcome]]) -> MonitorRepor
                 scores: outcomes
                     .iter()
                     .enumerate()
-                    .map(|(j, outcome)| ScoreResult {
-                        kind: "contains".to_owned(),
-                        outcome: *outcome,
-                        score: None,
-                        rationale: format!("r{j}"),
-                    })
+                    .map(|(j, outcome)| contains_score(*outcome, format!("r{j}")))
                     .collect(),
             })
             .collect(),
@@ -336,12 +340,7 @@ pub(crate) fn experiment(name: &str, secs: i64, variants: &[ExpVariant<'_>]) -> 
                 scores: outcomes
                     .iter()
                     .enumerate()
-                    .map(|(j, outcome)| ScoreResult {
-                        kind: "contains".to_owned(),
-                        outcome: *outcome,
-                        score: None,
-                        rationale: format!("r{j}"),
-                    })
+                    .map(|(j, outcome)| contains_score(*outcome, format!("r{j}")))
                     .collect(),
             });
             variant_metrics.push(RunMetrics::new(

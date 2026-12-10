@@ -203,11 +203,10 @@ mod tests {
             run: run(id, started, &[("hi", "hello", &[])]),
             scores: outcomes
                 .iter()
-                .map(|(kind, outcome, why)| ScoreResult {
-                    kind: (*kind).into(),
-                    outcome: *outcome,
-                    score: None,
-                    rationale: (*why).into(),
+                .map(|(kind, outcome, why)| match outcome {
+                    Outcome::Pass => ScoreResult::check(kind, true, *why),
+                    Outcome::Fail => ScoreResult::check(kind, false, *why),
+                    Outcome::Error => ScoreResult::error(kind, *why),
                 })
                 .collect(),
         }

@@ -93,6 +93,24 @@ pub enum JudgeOutcome {
     Error(String),
 }
 
+/// A [`JudgeOutcome`] with the model that produced it, from [`JudgeBackend::grade_with_model`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct JudgedOutcome {
+    /// The grade.
+    pub outcome: JudgeOutcome,
+    /// The judge model, for example `gemini-3.8-flash@us` or a model name; `None` when the
+    /// backend does not know it or no model reply produced the outcome.
+    pub model: Option<String>,
+}
+
+impl JudgedOutcome {
+    /// The outcome `outcome`, produced by `model`.
+    pub fn new(outcome: JudgeOutcome, model: Option<String>) -> Self {
+        JudgedOutcome { outcome, model }
+    }
+}
+
 /// Grades the judge scorers: `llm_judge`, `reference`, `grounded` and `safe`.
 ///
 /// [`crate::GeminiJudge`] is the built-in backend; [`crate::Evaluator::with_judge_backend`] and
@@ -133,17 +151,28 @@ pub enum JudgeOutcome {
 pub trait JudgeBackend: Send + Sync {
     /// Grades one request.
     fn grade<'a>(&'a self, req: &'a JudgeRequest) -> BoxFuture<'a, JudgeOutcome>;
+
+    /// Grades one request and names the model that graded it. The judge scorers call this
+    /// method, and the model becomes the score's
+    /// [`judge_model`](crate::ScoreResult::judge_model). The default awaits
+    /// [`grade`](Self::grade) and reports no model; override it to report one.
+    fn grade_with_model<'a>(&'a self, req: &'a JudgeRequest) -> BoxFuture<'a, JudgedOutcome> {
+        Box::pin(async move { JudgedOutcome::new(self.grade(req).await, None) })
+    }
 }
 
-/// The scorer result for `outcome`: a verdict passes when `pass` is set and `score >= min_score`;
-/// an error is an [`crate::Outcome::Error`] with its text.
-pub(crate) fn score_outcome(kind: &str, outcome: JudgeOutcome, min_score: u8) -> ScoreResult {
-    match outcome {
+/// The scorer result for a judged outcome: a verdict passes when `pass` is set and
+/// `score >= min_score`; an error is an [`crate::Outcome::Error`] with its text. Either way its
+/// `judge_model` is the outcome's model.
+pub(crate) fn score_outcome(kind: &str, judged: JudgedOutcome, min_score: u8) -> ScoreResult {
+    let JudgedOutcome { outcome, model } = judged;
+    let result = match outcome {
         JudgeOutcome::Verdict {
             pass,
             score,
             rationale,
         } => ScoreResult::judged(kind, pass && score >= min_score, score, rationale),
         JudgeOutcome::Error(e) => ScoreResult::error(kind, e),
-    }
+    };
+    result.with_judge_model(model)
 }
