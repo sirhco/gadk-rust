@@ -21,30 +21,28 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gadk_agent::AgentError;
+use gadk_agent::{AgentError, LiveReconnect};
+use gadk_model::LiveConnError;
 use tokio_util::sync::CancellationToken;
 
 use crate::llm::live::session::{LiveProbe, LiveSessionImpl};
 
-/// Default initial backoff.
-pub(crate) const DEFAULT_LIVE_RECONNECT_INITIAL_BACKOFF: Duration = Duration::from_millis(250);
-/// Default maximum backoff.
-pub(crate) const DEFAULT_LIVE_RECONNECT_MAX_BACKOFF: Duration = Duration::from_secs(2);
-/// Default jitter fraction.
-pub(crate) const DEFAULT_LIVE_RECONNECT_JITTER: f64 = 0.2;
-/// Default maximum consecutive attempts (adk-python DEFAULT_MAX_RECONNECT_ATTEMPTS).
-pub(crate) const DEFAULT_LIVE_RECONNECT_MAX_ATTEMPTS: usize = 5;
-/// Default maximum short-lived connections over the invocation.
-pub(crate) const DEFAULT_LIVE_RECONNECT_MAX_TOTAL: usize = 20;
-/// Default uptime after which a connection counts as healthy.
-pub(crate) const DEFAULT_LIVE_RECONNECT_HEALTHY_UPTIME: Duration = Duration::from_secs(5);
+// The defaults are public in gadk-agent; re-used here under the same names.
+pub(crate) use gadk_agent::{
+    DEFAULT_LIVE_RECONNECT_HEALTHY_UPTIME, DEFAULT_LIVE_RECONNECT_INITIAL_BACKOFF,
+    DEFAULT_LIVE_RECONNECT_JITTER, DEFAULT_LIVE_RECONNECT_MAX_ATTEMPTS,
+    DEFAULT_LIVE_RECONNECT_MAX_BACKOFF, DEFAULT_LIVE_RECONNECT_MAX_TOTAL,
+};
 /// Error text when the reconnect budget is exhausted.
 pub(crate) const ERR_LIVE_RECONNECT_EXHAUSTED: &str = "live session: reconnect budget exhausted";
+/// Error text when a resumable error ends a session whose reconnects are disabled.
+pub(crate) const ERR_LIVE_RECONNECT_DISABLED: &str = "live session: reconnect disabled";
 
 /// Bounds how hard the live flow retries a connection that keeps
 /// dropping. `max_attempts` bounds consecutive reconnects (reset by content or by a connection
 /// that outlives `healthy_uptime`); `max_total` bounds short-lived connections over the
-/// invocation and never resets. Only tests build a non-default policy, to shrink the delays.
+/// invocation and never resets. Built from the run's [`LiveReconnect`] (the defaults when the run
+/// config sets none).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LiveReconnectPolicy {
     pub(crate) initial_backoff: Duration,
@@ -67,6 +65,21 @@ impl Default for LiveReconnectPolicy {
             max_attempts: DEFAULT_LIVE_RECONNECT_MAX_ATTEMPTS,
             max_total: DEFAULT_LIVE_RECONNECT_MAX_TOTAL,
             healthy_uptime: DEFAULT_LIVE_RECONNECT_HEALTHY_UPTIME,
+        }
+    }
+}
+
+impl From<&LiveReconnect> for LiveReconnectPolicy {
+    /// The policy's six values; `max_total` is `max_short_lived`. Whether reconnects are on at
+    /// all is read from the `LiveReconnect` itself.
+    fn from(r: &LiveReconnect) -> Self {
+        Self {
+            initial_backoff: r.initial_backoff(),
+            max_backoff: r.max_backoff(),
+            jitter: r.jitter(),
+            max_attempts: r.max_attempts(),
+            max_total: r.max_short_lived(),
+            healthy_uptime: r.healthy_uptime(),
         }
     }
 }
@@ -134,6 +147,31 @@ pub(crate) fn live_reconnect_gave_up_error(
     cause: Option<Box<dyn std::error::Error + Send + Sync>>,
 ) -> AgentError {
     AgentError::Other(Box::new(LiveReconnectGaveUp { bound, cause }))
+}
+
+/// The error that ends a session whose reconnects are disabled
+/// ([`LiveReconnect::disabled`]) on its first resumable connection error:
+/// `live session: reconnect disabled: <cause>`.
+#[derive(Debug)]
+pub(crate) struct LiveReconnectDisabled {
+    pub(crate) cause: LiveConnError,
+}
+
+impl std::fmt::Display for LiveReconnectDisabled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{ERR_LIVE_RECONNECT_DISABLED}: {}", self.cause)
+    }
+}
+
+impl std::error::Error for LiveReconnectDisabled {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.cause)
+    }
+}
+
+/// Builds the [`LiveReconnectDisabled`] error.
+pub(crate) fn live_reconnect_disabled_error(cause: LiveConnError) -> AgentError {
+    AgentError::Other(Box::new(LiveReconnectDisabled { cause }))
 }
 
 /// Whether the error is a [`LiveReconnectGaveUp`] (the reconnect budget was exhausted).
@@ -211,6 +249,45 @@ mod tests {
         assert!(!is_live_reconnect_exhausted(&AgentError::other(
             ERR_LIVE_RECONNECT_EXHAUSTED
         )));
+    }
+
+    #[test]
+    fn policy_from_live_reconnect_copies_every_value() {
+        let r = LiveReconnect::default()
+            .with_initial_backoff(Duration::from_millis(5))
+            .with_max_backoff(Duration::from_millis(50))
+            .with_jitter(0.5)
+            .with_max_attempts(7)
+            .with_max_short_lived(9)
+            .with_healthy_uptime(Duration::from_secs(3));
+        assert_eq!(
+            LiveReconnectPolicy::from(&r),
+            LiveReconnectPolicy {
+                initial_backoff: Duration::from_millis(5),
+                max_backoff: Duration::from_millis(50),
+                jitter: 0.5,
+                max_attempts: 7,
+                max_total: 9,
+                healthy_uptime: Duration::from_secs(3),
+            }
+        );
+        assert_eq!(
+            LiveReconnectPolicy::from(&LiveReconnect::default()),
+            LiveReconnectPolicy::default()
+        );
+    }
+
+    #[test]
+    fn disabled_error_text_and_source() {
+        let err = live_reconnect_disabled_error(LiveConnError::eof());
+        assert_eq!(err.to_string(), "live session: reconnect disabled: EOF");
+        let AgentError::Other(inner) = &err else {
+            panic!("not AgentError::Other: {err:?}");
+        };
+        assert_eq!(
+            inner.source().map(ToString::to_string).as_deref(),
+            Some("EOF")
+        );
     }
 
     use std::task::Poll;

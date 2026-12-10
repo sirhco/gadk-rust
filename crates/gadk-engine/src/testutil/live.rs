@@ -22,6 +22,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -34,6 +35,69 @@ use gadk_model::{
 };
 use parking_lot::Mutex;
 use tokio::sync::Notify;
+use tokio::time::Instant;
+
+/// One step of a per-connection script (see [`ScriptedLiveLlm::with_dials`]).
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum ScriptStep {
+    /// `recv` returns this response (boxed: a response is large; build it with
+    /// [`ScriptStep::respond`]).
+    Respond(Box<LlmResponse>),
+    /// `recv` fails with a resumable error (kind `ConnectionLost`, text `EOF`), as a dropped
+    /// socket does.
+    FailResumable,
+    /// `recv` waits until the flow has started this many writes (`send_content` or
+    /// `send_realtime`) on this connection in total; a write held by
+    /// [`ScriptedLiveLlm::hold_sends`] counts from the moment it starts.
+    WaitForRequests(usize),
+}
+
+impl ScriptStep {
+    /// A [`ScriptStep::Respond`] step.
+    pub fn respond(r: LlmResponse) -> ScriptStep {
+        ScriptStep::Respond(Box::new(r))
+    }
+}
+
+/// What one `connect_live` call of a [`ScriptedLiveLlm`] built with
+/// [`ScriptedLiveLlm::with_dials`] does.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum ScriptedDial {
+    /// The dial succeeds; the connection runs these steps, then parks until it is closed.
+    Connect(Vec<ScriptStep>),
+    /// The dial fails with this error.
+    Fail(ModelError),
+}
+
+/// One dial of a [`ScriptedLiveLlm`]: its script (with-dials mode), the contents sent on it,
+/// the writes started on it, and whether it was closed.
+struct ConnState {
+    steps: Mutex<VecDeque<ScriptStep>>,
+    sent: Mutex<Vec<Content>>,
+    writes_started: AtomicUsize,
+    closed: AtomicBool,
+    notify: Notify,
+}
+
+impl ConnState {
+    fn new(steps: Vec<ScriptStep>) -> Arc<ConnState> {
+        Arc::new(ConnState {
+            steps: Mutex::new(steps.into()),
+            sent: Mutex::new(Vec::new()),
+            writes_started: AtomicUsize::new(0),
+            closed: AtomicBool::new(false),
+            notify: Notify::new(),
+        })
+    }
+
+    /// Counts a started write and wakes a `recv` waiting for it.
+    fn write_started(&self) {
+        self.writes_started.fetch_add(1, Ordering::SeqCst);
+        self.notify.notify_waiters();
+    }
+}
 
 /// Shared state of a [`ScriptedLiveLlm`] and every connection it opened.
 struct ScriptedState {
@@ -47,11 +111,20 @@ struct ScriptedState {
     sends_held: AtomicBool,
     sends_released: Notify,
     recv_error: Mutex<Option<String>>,
+    /// `Some` in with-dials mode: what the next dials do, in order.
+    dials: Option<Mutex<VecDeque<ScriptedDial>>>,
+    /// One entry per dial, failed dials included.
+    conns: Mutex<Vec<Arc<ConnState>>>,
+    /// The config of every dial, in order.
+    connect_cfgs: Mutex<Vec<LiveConnectConfig>>,
+    /// When every dial was made, in order.
+    connect_times: Mutex<Vec<Instant>>,
 }
 
 /// An [`Llm`] whose `connect_live` returns an in-memory connection that yields `responses` in order
 /// and records what the flow sends. Its `generate_content` yields nothing: it is for live runs
-/// only. All connections share one script.
+/// only. All connections share one script, unless the model is built with
+/// [`with_dials`](Self::with_dials), which gives each dial its own.
 pub struct ScriptedLiveLlm {
     name: String,
     state: Arc<ScriptedState>,
@@ -63,6 +136,7 @@ impl ScriptedLiveLlm {
         responses: Vec<LlmResponse>,
         fail_history: bool,
         never_connect: bool,
+        dials: Option<Vec<ScriptedDial>>,
     ) -> Arc<ScriptedLiveLlm> {
         Arc::new(ScriptedLiveLlm {
             name: name.to_owned(),
@@ -77,25 +151,69 @@ impl ScriptedLiveLlm {
                 sends_held: AtomicBool::new(false),
                 sends_released: Notify::new(),
                 recv_error: Mutex::new(None),
+                dials: dials.map(|d| Mutex::new(d.into())),
+                conns: Mutex::new(Vec::new()),
+                connect_cfgs: Mutex::new(Vec::new()),
+                connect_times: Mutex::new(Vec::new()),
             }),
         })
     }
 
     /// A model named `name` whose connections yield `responses` in order, then park until closed.
     pub fn new(name: &str, responses: Vec<LlmResponse>) -> Arc<ScriptedLiveLlm> {
-        Self::build(name, responses, false, false)
+        Self::build(name, responses, false, false, None)
     }
 
     /// `send_history` fails client-side, as a history holding a NaN value (which JSON cannot
     /// encode) does.
     pub fn failing_history(name: &str) -> Arc<ScriptedLiveLlm> {
-        Self::build(name, Vec::new(), true, false)
+        Self::build(name, Vec::new(), true, false, None)
     }
 
     /// A model whose `connect_live` never resolves (the dial is still counted by
     /// [`connects`](Self::connects)), so the live flow stays in its connect wait.
     pub fn never_connecting(name: &str) -> Arc<ScriptedLiveLlm> {
-        Self::build(name, Vec::new(), false, true)
+        Self::build(name, Vec::new(), false, true, None)
+    }
+
+    /// A model whose dials follow `dials` in order: each [`ScriptedDial::Connect`] gives a
+    /// connection with its own script and close state, each [`ScriptedDial::Fail`] fails that
+    /// dial. Dials past the list connect with an empty script (they park until closed).
+    pub fn with_dials(name: &str, dials: Vec<ScriptedDial>) -> Arc<ScriptedLiveLlm> {
+        Self::build(name, Vec::new(), false, false, Some(dials))
+    }
+
+    /// Appends `steps` to the script of dial `conn` (0-based, failed dials included) and wakes
+    /// its `recv`; `false` when there is no such dial. Only a model built with
+    /// [`with_dials`](Self::with_dials) runs per-dial scripts.
+    pub fn push_steps(&self, conn: usize, steps: Vec<ScriptStep>) -> bool {
+        let Some(state) = self.state.conns.lock().get(conn).cloned() else {
+            return false;
+        };
+        state.steps.lock().extend(steps);
+        state.notify.notify_waiters();
+        true
+    }
+
+    /// The config of every dial, in order.
+    pub fn connect_configs(&self) -> Vec<LiveConnectConfig> {
+        self.state.connect_cfgs.lock().clone()
+    }
+
+    /// When every dial was made (tokio time, so paused tests see exact offsets), in order.
+    pub fn connect_times(&self) -> Vec<Instant> {
+        self.state.connect_times.lock().clone()
+    }
+
+    /// The contents the flow sent on dial `conn` (0-based, failed dials included); empty when
+    /// there is no such dial.
+    pub fn connection_sent(&self, conn: usize) -> Vec<Content> {
+        self.state
+            .conns
+            .lock()
+            .get(conn)
+            .map(|c| c.sent.lock().clone())
+            .unwrap_or_default()
     }
 
     /// From now on every connection's `send_content` and `send_realtime` wait until
@@ -158,28 +276,76 @@ impl Llm for ScriptedLiveLlm {
 
     fn connect_live<'a>(
         &'a self,
-        _cfg: LiveConnectConfig,
+        cfg: LiveConnectConfig,
     ) -> BoxFuture<'a, Result<Box<dyn LiveConnection>, ModelError>> {
         self.state.connects.fetch_add(1, Ordering::SeqCst);
+        self.state.connect_cfgs.lock().push(cfg);
+        self.state.connect_times.lock().push(Instant::now());
         if self.state.never_connect {
             return Box::pin(std::future::pending());
         }
-        let conn: Box<dyn LiveConnection> = Box::new(ScriptedConn(self.state.clone()));
+        let (steps, scripted) = match &self.state.dials {
+            None => (Vec::new(), false),
+            Some(dials) => {
+                let next = dials.lock().pop_front();
+                match next {
+                    None => (Vec::new(), true),
+                    Some(ScriptedDial::Connect(steps)) => (steps, true),
+                    Some(ScriptedDial::Fail(err)) => {
+                        let failed = ConnState::new(Vec::new());
+                        failed.closed.store(true, Ordering::SeqCst);
+                        self.state.conns.lock().push(failed);
+                        return Box::pin(async move { Err(err) });
+                    }
+                }
+            }
+        };
+        let own = ConnState::new(steps);
+        self.state.conns.lock().push(own.clone());
+        let conn: Box<dyn LiveConnection> = Box::new(ScriptedConn {
+            shared: self.state.clone(),
+            own,
+            scripted,
+        });
         Box::pin(async move { Ok(conn) })
     }
 }
 
-struct ScriptedConn(Arc<ScriptedState>);
+struct ScriptedConn {
+    shared: Arc<ScriptedState>,
+    own: Arc<ConnState>,
+    /// With-dials mode: `recv` runs `own.steps`, and closing closes only this connection.
+    scripted: bool,
+}
 
 impl ScriptedConn {
     /// Returns once sends are not held.
     async fn wait_while_held(&self) {
         loop {
-            let released = self.0.sends_released.notified();
-            if !self.0.sends_held.load(Ordering::SeqCst) {
+            let released = self.shared.sends_released.notified();
+            if !self.shared.sends_held.load(Ordering::SeqCst) {
                 return;
             }
             released.await;
+        }
+    }
+
+    /// The next step to run, or `None` while the script is empty or waits for writes.
+    fn next_step(&self) -> Option<ScriptStep> {
+        let mut steps = self.own.steps.lock();
+        if let Some(ScriptStep::WaitForRequests(n)) = steps.front()
+            && self.own.writes_started.load(Ordering::SeqCst) < *n
+        {
+            return None;
+        }
+        steps.pop_front()
+    }
+
+    fn is_closed(&self) -> bool {
+        if self.scripted {
+            self.own.closed.load(Ordering::SeqCst)
+        } else {
+            self.shared.closed.load(Ordering::SeqCst)
         }
     }
 }
@@ -187,7 +353,7 @@ impl ScriptedConn {
 #[async_trait]
 impl LiveConnection for ScriptedConn {
     async fn send_history(&self, _history: &[Content]) -> Result<(), LiveConnError> {
-        if self.0.fail_history {
+        if self.shared.fail_history {
             return Err(LiveConnError::new(
                 LiveConnErrorKind::Other,
                 "failed to send history: cannot encode NaN as JSON",
@@ -197,40 +363,58 @@ impl LiveConnection for ScriptedConn {
     }
 
     async fn send_content(&self, content: Content) -> Result<(), LiveConnError> {
+        self.own.write_started();
         self.wait_while_held().await;
-        self.0.sent.lock().push(content);
+        self.shared.sent.lock().push(content.clone());
+        self.own.sent.lock().push(content);
         Ok(())
     }
 
     async fn send_realtime(&self, _input: RealtimeInput) -> Result<(), LiveConnError> {
+        self.own.write_started();
         self.wait_while_held().await;
         Ok(())
     }
 
-    /// The scripted responses in order; then the error set by `fail_connections`, if any;
-    /// otherwise parks until `close`, then a non-resumable error.
+    /// With-dials mode: this dial's script; otherwise the shared responses in order. Then the
+    /// error set by `fail_connections`, if any; otherwise parks until `close`, then a
+    /// non-resumable error.
     async fn recv(&self) -> Result<Option<LlmResponse>, LiveConnError> {
         loop {
-            let notified = self.0.close_notify.notified();
-            if let Some(r) = self.0.responses.lock().pop_front() {
+            let shared_notified = self.shared.close_notify.notified();
+            let own_notified = self.own.notify.notified();
+            if self.scripted {
+                match self.next_step() {
+                    Some(ScriptStep::Respond(r)) => return Ok(Some(*r)),
+                    Some(ScriptStep::FailResumable) => return Err(LiveConnError::eof()),
+                    // A wait whose writes have started: go on with the next step.
+                    Some(ScriptStep::WaitForRequests(_)) => continue,
+                    None => {}
+                }
+            } else if let Some(r) = self.shared.responses.lock().pop_front() {
                 return Ok(Some(r));
             }
-            if let Some(message) = self.0.recv_error.lock().clone() {
+            if let Some(message) = self.shared.recv_error.lock().clone() {
                 return Err(LiveConnError::new(LiveConnErrorKind::Other, message));
             }
-            if self.0.closed.load(Ordering::SeqCst) {
+            if self.is_closed() {
                 return Err(LiveConnError::new(
                     LiveConnErrorKind::Other,
                     "scripted connection closed",
                 ));
             }
-            notified.await;
+            tokio::select! {
+                _ = shared_notified => {}
+                _ = own_notified => {}
+            }
         }
     }
 
     async fn close(&self) -> Result<(), LiveConnError> {
-        self.0.closed.store(true, Ordering::SeqCst);
-        self.0.close_notify.notify_waiters();
+        self.own.closed.store(true, Ordering::SeqCst);
+        self.own.notify.notify_waiters();
+        self.shared.closed.store(true, Ordering::SeqCst);
+        self.shared.close_notify.notify_waiters();
         Ok(())
     }
 }
@@ -271,6 +455,24 @@ pub fn model_turn(text: &str, turn_complete: bool) -> LlmResponse {
     LlmResponse {
         content: Some(Content::from_text(text, "model")),
         turn_complete,
+        ..Default::default()
+    }
+}
+
+/// The response gadk-gemini maps the Live API's `{"goAway":{"timeLeft":…}}` to: only `go_away`
+/// set.
+pub fn go_away(time_left: Duration) -> LlmResponse {
+    LlmResponse {
+        go_away: Some(time_left),
+        ..Default::default()
+    }
+}
+
+/// The response for `{"sessionResumptionUpdate":{"newHandle":<handle>}}`: only
+/// `session_resumption_handle` set.
+pub fn resumption_handle(handle: &str) -> LlmResponse {
+    LlmResponse {
+        session_resumption_handle: handle.to_owned(),
         ..Default::default()
     }
 }
@@ -398,5 +600,140 @@ mod tests {
         .await;
         assert!(dial.is_err(), "connect_live resolved");
         assert_eq!(llm.connects(), 1);
+    }
+
+    fn step(r: LlmResponse) -> ScriptStep {
+        ScriptStep::respond(r)
+    }
+
+    /// Each dial runs its own script with its own close state; a failed dial fails; dials past
+    /// the list park until closed.
+    #[tokio::test(start_paused = true)]
+    async fn dials_follow_their_own_scripts() {
+        let llm = ScriptedLiveLlm::with_dials(
+            "dials",
+            vec![
+                ScriptedDial::Connect(vec![
+                    step(model_turn("one", true)),
+                    ScriptStep::FailResumable,
+                ]),
+                ScriptedDial::Fail(ModelError::Other("refused".into())),
+                ScriptedDial::Connect(vec![step(model_turn("three", true))]),
+            ],
+        );
+        let c1 = llm
+            .connect_live(LiveConnectConfig::default())
+            .await
+            .unwrap();
+        assert_eq!(c1.recv().await.unwrap(), Some(model_turn("one", true)));
+        let err = c1.recv().await.unwrap_err();
+        assert!(err.is_resumable());
+        assert_eq!(err.to_string(), "EOF");
+        let refused = llm
+            .connect_live(LiveConnectConfig::default())
+            .await
+            .err()
+            .expect("the second dial connected");
+        assert_eq!(refused.to_string(), "refused");
+        let c3 = llm
+            .connect_live(LiveConnectConfig::default())
+            .await
+            .unwrap();
+        c1.close().await.unwrap();
+        assert_eq!(c3.recv().await.unwrap(), Some(model_turn("three", true)));
+        let parked = tokio::time::timeout(std::time::Duration::from_millis(50), c3.recv()).await;
+        assert!(parked.is_err(), "closing dial 1 closed dial 3");
+        let c4 = llm
+            .connect_live(LiveConnectConfig::default())
+            .await
+            .unwrap();
+        let parked = tokio::time::timeout(std::time::Duration::from_millis(50), c4.recv()).await;
+        assert!(parked.is_err(), "a dial past the list did not park");
+        assert_eq!(llm.connects(), 4);
+        assert_eq!(llm.connect_configs().len(), 4);
+    }
+
+    /// `WaitForRequests` releases once enough writes have started (a held write counts);
+    /// contents are recorded per dial.
+    #[tokio::test]
+    async fn wait_for_requests_counts_started_writes() {
+        let llm = ScriptedLiveLlm::with_dials(
+            "writes",
+            vec![ScriptedDial::Connect(vec![
+                ScriptStep::WaitForRequests(1),
+                step(model_turn("after", true)),
+            ])],
+        );
+        let conn = llm
+            .connect_live(LiveConnectConfig::default())
+            .await
+            .unwrap();
+        let mut recv = conn.recv();
+        assert!(
+            futures::poll!(recv.as_mut()).is_pending(),
+            "recv passed the wait before any write"
+        );
+        llm.hold_sends();
+        let mut send = conn.send_content(Content::from_text("x", "user"));
+        assert!(
+            futures::poll!(send.as_mut()).is_pending(),
+            "a held send completed"
+        );
+        assert_eq!(recv.await.unwrap(), Some(model_turn("after", true)));
+        llm.release_sends();
+        send.await.unwrap();
+        assert_eq!(
+            llm.connection_sent(0),
+            vec![Content::from_text("x", "user")]
+        );
+        assert!(llm.connection_sent(1).is_empty());
+    }
+
+    /// `push_steps` feeds a parked dial; every dial's config and time are recorded.
+    #[tokio::test(start_paused = true)]
+    async fn push_steps_and_connect_records() {
+        let llm = ScriptedLiveLlm::with_dials("records", Vec::new());
+        let cfg = LiveConnectConfig {
+            session_resumption: Some(gadk_genai::SessionResumptionConfig {
+                handle: "h1".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let first = llm.connect_live(cfg).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let _second = llm
+            .connect_live(LiveConnectConfig::default())
+            .await
+            .unwrap();
+        let times = llm.connect_times();
+        assert_eq!(times[1] - times[0], Duration::from_secs(1));
+        assert_eq!(
+            llm.connect_configs()[0]
+                .session_resumption
+                .as_ref()
+                .map(|s| s.handle.as_str()),
+            Some("h1")
+        );
+        assert!(llm.push_steps(
+            0,
+            vec![
+                step(go_away(Duration::from_secs(5))),
+                step(resumption_handle("h2")),
+            ]
+        ));
+        assert!(!llm.push_steps(7, Vec::new()));
+        assert_eq!(
+            first.recv().await.unwrap().and_then(|r| r.go_away),
+            Some(Duration::from_secs(5))
+        );
+        assert_eq!(
+            first
+                .recv()
+                .await
+                .unwrap()
+                .map(|r| r.session_resumption_handle),
+            Some("h2".to_owned())
+        );
     }
 }

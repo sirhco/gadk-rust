@@ -357,3 +357,7 @@ required-features = ["eval"]
 [[test]]
 name = "session_rewind_live"
 required-features = ["session-firestore", "gemini"]
+
+[[test]]
+name = "live_goaway_live"
+required-features = ["gemini"]

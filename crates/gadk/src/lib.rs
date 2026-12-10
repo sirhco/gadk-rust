@@ -172,7 +172,10 @@ pub use gadk_session::compaction;
 /// Common types for building and running agents: `use gadk::prelude::*;`.
 pub mod prelude {
     pub use gadk_agent::{
-        Agent, AgentConfig, AgentError, Context, EventStream, InvocationContext, LiveAgent,
+        Agent, AgentConfig, AgentError, Context, DEFAULT_LIVE_RECONNECT_HEALTHY_UPTIME,
+        DEFAULT_LIVE_RECONNECT_INITIAL_BACKOFF, DEFAULT_LIVE_RECONNECT_JITTER,
+        DEFAULT_LIVE_RECONNECT_MAX_ATTEMPTS, DEFAULT_LIVE_RECONNECT_MAX_BACKOFF,
+        DEFAULT_LIVE_RECONNECT_MAX_TOTAL, EventStream, InvocationContext, LiveAgent, LiveReconnect,
         LiveRequest, LiveRunConfig, LiveSession, Mode, Plugin, ReadonlyContext, RunConfig,
         StreamingMode, Tool, ToolError, Toolset,
     };

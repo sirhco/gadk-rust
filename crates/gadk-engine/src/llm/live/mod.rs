@@ -17,6 +17,9 @@
 
 pub(crate) mod audio_cache;
 pub(crate) mod flow;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod flow_reconnect_tests;
 pub(crate) mod reconnect;
 pub(crate) mod session;
 #[cfg(test)]

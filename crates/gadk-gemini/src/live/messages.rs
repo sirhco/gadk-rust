@@ -22,6 +22,7 @@
 //! shape) and the mapping of server messages to [`LlmResponse`]s.
 
 use std::collections::VecDeque;
+use std::time::Duration;
 
 use gadk_genai::{
     Content, FunctionResponse, GenerateContentResponseUsageMetadata, LiveClientContentInput,
@@ -387,11 +388,15 @@ impl RecvState {
     }
 
     /// Maps one server message to one response. Messages
-    /// without a branch (setupComplete, goAway, ...) map to an empty response; a message's
-    /// usage metadata rides on its response.
+    /// without a branch (setupComplete, ...) map to an empty response; a message's usage
+    /// metadata rides on its response. A goAway sets `go_away` to its time left (zero when
+    /// absent or negative).
     pub(crate) fn map(&mut self, msg: LiveServerMessage) -> LlmResponse {
         let mut resp = LlmResponse {
             usage_metadata: msg.usage_metadata.map(live_usage_metadata),
+            go_away: msg
+                .go_away
+                .map(|g| g.time_left.to_std().unwrap_or(Duration::ZERO)),
             ..LlmResponse::default()
         };
 
@@ -601,5 +606,37 @@ mod tests {
             .to_string();
         assert!(msg.len() < 4096, "error message is {} bytes", msg.len());
         assert!(msg.contains("received error in response"));
+    }
+
+    #[test]
+    fn go_away_maps_time_left_and_clamps_negative_to_zero() {
+        let five: gadk_genai::LiveServerGoAway =
+            serde_json::from_value(json!({"timeLeft": "5s"})).unwrap();
+        let mut state = RecvState::default();
+        let resp = state.map(LiveServerMessage {
+            go_away: Some(five.clone()),
+            ..Default::default()
+        });
+        assert_eq!(resp.go_away, Some(Duration::from_secs(5)));
+        assert_eq!(
+            resp,
+            LlmResponse {
+                go_away: Some(Duration::from_secs(5)),
+                ..Default::default()
+            }
+        );
+        let negative = state.map(LiveServerMessage {
+            go_away: Some(gadk_genai::LiveServerGoAway {
+                time_left: -five.time_left,
+            }),
+            ..Default::default()
+        });
+        assert_eq!(negative.go_away, Some(Duration::ZERO));
+        let without = state.map(LiveServerMessage {
+            go_away: Some(gadk_genai::LiveServerGoAway::default()),
+            ..Default::default()
+        });
+        assert_eq!(without.go_away, Some(Duration::ZERO));
+        assert_eq!(state.map(LiveServerMessage::default()).go_away, None);
     }
 }

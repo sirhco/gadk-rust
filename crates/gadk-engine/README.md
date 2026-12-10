@@ -127,6 +127,68 @@ undone; memory services keep what they ingested, and a later `add_session` inges
 events including the rewound ones; a remote A2A agent keeps its own conversation context, which a
 rewind does not reach (it only stops the rewound turns from being sent to it again).
 
+## Reconnects and GoAway
+
+`run_live` keeps a session going when its connection drops. After a resumable connection error
+(a lost socket, close code 1008, …) the flow dials again with the latest session resumption
+handle, backing off between attempts. The policy is set per run with
+`LiveRunConfig::reconnect` (a `gadk_agent::LiveReconnect`); `None` uses the defaults, the
+public constants `gadk_agent::DEFAULT_LIVE_RECONNECT_*`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `initial_backoff` | 250 ms | delay before the first redial; doubles after each attempt |
+| `max_backoff` | 2 s | cap on the delay, before jitter |
+| `jitter` | 0.2 | each delay is spread over ±20 % |
+| `max_attempts` | 5 | consecutive redials that deliver no content before the session fails |
+| `max_short_lived` | 20 | connections over the whole run that die within `healthy_uptime` |
+| `healthy_uptime` | 5 s | a connection that lived this long spends no budget |
+
+```rust
+use std::time::Duration;
+use gadk_agent::{LiveReconnect, LiveRunConfig};
+use gadk_genai::SessionResumptionConfig;
+
+let cfg = LiveRunConfig {
+    session_resumption: Some(SessionResumptionConfig::default()),
+    reconnect: Some(
+        LiveReconnect::default()
+            .with_max_attempts(3)
+            .with_max_backoff(Duration::from_secs(5)),
+    ),
+    ..Default::default()
+};
+let (session, events) = runner.run_live("user", "s1", cfg, RunOptions::default()).await?;
+```
+
+An invalid policy (a jitter that is not finite or outside `0.0..=1.0`, or an initial backoff
+above the maximum) makes `run_live` fail before it connects, with
+`invalid live reconnect policy: …`. `LiveReconnect::disabled()` turns reconnects off: the first
+resumable error ends the session with `live session: reconnect disabled: <cause>`, and a GoAway
+triggers no redial.
+
+The Live API sends `goAway` before it closes a connection at its lifetime limit. When
+reconnects are on and the session holds a resumption handle, the flow replaces the connection
+itself: at the first safe point (no model turn open, no user turn waiting for its reply, no
+function response waiting to be sent, no write in flight) or one second before the server's
+deadline, whichever comes first. The old connection finishes its current write and takes no more
+input (a write still in flight one second after the deadline is cut off, and that request is
+lost although `send` returned); a function response not yet sent moves to the new connection. This planned redial does not back off and spends neither
+`max_attempts` nor `max_short_lived`; if its dial fails, the flow goes on as for any failed
+redial. Without a handle, a GoAway is only logged and the connection is used until it drops.
+
+Set `session_resumption` (for example `Some(SessionResumptionConfig::default())`): the server
+only sends handles when it is set, and without a handle a redial starts a new server session
+(the flow resends the request history). One risk remains on the Gemini API: input written just
+before a redial may be missing from the state the server resumes from (Vertex AI resumes
+transparently and replays it).
+
+Reconnect activity is logged with `tracing` on target `adk`: `live session: go_away received`
+(`time_left`, `has_handle`), `live session: planned redial` (`reason` `safe_point` or
+`deadline`), `live session: resumed` (`planned`, `with_handle`) and the warning
+`live session: reconnect attempt` (with its `cause`). Nothing is added to the event stream or
+the session.
+
 ## Features
 
 - `testutil`: test support (`gadk_engine::testutil`): a mock model, stream collection helpers,

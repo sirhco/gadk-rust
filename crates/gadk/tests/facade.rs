@@ -121,3 +121,21 @@ fn planners_are_in_the_prelude() {
         assert!(cfg.planner.is_some());
     }
 }
+
+#[test]
+fn facade_reexports_live_reconnect() {
+    let p = gadk::prelude::LiveReconnect::default()
+        .with_max_attempts(gadk::prelude::DEFAULT_LIVE_RECONNECT_MAX_ATTEMPTS + 1);
+    assert_eq!(p.max_attempts(), 6);
+    let same: gadk::agent::LiveReconnect = p.clone();
+    let cfg = LiveRunConfig {
+        reconnect: Some(same),
+        ..Default::default()
+    };
+    assert_eq!(cfg.reconnect, Some(p));
+    assert!(!gadk::agent::LiveReconnect::disabled().is_enabled());
+    assert_eq!(
+        gadk::agent::DEFAULT_LIVE_RECONNECT_HEALTHY_UPTIME,
+        std::time::Duration::from_secs(5)
+    );
+}

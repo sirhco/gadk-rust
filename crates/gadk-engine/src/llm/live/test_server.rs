@@ -27,8 +27,8 @@ use std::time::Duration;
 use futures::future::BoxFuture;
 use futures::{SinkExt, StreamExt};
 use gadk_agent::{
-    AgentConfig, AgentError, EventStream, InvocationContext, LiveRunConfig, LiveSession, RunConfig,
-    StreamingMode, agent,
+    AgentConfig, AgentError, EventStream, InvocationContext, LiveReconnect, LiveRunConfig,
+    LiveSession, RunConfig, StreamingMode, agent,
 };
 use gadk_gemini::{ClientConfig, GeminiModel, MapEnv};
 use gadk_genai::GenerateContentConfig;
@@ -44,7 +44,6 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_util::sync::CancellationToken;
 
 use crate::llm::flow::{Flow, RequestProcessor};
-use crate::llm::live::reconnect::LiveReconnectPolicy;
 use crate::llm::live::session::{LiveProbe, LiveSessionImpl};
 pub(crate) use crate::testutil::live::ScriptedLiveLlm;
 
@@ -248,6 +247,11 @@ impl Drop for FakeLiveServer {
 /// Go newLiveInvocationContext: an agent named "test-live-agent", `RunConfig{Bidi, Live: {}}`,
 /// and a cancellable invocation (the returned token is Go's `cancel`).
 pub(crate) fn live_ctx() -> (InvocationContext, CancellationToken) {
+    live_ctx_with(LiveRunConfig::default())
+}
+
+/// [`live_ctx`] with `live` as the run's live settings.
+pub(crate) fn live_ctx_with(live: LiveRunConfig) -> (InvocationContext, CancellationToken) {
     let cancel = CancellationToken::new();
     let ctx = InvocationContext::builder()
         .agent(
@@ -259,7 +263,7 @@ pub(crate) fn live_ctx() -> (InvocationContext, CancellationToken) {
         )
         .run_config(RunConfig {
             streaming_mode: StreamingMode::Bidi,
-            live: Some(LiveRunConfig::default()),
+            live: Some(live),
             ..Default::default()
         })
         .cancellation_token(cancel.clone())
@@ -278,31 +282,38 @@ pub(crate) fn live_config_processor<'a>(
     Box::pin(async { Ok(Vec::new()) })
 }
 
-/// Go newReconnectFlow / the base_flow_live tests' Flow literal.
-pub(crate) fn live_flow(model: Arc<dyn Llm>, policy: Option<LiveReconnectPolicy>) -> Arc<Flow> {
+/// Go newReconnectFlow / the base_flow_live tests' Flow literal. The reconnect policy comes from
+/// the run config (see [`reconnect_config`]).
+pub(crate) fn live_flow(model: Arc<dyn Llm>) -> Arc<Flow> {
     Arc::new(Flow {
         model: Some(model),
         request_processors: vec![live_config_processor as RequestProcessor],
-        live_reconnect: policy,
         ..Default::default()
     })
+}
+
+/// Live settings whose only setting is the reconnect policy `policy`.
+pub(crate) fn reconnect_config(policy: LiveReconnect) -> LiveRunConfig {
+    LiveRunConfig {
+        reconnect: Some(policy),
+        ..Default::default()
+    }
 }
 
 /// Go testLiveReconnectPolicy: the defaults with the delays shrunk.
 pub(crate) fn test_live_reconnect_policy(
     max_attempts: usize,
-    max_total: usize,
-) -> LiveReconnectPolicy {
-    LiveReconnectPolicy {
-        initial_backoff: Duration::from_millis(1),
-        max_backoff: Duration::from_millis(10),
-        jitter: 0.0,
-        max_attempts,
-        max_total,
+    max_short_lived: usize,
+) -> LiveReconnect {
+    LiveReconnect::default()
+        .with_initial_backoff(Duration::from_millis(1))
+        .with_max_backoff(Duration::from_millis(10))
+        .with_jitter(0.0)
+        .with_max_attempts(max_attempts)
+        .with_max_short_lived(max_short_lived)
         // Every connection a fake server makes dies in milliseconds, so this only has to exceed
         // that for them all to count as short-lived.
-        healthy_uptime: Duration::from_secs(1),
-    }
+        .with_healthy_uptime(Duration::from_secs(1))
 }
 
 /// The session's task probe (the flow's session is always a `LiveSessionImpl`).

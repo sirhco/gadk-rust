@@ -392,6 +392,7 @@ fn llm_response_json_field_names_and_order() {
         error_message: "m".into(),
         finish_reason: Some(FinishReason::Stop),
         avg_logprobs: -0.5,
+        go_away: None,
     };
     let s = serde_json::to_string(&r).unwrap();
     let keys = [
@@ -479,4 +480,20 @@ fn http_options_debug_redacts_header_values() {
     let dbg = format!("{req:?}");
     assert!(!dbg.contains("secret-token"), "{dbg}");
     assert!(dbg.contains("authorization"), "{dbg}");
+}
+
+#[test]
+fn llm_response_go_away_is_never_serialized() {
+    let r = LlmResponse {
+        go_away: Some(std::time::Duration::from_secs(5)),
+        turn_complete: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        serde_json::to_value(&r).unwrap(),
+        serde_json::json!({"turnComplete": true})
+    );
+    let back: LlmResponse =
+        serde_json::from_value(serde_json::json!({"turnComplete": true, "goAway": "5s"})).unwrap();
+    assert_eq!(back.go_away, None);
 }
