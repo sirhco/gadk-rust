@@ -32,6 +32,16 @@ the public API.
 - `gadk-console`: the trace scores API returns `judge_model` (an optional string in the OpenAPI
   document, `Option<String>` in `gadk-console-client`), and the review-mode Judge table has a Model
   column.
+- `gadk-decide`: `DecisionGuard` checks text with typed decisions (`Check::noul`,
+  `Check::score_below`, `Check::score_above`) and gives agent callbacks for the user's message
+  (`input_callback`), final text replies (`output_callback`) and tool calls (`tool_callback`).
+  A tripped check, or a failed decision unless `fail_open()`, replaces the item with the
+  guard's message; replaced replies carry `custom_metadata["gadk_guard"]`. `evaluate` and
+  `Verdict` check text outside agents.
+- `gadk-decide`: `DecisionRouter` builds an agent that picks one of its route agents with a
+  choice question over the user's message and runs it, or a fallback agent when the confidence
+  is below `min_confidence` (default 0.7) or the decision fails. New `decide_router` example;
+  `decide_guardrail` now guards an agent's replies.
 
 ### Changed
 

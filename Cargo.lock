@@ -1708,9 +1708,12 @@ name = "gadk-decide"
 version = "0.5.56"
 dependencies = [
  "futures",
+ "gadk-agent",
+ "gadk-engine",
  "gadk-gemini",
  "gadk-genai",
  "gadk-model",
+ "gadk-session",
  "serde",
  "serde_json",
  "thiserror",

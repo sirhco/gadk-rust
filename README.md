@@ -80,7 +80,7 @@ The `gadk` crate re-exports the member crates as modules (`gadk::agent`, `gadk::
 | `gcs` | | Artifacts in Google Cloud Storage (`gadk::artifact_gcs`) |
 | `vertexai` | | Sessions and memory in Vertex AI Agent Engine, and a code-execution sandbox tool (`gadk::vertexai`) |
 | `memory-bigquery` | | Long-term memory in BigQuery, searched with embeddings and `VECTOR_SEARCH` (`gadk::memory_bigquery`) |
-| `decide` | | Typed decisions with probabilities: yes/no, choice and score questions answered by sampling Gemini (`gadk::decide`) |
+| `decide` | | Typed decisions with probabilities: yes/no, choice and score questions answered by sampling Gemini; `DecisionGuard` guardrails (input, output and tool callbacks) and the `DecisionRouter` agent (`gadk::decide`) |
 | `server` | | ADK REST API server with authn/authz (`gadk::server`) |
 | `a2a` | | Agent2Agent protocol: serve agents and call remote agents (`gadk::a2a`) |
 | `launcher` | | Launcher: console and web (REST, A2A, web UI, triggers) (`gadk::launcher`) |
@@ -112,7 +112,7 @@ The `gadk` crate re-exports the member crates as modules (`gadk::agent`, `gadk::
 | [`gadk-artifact-gcs`](crates/gadk-artifact-gcs/README.md) | GCS artifact service |
 | [`gadk-memory`](crates/gadk-memory/README.md) | Long-term memory service |
 | [`gadk-memory-bigquery`](crates/gadk-memory-bigquery/README.md) | BigQuery memory service: embeddings from gadk or BigQuery ML, semantic search with `VECTOR_SEARCH` |
-| [`gadk-decide`](crates/gadk-decide/README.md) | Decisions with probabilities: Decisions-API-style questions, `DecisionBackend`, `SamplingBackend` on Vertex AI |
+| [`gadk-decide`](crates/gadk-decide/README.md) | Decisions with probabilities: Decisions-API-style questions, `DecisionBackend`, `SamplingBackend` on Vertex AI; `DecisionGuard` guardrails and the `DecisionRouter` agent |
 | [`gadk-vertexai`](crates/gadk-vertexai/README.md) | Vertex AI Agent Engine sessions and Memory Bank, RAG Engine memory, Example Store examples, reasoning-engine client |
 | [`gadk-agent`](crates/gadk-agent/README.md) | Agent API: agents, contexts, tools, callbacks, plugins, fibers, cancel causes |
 | [`gadk-engine`](crates/gadk-engine/README.md) | LLM agent and flow, workflows, workflow agents, runner, function and agent tools, planners, built-in plugins, session rewind |
