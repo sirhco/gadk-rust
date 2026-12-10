@@ -21,7 +21,8 @@ use chrono::{DateTime, Utc};
 use gadk_agent::Agent;
 use gadk_eval::{
     CaseRun, EvalReport, EvalSet, Evaluator, JudgeBackend, MeasuredReport, Outcome, RunMetrics,
-    TokenCounts, Variant, finished_result, score_transcript_with,
+    TokenCounts, Variant, finished_result, judge_model_counts, judge_models_line,
+    score_transcript_with,
 };
 use serde::{Deserialize, Serialize};
 
@@ -397,6 +398,9 @@ impl ExperimentReport {
     /// <baseline>:` block follow: per later variant `<variant>: <W> wins, <L> losses, <T>
     /// ties` (`, <E> errors` when E > 0) and, when it lost a pair, `lost: <case>#<run>, …`
     /// (at most 10, then `, …`).
+    ///
+    /// When any score has a judge model, a last line, after the pairwise blocks, counts the
+    /// scores per model ([`judge_models_line`]).
     pub fn summary(&self) -> String {
         let with_models = self.variants.iter().any(|v| v.model.is_some());
         let mut header: Vec<String> = vec!["variant".into()];
@@ -462,6 +466,16 @@ impl ExperimentReport {
         }
         if !self.pairwise.is_empty() {
             out.push_str(&self.pairwise_summary());
+        }
+        let scores = self
+            .report
+            .variants
+            .iter()
+            .flat_map(|v| &v.runs)
+            .flat_map(|r| &r.scores);
+        if let Some(line) = judge_models_line(&judge_model_counts(scores)) {
+            out.push_str(&line);
+            out.push('\n');
         }
         out
     }
@@ -1237,5 +1251,32 @@ cases:
             )
         );
         assert_eq!(judge.calls(), 0);
+    }
+
+    #[test]
+    fn summary_ends_with_the_judge_models_after_the_pairwise_block() {
+        let mark = |mut r: ExperimentReport| {
+            let s = &mut r.report.variants[0].runs[0].scores[1];
+            *s = s
+                .clone()
+                .with_judge_model(Some("gemini-3.8-flash@us".into()));
+            r
+        };
+        assert_eq!(
+            mark(report()).summary(),
+            format!(
+                "{}judge models: gemini-3.8-flash@us 1\n",
+                report().summary()
+            )
+        );
+        let paired = mark(with_pairwise()).summary();
+        assert_eq!(
+            paired,
+            format!(
+                "{}judge models: gemini-3.8-flash@us 1\n",
+                with_pairwise().summary()
+            )
+        );
+        assert!(paired.find("pairwise vs v1:").unwrap() < paired.find("judge models:").unwrap());
     }
 }

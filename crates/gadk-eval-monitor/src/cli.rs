@@ -2895,6 +2895,15 @@ mod tests {
             inserts[0].0
         );
         assert_eq!(inserts[0].1, "support");
+        // Graded live through GeminiJudge over the test FakeJudge, named fake-judge.
+        assert!(
+            inserts[0]
+                .0
+                .iter()
+                .all(|r| r.judge_model.as_deref() == Some("fake-judge")),
+            "{:?}",
+            inserts[0].0
+        );
         // The stored report has no new field.
         let v: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&stored).unwrap()).unwrap();

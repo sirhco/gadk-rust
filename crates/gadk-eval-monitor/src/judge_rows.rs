@@ -52,10 +52,13 @@ pub struct JudgeRow {
     pub session_id: String,
     /// The run's invocation.
     pub invocation_id: String,
+    /// The judge model that graded the result ([`ScoreResult::judge_model`]), for example
+    /// `gemini-3.8-flash@us`; `None` when the backend reported none.
+    pub judge_model: Option<String>,
 }
 
 impl JudgeRow {
-    /// A row with every field given.
+    /// A row with every field given and no judge model.
     pub fn new(
         name: String,
         score: u8,
@@ -73,7 +76,15 @@ impl JudgeRow {
             trace_id,
             session_id,
             invocation_id,
+            judge_model: None,
         }
+    }
+
+    /// This row with [`judge_model`](Self::judge_model) set to the given model.
+    #[must_use]
+    pub fn with_judge_model(mut self, model: Option<String>) -> Self {
+        self.judge_model = model;
+        self
     }
 
     /// The row's `content`: `{"name", "value": <score>, "data_type": "number", "comment":
@@ -89,13 +100,17 @@ impl JudgeRow {
     }
 
     /// The row's `attributes`: `{"source": "judge", "author": <author>, "adk":
-    /// {"invocation_id"}}`.
+    /// {"invocation_id"}}`, plus `"judge_model": <model>` when the row has one.
     pub fn attributes(&self, author: &str) -> Value {
-        json!({
+        let mut attributes = json!({
             "source": "judge",
             "author": author,
             "adk": {"invocation_id": self.invocation_id},
-        })
+        });
+        if let Some(model) = &self.judge_model {
+            attributes["judge_model"] = json!(model);
+        }
+        attributes
     }
 }
 
@@ -103,6 +118,7 @@ impl JudgeRow {
 /// `grounded` or `safe` result that passed or failed with a score, in run and scorer order. Results
 /// are numbered per kind in the order of a run's scores (an error or unscored result keeps its
 /// number but yields no row), so the n-th scorer of a kind is `<spec name>/<kind>_<n>`.
+/// Each row keeps its result's judge model.
 pub fn judge_rows(report: &MonitorReport, spec_name: &str) -> Vec<JudgeRow> {
     let mut rows = Vec::new();
     for monitored in &report.runs {
@@ -118,15 +134,18 @@ pub fn judge_rows(report: &MonitorReport, spec_name: &str) -> Vec<JudgeRow> {
             if s.outcome == Outcome::Error {
                 continue;
             }
-            rows.push(JudgeRow::new(
-                format!("{spec_name}/{}", scorer_name(kind, n)),
-                score,
-                s.outcome == Outcome::Pass,
-                s.rationale.clone(),
-                run.trace_id.clone(),
-                run.session_id.clone(),
-                run.invocation_id.clone(),
-            ));
+            rows.push(
+                JudgeRow::new(
+                    format!("{spec_name}/{}", scorer_name(kind, n)),
+                    score,
+                    s.outcome == Outcome::Pass,
+                    s.rationale.clone(),
+                    run.trace_id.clone(),
+                    run.session_id.clone(),
+                    run.invocation_id.clone(),
+                )
+                .with_judge_model(s.judge_model.clone()),
+            );
         }
     }
     rows
@@ -476,6 +495,51 @@ mod tests {
             rows[0].content(),
             json!({"name": "m/grounded", "value": 1, "data_type": "number",
                    "comment": "fail: invented a 60-day policy"})
+        );
+    }
+
+    #[test]
+    fn rows_carry_the_judge_model_into_their_attributes() {
+        let r = report(vec![scored(
+            "inv-1",
+            None,
+            vec![
+                ScoreResult::judged("llm_judge", true, 5, "good")
+                    .with_judge_model(Some("gemini-3.8-flash@global".into())),
+                ScoreResult::judged("reference", true, 4, "close"),
+            ],
+        )]);
+        let rows = judge_rows(&r, "m");
+        assert_eq!(
+            rows[0].judge_model.as_deref(),
+            Some("gemini-3.8-flash@global")
+        );
+        assert_eq!(
+            rows[0].attributes("m"),
+            json!({"source": "judge", "author": "m", "adk": {"invocation_id": "inv-1"},
+                   "judge_model": "gemini-3.8-flash@global"})
+        );
+        assert_eq!(rows[1].judge_model, None);
+        assert_eq!(
+            rows[1].attributes("m"),
+            json!({"source": "judge", "author": "m", "adk": {"invocation_id": "inv-1"}})
+        );
+        let built = JudgeRow::new(
+            "m/llm_judge".into(),
+            5,
+            true,
+            "good".into(),
+            None,
+            "s".into(),
+            "inv-1".into(),
+        );
+        assert_eq!(built.judge_model, None);
+        assert_eq!(
+            built
+                .with_judge_model(Some("x@us".into()))
+                .judge_model
+                .as_deref(),
+            Some("x@us")
         );
     }
 }

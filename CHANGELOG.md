@@ -20,6 +20,13 @@ the public API.
   model name, and none for a model error or a timeout. `EvalReport::summary` ends with
   `judge models: <model> <count>, …` when any score has one (`judge_model_counts`,
   `judge_models_line`).
+- `gadk-eval-monitor`: every judge score records `judge_model` as `model@location`.
+  `vertex_judge` always returns a `FallbackLlm` labelling each reply with the model that wrote it
+  (the backup's label when a backup answered); batch replays report the batch job's model
+  (`ReplayJudge::with_model`); `EvalServiceJudge` reports the autorater for `llm_judge` and
+  `reference`. The `monitor` and `experiment` summaries end with `judge models: <model> <count>, …`,
+  and `--write-scores` rows carry `attributes.judge_model` (`JudgeRow::judge_model`,
+  `JudgeRow::with_judge_model`).
 
 ### Changed
 

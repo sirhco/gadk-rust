@@ -18,7 +18,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use gadk_eval::{Outcome, ScoreResult};
+use gadk_eval::{Outcome, ScoreResult, judge_model_counts, judge_models_line};
 use serde::{Deserialize, Serialize};
 
 use crate::error::MonitorError;
@@ -88,7 +88,8 @@ impl MonitorReport {
     }
 
     /// A text summary: run counts and pass rate, per-scorer tallies (first-appearance order) and
-    /// the runs that did not pass with their first failing or erroring score.
+    /// the runs that did not pass with their first failing or erroring score. When any score has
+    /// a judge model, a last line counts the scores per model ([`judge_models_line`]).
     pub fn summary(&self) -> String {
         let passed = self.runs.iter().filter(|r| r.passed()).count();
         let errors = self.error_count();
@@ -146,6 +147,11 @@ impl MonitorReport {
                 time(r.run.started_at),
                 s.kind
             );
+        }
+        let scores = self.runs.iter().flat_map(|r| r.scores.iter());
+        if let Some(line) = judge_models_line(&judge_model_counts(scores)) {
+            out.push_str(&line);
+            out.push('\n');
         }
         out
     }
@@ -307,5 +313,20 @@ mod tests {
             MonitorReport::read_json(&p),
             Err(MonitorError::Io(_))
         ));
+    }
+
+    #[test]
+    fn summary_ends_with_the_judge_models_when_known() {
+        let mut r = three();
+        let with = |s: &ScoreResult, m: &str| s.clone().with_judge_model(Some(m.into()));
+        r.runs[0].scores[1] = with(&r.runs[0].scores[1], "gemini-3.8-flash@us");
+        r.runs[1].scores[1] = with(&r.runs[1].scores[1], "gemini-3.8-flash@global");
+        assert_eq!(
+            r.summary(),
+            format!(
+                "{}judge models: gemini-3.8-flash@global 1, gemini-3.8-flash@us 1\n",
+                three().summary()
+            )
+        );
     }
 }

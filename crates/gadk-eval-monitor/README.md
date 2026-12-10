@@ -76,6 +76,14 @@ bounded when the spec loads; a run with fewer turns gets an error result for tha
 `--judge-mode batch` (Vertex batch jobs of `model`) and `--judge-backend eval-service` ignore
 `fallback` and `max_retries`.
 
+Every judge score records the model that graded it as `judge_model`, `<model>@<location>`: the
+judge's `model@location`, or the backup's (for example `gemini-3.8-flash@global`) when a backup
+answered. Stored reports carry it on each score (left out when unknown), and the summaries of
+`monitor` and `experiment` end with a line counting the scores per model, for example
+`judge models: gemini-3.8-flash@global 3, gemini-3.8-flash@us 41`. A judge error that no model
+reply caused (a model error or a timeout) has no `judge_model`, and the line is left out when no
+score has one. Experiment agent models are not labelled.
+
 A run passes when all of its scores pass. The pass rate is passing runs divided by runs; with no
 runs it is undefined, which fails a `min_pass_rate`.
 
@@ -263,6 +271,12 @@ A judge call that fails or times out is an error result for that scorer, not exi
   ungrounded. A failed or slow call (longer than the judge's `timeout`) is an error result for that
   scorer, and nothing is retried.
 
+With `gemini`, `judge_model` is the label of the judge model that answered (see above). With
+`eval-service`, `llm_judge` and `reference` scores built from a service reply report the spec's
+judge model at `--eval-location` (for example `gemini-3.8-flash@global`); `grounded` and `safe`
+(the service's own judge) and failed calls report none. A custom `JudgeBackend` reports a model by
+overriding `grade_with_model` (see the [`gadk-eval` README](../gadk-eval/README.md#judge-backends)).
+
 `--eval-location` is ignored with `gemini`. It defaults to `global`. Use `global`
 (recommended) or a region such as `us-central1`; the evaluation service is not served at the
 multi-regions (`us`, `eu`), which are rejected. With `eval-service`, any other value exits 2
@@ -351,6 +365,8 @@ gadk-eval experiment experiments/support-v8.yaml --judge-mode batch \
   User (`roles/storage.objectUser`) on the staging bucket, through Application Default
   Credentials. When the bucket is in another project, the judge project's Vertex AI service
   agent needs the same access to the bucket.
+- **Judge model.** Batch scores report the batch job's model, `<judge model>@<judge location>`,
+  as their `judge_model` (backups are not used in batch mode); a missing result reports none.
 
 In Rust, `Monitor::run_batch(&spec, &source, &predictor)` returns the report and the job name;
 for an experiment, make the recorder an `Arc` (`let recorder = Arc::new(RecordingJudge::new());`),
@@ -388,7 +404,9 @@ gadk-eval monitor monitors/support.yaml --out gs://my-bucket/monitors --write-sc
 - Row contents:
   - The value is the judge's 1-5 score (`data_type` `number`).
   - The comment is `pass: <rationale>` or `fail: <rationale>`.
-  - The attributes are `{"source": "judge", "author": <spec name>, "adk": {"invocation_id": …}}`.
+  - The attributes are `{"source": "judge", "author": <spec name>, "adk": {"invocation_id": …}}`,
+    plus `"judge_model": "<model>@<location>"` when the score has a judge model. The console
+    shows it in the trace's Judge section.
   - `trace_id`, `session_id` and `invocation_id` are the run's, and `user_id` is NULL.
 - Dedupe:
   - One query per `monitor` command (for the whole report) finds the (invocation id, name) pairs
