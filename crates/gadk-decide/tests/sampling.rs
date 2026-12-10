@@ -16,6 +16,7 @@
 
 //! `SamplingBackend` against a scripted Vertex endpoint.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -33,14 +34,22 @@ use serde_json::{Value, json};
 
 const SERVER_ERROR: &str = r#"{"error":{"code":500,"message":"boom","status":"INTERNAL"}}"#;
 
-async fn model(client: &Arc<ScriptedClient>) -> GeminiModel {
+const PRIMARY: &str = "gemini-3.5-flash-lite@us";
+const BACKUP: &str = "gemini-3.5-flash-lite@global";
+
+/// A Vertex model at `location` over `client`; `max_retries: None` keeps the default policy.
+async fn model_at(
+    client: &Arc<ScriptedClient>,
+    location: &str,
+    max_retries: Option<u32>,
+) -> GeminiModel {
     let http: Arc<dyn HttpClient> = client.clone();
-    GeminiModel::new_concrete(
+    let m = GeminiModel::new_concrete(
         "gemini-3.5-flash-lite",
         ClientConfig {
             backend: Some(Backend::VertexAi),
             project: Some("p".into()),
-            location: Some("us".into()),
+            location: Some(location.into()),
             credentials: Some(bearer_credentials("t")),
             http_client: Some(http),
             env: Arc::new(MapEnv(Default::default())),
@@ -48,8 +57,28 @@ async fn model(client: &Arc<ScriptedClient>) -> GeminiModel {
         },
     )
     .await
-    .unwrap()
-    .with_max_retries(0)
+    .unwrap();
+    match max_retries {
+        Some(n) => m.with_max_retries(n),
+        None => m,
+    }
+}
+
+async fn model(client: &Arc<ScriptedClient>) -> GeminiModel {
+    model_at(client, "us", Some(0)).await
+}
+
+/// Whether a request went to the backup (location `global`).
+fn is_backup(req: &RecordedRequest) -> bool {
+    req.url.contains("/locations/global/")
+}
+
+fn count(client: &ScriptedClient, backup: bool) -> usize {
+    client
+        .requests()
+        .iter()
+        .filter(|r| is_backup(r) == backup)
+        .count()
 }
 
 fn reply(texts: &[&str]) -> FakeResponse {
@@ -587,4 +616,167 @@ async fn decide_matches_decide_with_usage() {
 fn outcome_is_constructible_outside_the_crate() {
     let o = DecisionOutcome::new(Err(DecideError::Invalid("x".into())), Usage::default());
     assert_eq!(o.usage, Usage::default());
+}
+
+#[tokio::test]
+async fn usage_models_counts_the_primary_without_backups() {
+    let client = ScriptedClient::always(all("true"));
+    let backend = SamplingBackend::new(model(&client).await);
+    let resp = backend.decide(&ticket()).await.unwrap();
+    let expected: BTreeMap<String, u32> = [(PRIMARY.to_string(), DEFAULT_VARIATIONS as u32)].into();
+    assert_eq!(resp.usage.models, expected);
+}
+
+#[tokio::test]
+async fn rate_limited_primary_fails_over_to_backup() {
+    let client = ScriptedClient::new(|req| {
+        if is_backup(req) {
+            all("true")
+        } else {
+            api_error(429, "RESOURCE_EXHAUSTED")
+        }
+    });
+    let backend = SamplingBackend::builder(model(&client).await)
+        .variations(4)
+        .fallback(model_at(&client, "global", Some(0)).await)
+        .build()
+        .unwrap();
+    let outcome = backend.decide_with_usage(&ticket()).await;
+    let resp = outcome.result.unwrap();
+    assert!(resp.answers.contains_key("urgent"));
+    assert_eq!(outcome.usage.calls, 4);
+    let expected: BTreeMap<String, u32> = [(BACKUP.to_string(), 4)].into();
+    assert_eq!(outcome.usage.models, expected);
+    assert_eq!(count(&client, false), 4);
+    assert_eq!(count(&client, true), 4);
+}
+
+#[tokio::test]
+async fn bad_request_does_not_fail_over() {
+    let client = ScriptedClient::new(|req| {
+        if is_backup(req) {
+            all("true")
+        } else {
+            api_error(400, "INVALID_ARGUMENT")
+        }
+    });
+    let backend = SamplingBackend::builder(model(&client).await)
+        .variations(4)
+        .fallback(model_at(&client, "global", Some(0)).await)
+        .build()
+        .unwrap();
+    match backend.decide(&ticket()).await {
+        Err(DecideError::Model(ModelError::Api { code: 400, .. })) => {}
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(count(&client, true), 0);
+}
+
+#[tokio::test]
+async fn forbidden_backup_stops_the_decision() {
+    let client = ScriptedClient::new(|req| {
+        if is_backup(req) {
+            api_error(403, "PERMISSION_DENIED")
+        } else {
+            api_error(429, "RESOURCE_EXHAUSTED")
+        }
+    });
+    let backend = SamplingBackend::builder(model(&client).await)
+        .variations(4)
+        .max_concurrency(1)
+        .fallback(model_at(&client, "global", Some(0)).await)
+        .build()
+        .unwrap();
+    let outcome = backend.decide_with_usage(&ticket()).await;
+    match outcome.result {
+        Err(DecideError::Model(ModelError::Api { code: 403, .. })) => {}
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(outcome.usage, Usage::default());
+    assert_eq!(client.hits(), 2);
+}
+
+#[tokio::test]
+async fn off_label_answer_does_not_fail_over() {
+    let client = ScriptedClient::new(|req| {
+        if is_backup(req) {
+            all("true")
+        } else {
+            all("maybe")
+        }
+    });
+    let backend = SamplingBackend::builder(model(&client).await)
+        .fallback(model_at(&client, "global", Some(0)).await)
+        .build()
+        .unwrap();
+    assert!(matches!(
+        backend.decide(&ticket()).await,
+        Err(DecideError::Incomplete { .. })
+    ));
+    assert_eq!(count(&client, true), 0);
+}
+
+#[tokio::test]
+async fn mixed_answers_are_counted_per_model() {
+    let primary_seen = AtomicUsize::new(0);
+    let client = ScriptedClient::new(move |req| {
+        if is_backup(req) || primary_seen.fetch_add(1, Ordering::SeqCst) >= 2 {
+            all("true")
+        } else {
+            api_error(429, "RESOURCE_EXHAUSTED")
+        }
+    });
+    let backend = SamplingBackend::builder(model(&client).await)
+        .variations(4)
+        .max_concurrency(1)
+        .fallback(model_at(&client, "global", Some(0)).await)
+        .build()
+        .unwrap();
+    let resp = backend.decide(&ticket()).await.unwrap();
+    let expected: BTreeMap<String, u32> =
+        [(PRIMARY.to_string(), 2), (BACKUP.to_string(), 2)].into();
+    assert_eq!(resp.usage.models, expected);
+    assert_eq!(resp.usage.models.values().sum::<u32>(), resp.usage.calls);
+}
+
+#[tokio::test(start_paused = true)]
+async fn timeout_covers_failover() {
+    let client = ScriptedClient::new_async(|req| {
+        let backup = is_backup(&req);
+        async move {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if backup {
+                all("true")
+            } else {
+                api_error(429, "RESOURCE_EXHAUSTED")
+            }
+        }
+    });
+    let backend = SamplingBackend::builder(model(&client).await)
+        .variations(4)
+        .timeout(Duration::from_secs(3))
+        .fallback(model_at(&client, "global", Some(0)).await)
+        .build()
+        .unwrap();
+    let outcome = backend.decide_with_usage(&ticket()).await;
+    match outcome.result {
+        Err(DecideError::Timeout { after, .. }) => assert_eq!(after, Duration::from_secs(3)),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(outcome.usage.calls, 0);
+}
+
+#[test]
+fn usage_models_serde() {
+    let empty = serde_json::to_value(Usage::default()).unwrap();
+    assert!(empty.get("models").is_none(), "{empty}");
+    let old: Usage = serde_json::from_str(r#"{"calls":1}"#).unwrap();
+    assert!(old.models.is_empty());
+    let u: Usage =
+        serde_json::from_str(r#"{"calls":2,"models":{"gemini-3.5-flash-lite@us":2}}"#).unwrap();
+    assert_eq!(u.models[PRIMARY], 2);
+    let v = serde_json::to_value(&u).unwrap();
+    assert_eq!(v["models"][PRIMARY], json!(2));
+    let back: Usage = serde_json::from_value(v).unwrap();
+    assert_eq!(back, u);
 }
