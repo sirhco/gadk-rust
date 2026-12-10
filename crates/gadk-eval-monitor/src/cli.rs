@@ -178,7 +178,7 @@ use crate::guard_report::GuardReport;
 use crate::guard_source::GuardSource;
 use crate::guard_sources::{load_alert_specs, load_prices, load_specs};
 use crate::guard_spec::GuardSpec;
-use crate::judge::vertex_judge;
+use crate::judge::{model_label, vertex_judge, vertex_model};
 use crate::judge_rows::{ScoreSink, judge_rows, write_judge_rows};
 use crate::metrics::{
     AlertRuleValue, AlertRun, CloudMetricsWriter, MetricPoint, MetricsWriter, alert_points,
@@ -577,8 +577,8 @@ impl Backends for CloudBackends {
         name: &str,
     ) -> Result<Arc<dyn Llm>, MonitorError> {
         // The same Gemini-on-Vertex-AI build as the judge's, with the same error text, but never
-        // with backups or a changed retry count.
-        vertex_judge(&JudgeSpec::new(name, project, location)).await
+        // with backups, labels or a changed retry count.
+        vertex_model(&JudgeSpec::new(name, project, location)).await
     }
 
     fn guard_source(
@@ -2365,6 +2365,7 @@ async fn run_spec(
     .await?;
     if let Some((predictor, recorder)) = &batch {
         let (replay, job) = judge_in_batch(predictor.as_ref(), recorder).await?;
+        let replay = replay.with_model(model_label(&spec.judge.model, &spec.judge.location));
         if let Some(job) = job {
             let _ = writeln!(stderr, "batch job: {job}");
         }
@@ -2894,6 +2895,15 @@ mod tests {
             inserts[0].0
         );
         assert_eq!(inserts[0].1, "support");
+        // Graded live through GeminiJudge over the test FakeJudge, named fake-judge.
+        assert!(
+            inserts[0]
+                .0
+                .iter()
+                .all(|r| r.judge_model.as_deref() == Some("fake-judge")),
+            "{:?}",
+            inserts[0].0
+        );
         // The stored report has no new field.
         let v: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&stored).unwrap()).unwrap();

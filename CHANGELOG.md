@@ -7,6 +7,40 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-model`: `FallbackLlm::with_labels` names the models of a chain; every item a labelled
+  model yields (the primary's too) carries its label under `MODEL_LABEL_KEY`
+  (`gadk_model_label`) in `custom_metadata`, keeping a value already there. Without labels
+  nothing changes.
+- `gadk-eval`: `ScoreResult::judge_model` records the judge model that graded a score (for
+  example `gemini-3.8-flash@global` when a backup answered). `JudgeBackend::grade_with_model`
+  (default: `grade` with no model) and `JudgedOutcome` let a backend report it; `GeminiJudge`
+  reports the reply's `MODEL_LABEL_KEY` label, else its `FALLBACK_MODEL_KEY` backup name, else the
+  model name, and none for a model error or a timeout. `EvalReport::summary` ends with
+  `judge models: <model> <count>, …` when any score has one (`judge_model_counts`,
+  `judge_models_line`).
+- `gadk-eval-monitor`: every judge score records `judge_model` as `model@location`.
+  `vertex_judge` always returns a `FallbackLlm` labelling each reply with the model that wrote it
+  (the backup's label when a backup answered); batch replays report the batch job's model
+  (`ReplayJudge::with_model`); `EvalServiceJudge` reports the autorater for `llm_judge` and
+  `reference`. The `monitor` and `experiment` summaries end with `judge models: <model> <count>, …`,
+  and `--write-scores` rows carry `attributes.judge_model` (`JudgeRow::judge_model`,
+  `JudgeRow::with_judge_model`).
+- `gadk-analytics`: `ScoreRow::judge_model` (and `ScoreRow::with_judge_model`) reads a `FEEDBACK`
+  row's `attributes.judge_model`, empty when none.
+- `gadk-console`: the trace scores API returns `judge_model` (an optional string in the OpenAPI
+  document, `Option<String>` in `gadk-console-client`), and the review-mode Judge table has a Model
+  column.
+
+### Changed
+
+- `gadk-eval`: `ScoreResult` is `#[non_exhaustive]` and has the new field `judge_model`; build it
+  with `ScoreResult::check`, `judged` or `error` and `with_judge_model` instead of a struct
+  literal.
+- `gadk-eval-monitor`: `vertex_judge` now always returns a `FallbackLlm` (labelled
+  `model@location`), even without backups; its `name()` is still the judge model's.
+
 ## [0.5.56] - 2026-12-10
 
 ### Added

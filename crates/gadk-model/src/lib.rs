@@ -37,7 +37,7 @@ pub mod vertex;
 pub use aggregator::StreamingResponseAggregator;
 pub use convert::llm_response_from_genai;
 pub use error::{ModelError, api_error_from_body, body_prefix};
-pub use fallback::{FALLBACK_MODEL_KEY, FallbackLlm, default_should_fail_over};
+pub use fallback::{FALLBACK_MODEL_KEY, FallbackLlm, MODEL_LABEL_KEY, default_should_fail_over};
 pub use go_json::to_go_json;
 pub use http::{
     BodyStream, HttpClient, ReqwestClient, collect_body, error_chain, redact_url,

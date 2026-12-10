@@ -216,6 +216,15 @@ rationale }` passes when `pass` is set and `score` (1-5) is at least the scorer'
 run timeout does not bound the backend's calls; the backend bounds its own. `gadk-eval-monitor`'s
 `EvalServiceJudge` is a backend that asks the Vertex AI Gen AI evaluation service.
 
+A backend can also name the model that graded each request: override
+`grade_with_model(&JudgeRequest) -> BoxFuture<JudgedOutcome>` and return
+`JudgedOutcome::new(outcome, Some(model))`. The scorers call `grade_with_model`; its default awaits
+`grade` and reports no model. The model becomes the score's `judge_model`, for verdicts and errors
+alike. `GeminiJudge` reports the `MODEL_LABEL_KEY` label of the last reply (set by
+`FallbackLlm::with_labels`; `gadk-eval-monitor`'s judges use `model@location`), else the
+`FALLBACK_MODEL_KEY` name of the backup that answered, else the judge model's name; a model error
+or a timeout reports none.
+
 `judge_prompt(&req)` returns exactly the prompt `GeminiJudge` sends for a request, and
 `parse_judge_reply(text)` reads a reply to it as `GeminiJudge` does: a `JudgeOutcome::Verdict`,
 or `JudgeOutcome::Error("unparseable judge reply: <at most the first 1024 bytes>")`. Together
@@ -249,6 +258,11 @@ prod     overall    2/4 (50%)   3.00        0
 
 Pass rate is passes / (passes + failures); mean score averages the judge scores. `write_json`
 writes every variant, case and run with its transcript (turns, replies, tool calls) and scores.
+
+When any score has a `judge_model`, the summary ends with one more line: the number of scores per
+judge model, sorted, for example `judge models: gemini-3.8-flash@global 1, gemini-3.8-flash@us 7`.
+`judge_model` is written to JSON only when set, so reports written before it still load.
+`judge_model_counts` and `judge_models_line` build that line for other reports.
 
 ## Run metrics
 

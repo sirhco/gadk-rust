@@ -869,7 +869,11 @@
             "description": "bool, number or category (empty when the row has none)."
           },
           "value": {"type": "string", "description": "The value as text (true, 4.5, helpful)."},
-          "comment": {"type": "string", "description": "The comment (empty when none)."}
+          "comment": {"type": "string", "description": "The comment (empty when none)."},
+          "judge_model": {
+            "type": "string",
+            "description": "The judge model (model@location) for judge scores; empty when none. Consoles before this release omit it."
+          }
         }
       },
       "JudgeScore": {

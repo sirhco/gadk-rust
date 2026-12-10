@@ -92,6 +92,15 @@ pub(super) fn without_window(stdout: &str) -> String {
         .collect()
 }
 
+/// `stdout` without its `judge models: …` line, which names the judge that graded the runs.
+fn without_judge_models(stdout: &str) -> String {
+    stdout
+        .lines()
+        .filter(|l| !l.starts_with("judge models: "))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
 /// The batch flags with staging `gs://bkt/stage/`.
 const BATCH: [&str; 4] = [
     "--judge-mode",
@@ -295,8 +304,40 @@ async fn monitor_in_batch_mode_matches_live_and_names_the_job() {
     let stored = stdout2.lines().last().unwrap().to_owned();
     assert!(stored.starts_with("stored report support-"), "{stdout2}");
     assert_eq!(
-        without_window(&stdout2),
-        format!("{}{stored}\n", without_window(&stdout))
+        without_judge_models(&without_window(&stdout2)),
+        format!(
+            "{}{stored}\n",
+            without_judge_models(&without_window(&stdout))
+        )
+    );
+    assert!(
+        stdout.contains("\njudge models: fake-judge 2\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout2.contains("\njudge models: gemini-3.8-flash@us 2\n"),
+        "{stdout2}"
+    );
+    // The stored batch report names the batch job's model on every judge score.
+    let path = std::fs::read_dir(&out)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let report = crate::report::MonitorReport::read_json(&path).unwrap();
+    let judged: Vec<_> = report
+        .runs
+        .iter()
+        .flat_map(|r| &r.scores)
+        .filter(|s| s.kind == "llm_judge")
+        .collect();
+    assert_eq!(judged.len(), 2, "{judged:?}");
+    assert!(
+        judged
+            .iter()
+            .all(|s| s.judge_model.as_deref() == Some("gemini-3.8-flash@us")),
+        "{judged:?}"
     );
     assert_eq!(stderr2, format!("batch job: {FAKE_JOB}\n"));
     assert_eq!(
@@ -439,6 +480,7 @@ async fn experiment_in_batch_mode_grades_from_one_job() {
             (judge.kind.as_str(), judge.score, judge.rationale.as_str()),
             ("llm_judge", Some(5), "ok")
         );
+        assert_eq!(judge.judge_model.as_deref(), Some("m-judge@us"));
     }
 }
 

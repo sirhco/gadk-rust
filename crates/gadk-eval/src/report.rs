@@ -14,6 +14,7 @@
 
 //! The evaluation report: every run's transcript and scores, a text summary and JSON output.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -96,6 +97,31 @@ impl Tally {
     }
 }
 
+/// The number of scores per judge model: each score whose
+/// [`judge_model`](ScoreResult::judge_model) is set counts once for that model; the others are
+/// skipped.
+pub fn judge_model_counts<'a>(
+    scores: impl IntoIterator<Item = &'a ScoreResult>,
+) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for s in scores {
+        if let Some(m) = &s.judge_model {
+            *counts.entry(m.clone()).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
+/// The summary line for [`judge_model_counts`]: `judge models: <model> <count>, …` in model
+/// order, without a trailing newline; `None` when there are no counts.
+pub fn judge_models_line(counts: &BTreeMap<String, usize>) -> Option<String> {
+    if counts.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = counts.iter().map(|(m, n)| format!("{m} {n}")).collect();
+    Some(format!("judge models: {}", parts.join(", ")))
+}
+
 impl EvalReport {
     /// True when there is at least one score, no score failed or errored, and no run recorded an
     /// error (a run or build error counts even when its case has no scorers).
@@ -116,7 +142,9 @@ impl EvalReport {
     }
 
     /// A text table: per variant, one row per scorer kind (first-appearance order) and an
-    /// `overall` row, with pass rate (passes / graded), mean judge score and error count.
+    /// `overall` row, with pass rate (passes / graded), mean judge score and error count. When any
+    /// score has a [`judge_model`](ScoreResult::judge_model), one more line follows the table:
+    /// [`judge_models_line`] of every score.
     pub fn summary(&self) -> String {
         let mut rows: Vec<[String; 5]> = vec![[
             "variant".into(),
@@ -159,6 +187,10 @@ impl EvalReport {
                 .map(|(c, w)| format!("{c:<w$}"))
                 .collect();
             out.push_str(line.join("  ").trim_end());
+            out.push('\n');
+        }
+        if let Some(line) = judge_models_line(&judge_model_counts(self.scores())) {
+            out.push_str(&line);
             out.push('\n');
         }
         out
@@ -312,5 +344,44 @@ v7       overall    1/1 (100%)  -           1
             .write_json(dir.path().join("no/such/dir/out.json"))
             .unwrap_err();
         assert!(matches!(err, EvalError::Io(_)));
+    }
+
+    #[test]
+    fn judge_model_counts_and_line() {
+        let scores = [
+            ScoreResult::judged("llm_judge", true, 4, "").with_judge_model(Some("b@us".into())),
+            ScoreResult::check("contains", true, ""),
+            ScoreResult::error("safe", "x").with_judge_model(Some("a@global".into())),
+            ScoreResult::judged("llm_judge", true, 5, "").with_judge_model(Some("b@us".into())),
+        ];
+        let counts = judge_model_counts(&scores);
+        assert_eq!(
+            counts,
+            BTreeMap::from([("a@global".to_owned(), 1), ("b@us".to_owned(), 2)])
+        );
+        assert_eq!(
+            judge_models_line(&counts).as_deref(),
+            Some("judge models: a@global 1, b@us 2")
+        );
+        assert_eq!(judge_models_line(&BTreeMap::new()), None);
+    }
+
+    #[test]
+    fn summary_ends_with_the_judge_models_when_known() {
+        let mut r = report();
+        let with = |s: &ScoreResult, m: &str| s.clone().with_judge_model(Some(m.into()));
+        r.variants[0].runs[0].scores[1] =
+            with(&r.variants[0].runs[0].scores[1], "gemini-3.8-flash@us");
+        r.variants[0].runs[1].scores[1] =
+            with(&r.variants[0].runs[1].scores[1], "gemini-3.8-flash@global");
+        r.variants[1].runs[0].scores[1] =
+            with(&r.variants[1].runs[0].scores[1], "gemini-3.8-flash@us");
+        assert_eq!(
+            r.summary(),
+            format!(
+                "{}judge models: gemini-3.8-flash@global 1, gemini-3.8-flash@us 2\n",
+                report().summary()
+            )
+        );
     }
 }

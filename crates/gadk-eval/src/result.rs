@@ -117,7 +117,11 @@ pub enum Outcome {
 }
 
 /// One scorer's result for one run.
+///
+/// Build it with [`ScoreResult::check`], [`ScoreResult::judged`] or [`ScoreResult::error`], and
+/// set the judge model with [`ScoreResult::with_judge_model`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ScoreResult {
     /// The scorer kind ([`crate::ScorerSpec::kind`]).
     pub kind: String,
@@ -127,6 +131,12 @@ pub struct ScoreResult {
     pub score: Option<u8>,
     /// Why.
     pub rationale: String,
+    /// The judge model that graded this result, as the judge backend reports it (for example
+    /// `gemini-3.8-flash@global` when a backup answered). `None` for checks, for judge errors no
+    /// model reply caused (a model error or a timeout) and for backends that report no model.
+    /// Left out of JSON when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judge_model: Option<String>,
 }
 
 impl ScoreResult {
@@ -137,6 +147,7 @@ impl ScoreResult {
             outcome: if pass { Outcome::Pass } else { Outcome::Fail },
             score: None,
             rationale: rationale.into(),
+            judge_model: None,
         }
     }
 
@@ -155,7 +166,15 @@ impl ScoreResult {
             outcome: Outcome::Error,
             score: None,
             rationale: rationale.into(),
+            judge_model: None,
         }
+    }
+
+    /// This result with [`judge_model`](Self::judge_model) set to the given model.
+    #[must_use]
+    pub fn with_judge_model(mut self, model: Option<String>) -> Self {
+        self.judge_model = model;
+        self
     }
 }
 
@@ -247,5 +266,26 @@ mod tests {
             serde_json::to_value(&old).unwrap(),
             json!({"name": "t", "args": {}})
         );
+    }
+
+    #[test]
+    fn judge_model_is_left_out_when_none_and_old_json_reads() {
+        let r = ScoreResult::judged("llm_judge", true, 4, "ok");
+        assert_eq!(r.judge_model, None);
+        let v = serde_json::to_value(&r).unwrap();
+        assert!(v.get("judge_model").is_none(), "{v}");
+        let old: ScoreResult = serde_json::from_str(
+            r#"{"kind":"llm_judge","outcome":"pass","score":4,"rationale":"ok"}"#,
+        )
+        .unwrap();
+        assert_eq!(old, r);
+        let m = r
+            .clone()
+            .with_judge_model(Some("gemini-3.8-flash@global".into()));
+        let v = serde_json::to_value(&m).unwrap();
+        assert_eq!(v["judge_model"], "gemini-3.8-flash@global");
+        assert_eq!(serde_json::from_value::<ScoreResult>(v).unwrap(), m);
+        assert_eq!(ScoreResult::check("contains", true, "").judge_model, None);
+        assert_eq!(ScoreResult::error("llm_judge", "x").judge_model, None);
     }
 }

@@ -33,7 +33,7 @@ use futures::stream::BoxStream;
 use gadk_genai::{Content, LiveConnectConfig, ROLE_MODEL};
 use gadk_model::{
     Backend, FALLBACK_MODEL_KEY, FallbackLlm, LiveConnection, Llm, LlmRequest, LlmResponse,
-    ModelError, default_should_fail_over,
+    MODEL_LABEL_KEY, ModelError, default_should_fail_over,
 };
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -193,6 +193,10 @@ fn text_of(r: &LlmResponse) -> String {
 
 fn fallback_tag(r: &LlmResponse) -> Option<&Value> {
     r.custom_metadata.get(FALLBACK_MODEL_KEY)
+}
+
+fn label_tag(r: &LlmResponse) -> Option<&Value> {
+    r.custom_metadata.get(MODEL_LABEL_KEY)
 }
 
 fn wrap(models: &[&Arc<ScriptedLlm>]) -> FallbackLlm {
@@ -522,4 +526,113 @@ async fn nested_wrapper_keeps_inner_tag() {
     assert_eq!(outer_primary.calls(), 1);
     assert_eq!(inner_primary.calls(), 1);
     assert_eq!(inner_backup.calls(), 1);
+}
+
+#[tokio::test]
+async fn labelled_primary_items_carry_its_label() {
+    let a = ScriptedLlm::new(
+        "primary",
+        vec![Step::Items(vec![Ok(partial("he")), Ok(text("hello"))])],
+    );
+    let b = ScriptedLlm::new("backup", vec![]);
+    let f = wrap(&[&a, &b]).with_labels(["primary@us", "backup@global"]);
+    let out = run(&f, true).await;
+    assert_eq!(out.len(), 2);
+    for item in &out {
+        let r = item.as_ref().unwrap();
+        assert_eq!(label_tag(r), Some(&Value::String("primary@us".into())));
+        assert!(fallback_tag(r).is_none());
+    }
+    assert_eq!(b.calls(), 0);
+}
+
+#[tokio::test]
+async fn a_backup_after_a_429_carries_its_label_and_its_name() {
+    let a = ScriptedLlm::new("primary", vec![Step::Items(vec![Err(api(429))])]);
+    let b = ScriptedLlm::new(
+        "backup",
+        vec![Step::Items(vec![Ok(partial("he")), Ok(text("hello"))])],
+    );
+    let f = wrap(&[&a, &b]).with_labels(["primary@us", "backup@global"]);
+    let out = run(&f, true).await;
+    assert_eq!(out.len(), 2);
+    for item in &out {
+        let r = item.as_ref().unwrap();
+        assert_eq!(label_tag(r), Some(&Value::String("backup@global".into())));
+        assert_eq!(fallback_tag(r), Some(&Value::String("backup".into())));
+    }
+}
+
+#[tokio::test]
+async fn without_labels_no_label_key_is_set() {
+    let a = ScriptedLlm::new("primary", vec![Step::Items(vec![Ok(text("hello"))])]);
+    let out = run(&FallbackLlm::new(a.clone()), false).await;
+    assert!(label_tag(out[0].as_ref().unwrap()).is_none());
+    let a = ScriptedLlm::new("primary", vec![Step::Items(vec![Err(api(503))])]);
+    let b = ScriptedLlm::new("backup", vec![Step::Items(vec![Ok(text("ok"))])]);
+    let out = run(&wrap(&[&a, &b]), false).await;
+    let r = out[0].as_ref().unwrap();
+    assert!(label_tag(r).is_none());
+    assert_eq!(fallback_tag(r), Some(&Value::String("backup".into())));
+}
+
+#[tokio::test]
+async fn a_model_past_the_last_label_is_unlabelled() {
+    let a = ScriptedLlm::new("a", vec![Step::Items(vec![Err(api(503))])]);
+    let b = ScriptedLlm::new("b", vec![Step::Items(vec![Err(api(503))])]);
+    let c = ScriptedLlm::new("c", vec![Step::Items(vec![Ok(text("c says"))])]);
+    let f = wrap(&[&a, &b, &c]).with_labels(["a@us", "b@us"]);
+    let out = run(&f, false).await;
+    let r = out[0].as_ref().unwrap();
+    assert_eq!(text_of(r), "c says");
+    assert!(label_tag(r).is_none());
+    assert_eq!(fallback_tag(r), Some(&Value::String("c".into())));
+}
+
+#[tokio::test]
+async fn extra_labels_are_ignored() {
+    let a = ScriptedLlm::new("a", vec![Step::Items(vec![Ok(text("hello"))])]);
+    let f = FallbackLlm::new(a.clone()).with_labels(["a@us", "b@us", "c@us"]);
+    let out = run(&f, false).await;
+    assert_eq!(out.len(), 1);
+    assert_eq!(
+        label_tag(out[0].as_ref().unwrap()),
+        Some(&Value::String("a@us".into()))
+    );
+}
+
+#[tokio::test]
+async fn an_existing_label_is_kept() {
+    let mut first = text("hello");
+    first.custom_metadata.insert(
+        MODEL_LABEL_KEY.to_owned(),
+        Value::String("set-by-model".into()),
+    );
+    let a = ScriptedLlm::new("a", vec![Step::Items(vec![Ok(first)])]);
+    let f = FallbackLlm::new(a.clone()).with_labels(["a@us"]);
+    let out = run(&f, false).await;
+    assert_eq!(
+        label_tag(out[0].as_ref().unwrap()),
+        Some(&Value::String("set-by-model".into()))
+    );
+}
+
+#[tokio::test]
+async fn a_nested_chain_keeps_the_inner_label() {
+    let inner_primary = ScriptedLlm::new("inner-primary", vec![Step::Items(vec![Err(api(503))])]);
+    let inner_backup = ScriptedLlm::new("inner-backup", vec![Step::Items(vec![Ok(text("hello"))])]);
+    let inner = wrap(&[&inner_primary, &inner_backup])
+        .with_labels(["inner-primary@us", "inner-backup@global"]);
+    let outer_primary = ScriptedLlm::new("outer-primary", vec![Step::Items(vec![Err(api(503))])]);
+    let outer = FallbackLlm::new(outer_primary.clone())
+        .with_fallback(Arc::new(inner))
+        .with_labels(["outer-primary@us", "inner-chain@us"]);
+    let out = run(&outer, false).await;
+    let r = out[0].as_ref().unwrap();
+    assert_eq!(text_of(r), "hello");
+    assert_eq!(
+        label_tag(r),
+        Some(&Value::String("inner-backup@global".into()))
+    );
+    assert_eq!(fallback_tag(r), Some(&Value::String("inner-backup".into())));
 }
