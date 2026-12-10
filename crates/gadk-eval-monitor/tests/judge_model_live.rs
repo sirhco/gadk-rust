@@ -63,7 +63,7 @@ async fn gemini(location: &str, http_options: HttpOptions) -> Arc<dyn Llm> {
 #[tokio::test]
 #[ignore = "needs GADK_EVAL_MONITOR_LIVE_PROJECT and ADC"]
 async fn vertex_judge_reports_model_at_location() {
-    let judge = vertex_judge(&JudgeSpec::new(MODEL, &project(), "us"))
+    let judge = vertex_judge(&JudgeSpec::new(MODEL, project(), "us"))
         .await
         .unwrap();
     let judged = GeminiJudge::new(judge, Duration::from_secs(120))
