@@ -53,20 +53,13 @@ async fn build(
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use gadk_model::rest::test_util::ScriptedClient;
 
     use super::*;
 
     #[tokio::test]
     async fn builds_a_vertex_gemini_model() {
-        let spec = JudgeSpec {
-            model: "gemini-3.8-flash".into(),
-            project: "my-proj".into(),
-            location: "us-central1".into(),
-            timeout: Duration::from_secs(120),
-        };
+        let spec = JudgeSpec::new("gemini-3.8-flash", "my-proj", "us-central1");
         let judge = build(&spec, Some(ScriptedClient::json("{}")))
             .await
             .unwrap();

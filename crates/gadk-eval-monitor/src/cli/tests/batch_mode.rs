@@ -363,12 +363,7 @@ async fn backends_without_batch_prediction_refuse_it() {
 
 #[tokio::test]
 async fn cloud_backends_check_the_staging_before_credentials() {
-    let spec = JudgeSpec {
-        model: "gemini-3.8-flash".into(),
-        project: "p".into(),
-        location: "us".into(),
-        timeout: Duration::from_secs(120),
-    };
+    let spec = JudgeSpec::new("gemini-3.8-flash", "p", "us");
     let err = CloudBackends
         .batch_predictor(&spec, "gs://bkt", Duration::from_secs(60))
         .await

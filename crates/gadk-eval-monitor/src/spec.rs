@@ -128,17 +128,83 @@ impl SourceSpec {
 }
 
 /// The Gemini model on Vertex AI that grades the judge scorers (`llm_judge`, `reference`,
-/// `grounded` and `safe`).
+/// `grounded` and `safe`), with optional backup models and a retry count.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct JudgeSpec {
     /// The model name, for example `gemini-3.8-flash`.
     pub model: String,
-    /// The Vertex AI project.
+    /// The Vertex AI project, shared by the backups.
     pub project: String,
     /// The Vertex AI location.
     pub location: String,
-    /// The bound on each judge call.
+    /// The bound on each judge call, retries and backups included.
     pub timeout: Duration,
+    /// Backup models tried in order when a call fails with a quota, server or connection error
+    /// before any output (see `gadk_model::FallbackLlm`); empty for none.
+    pub fallback: Vec<JudgeBackup>,
+    /// Retries per model; `None` keeps the Gemini default (`gadk_gemini::GEMINI_RETRY_POLICY`).
+    pub max_retries: Option<u32>,
+}
+
+impl JudgeSpec {
+    /// `model` in `project` / `location` with the default timeout, no backups and the default
+    /// retries.
+    pub fn new(
+        model: impl Into<String>,
+        project: impl Into<String>,
+        location: impl Into<String>,
+    ) -> Self {
+        Self {
+            model: model.into(),
+            project: project.into(),
+            location: location.into(),
+            timeout: DEFAULT_JUDGE_TIMEOUT,
+            fallback: Vec::new(),
+            max_retries: None,
+        }
+    }
+
+    /// Sets the bound on each judge call.
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// Appends a backup model.
+    #[must_use]
+    pub fn with_fallback(mut self, backup: JudgeBackup) -> Self {
+        self.fallback.push(backup);
+        self
+    }
+
+    /// Sets the retries per model.
+    #[must_use]
+    pub fn with_max_retries(mut self, max_retries: u32) -> Self {
+        self.max_retries = Some(max_retries);
+        self
+    }
+}
+
+/// A backup judge model: `model` in the judge's project at `location`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct JudgeBackup {
+    /// The model name.
+    pub model: String,
+    /// The Vertex AI location.
+    pub location: String,
+}
+
+impl JudgeBackup {
+    /// `model` at `location`.
+    pub fn new(model: impl Into<String>, location: impl Into<String>) -> Self {
+        Self {
+            model: model.into(),
+            location: location.into(),
+        }
+    }
 }
 
 impl MonitorSpec {
@@ -311,7 +377,12 @@ fn parse(doc: &Value) -> Result<MonitorSpec, String> {
         (Some(_), false) => {
             return Err("`judge` is set but no scorer is `llm_judge`, `grounded` or `safe`".into());
         }
-        (Some(v), true) => Some(parse_judge(v, "judge", source.project())?),
+        (Some(v), true) => Some(parse_judge(
+            v,
+            "judge",
+            source.project(),
+            DEFAULT_JUDGE_LOCATION,
+        )?),
     };
     Ok(MonitorSpec {
         name,
@@ -383,16 +454,33 @@ fn parse_cloud_trace(v: &Value) -> Result<SourceSpec, String> {
     Ok(SourceSpec::CloudTrace { project })
 }
 
-/// The `key` mapping `v` (`judge`, or an experiment's `simulator`), with `project` defaulting to
-/// `source_project`; errors name `key` (`` `simulator.model` must be a non-empty string ``).
-pub(crate) fn parse_judge(v: &Value, key: &str, source_project: &str) -> Result<JudgeSpec, String> {
+/// The largest `max_retries` a judge block accepts.
+const MAX_JUDGE_RETRIES: u64 = 10;
+
+/// The `key` mapping `v` (`judge`, or an experiment's `judge` / `simulator`), with `project`
+/// defaulting to `source_project` and `location` to `default_location`; backups without a
+/// location use the block's. Errors name `key` (`` `simulator.model` must be a non-empty
+/// string ``).
+pub(crate) fn parse_judge(
+    v: &Value,
+    key: &str,
+    source_project: &str,
+    default_location: &str,
+) -> Result<JudgeSpec, String> {
     let m = v
         .as_object()
         .ok_or_else(|| format!("`{key}` must be a mapping"))?;
     check_keys(
         m,
         &format!("`{key}`: "),
-        &["model", "project", "location", "timeout"],
+        &[
+            "model",
+            "project",
+            "location",
+            "timeout",
+            "fallback",
+            "max_retries",
+        ],
     )?;
     let model = required(
         m,
@@ -413,7 +501,7 @@ pub(crate) fn parse_judge(v: &Value, key: &str, source_project: &str) -> Result<
         is_location,
         &format!("`{key}.location` must match [A-Za-z0-9-]+"),
     )?
-    .unwrap_or_else(|| DEFAULT_JUDGE_LOCATION.to_owned());
+    .unwrap_or_else(|| default_location.to_owned());
     let timeout = match m.get("timeout") {
         None | Some(Value::Null) => DEFAULT_JUDGE_TIMEOUT,
         Some(t) => t
@@ -421,12 +509,71 @@ pub(crate) fn parse_judge(v: &Value, key: &str, source_project: &str) -> Result<
             .and_then(parse_timeout)
             .ok_or_else(|| format!("`{key}.timeout` must be <n>s or <n>m with n >= 1"))?,
     };
-    Ok(JudgeSpec {
-        model,
-        project,
-        location,
-        timeout,
-    })
+    let fallback = parse_fallback(m, key, &location)?;
+    let max_retries = parse_max_retries(m, key)?;
+    let mut spec = JudgeSpec::new(model, project, location).with_timeout(timeout);
+    spec.fallback = fallback;
+    spec.max_retries = max_retries;
+    Ok(spec)
+}
+
+/// `key.fallback`: absent or null for none, else a non-empty list of model names (at
+/// `location`) or `{ model, location }` mappings.
+fn parse_fallback(
+    m: &Map<String, Value>,
+    key: &str,
+    location: &str,
+) -> Result<Vec<JudgeBackup>, String> {
+    let items = match m.get("fallback") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(a)) if !a.is_empty() => a,
+        Some(_) => return Err(format!("`{key}.fallback` must be a non-empty list")),
+    };
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            let at = format!("{key}.fallback[{i}]");
+            match item {
+                Value::String(s) if !s.trim().is_empty() => {
+                    Ok(JudgeBackup::new(s.clone(), location))
+                }
+                Value::String(_) => Err(format!("`{at}` must be a non-empty model name")),
+                Value::Object(e) => {
+                    check_keys(e, &format!("`{at}`: "), &["model", "location"])?;
+                    let model = required(
+                        e,
+                        "model",
+                        |s| !s.trim().is_empty(),
+                        &format!("`{at}.model` must be a non-empty string"),
+                    )?;
+                    let loc = string_field(
+                        e,
+                        "location",
+                        is_location,
+                        &format!("`{at}.location` must match [A-Za-z0-9-]+"),
+                    )?
+                    .unwrap_or_else(|| location.to_owned());
+                    Ok(JudgeBackup::new(model, loc))
+                }
+                _ => Err(format!("`{at}` must be a model name or a mapping")),
+            }
+        })
+        .collect()
+}
+
+/// `key.max_retries`: absent or null for `None`, else a YAML integer from 0 to
+/// [`MAX_JUDGE_RETRIES`] (floats and strings are rejected).
+fn parse_max_retries(m: &Map<String, Value>, key: &str) -> Result<Option<u32>, String> {
+    match m.get("max_retries") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .filter(|n| *n <= MAX_JUDGE_RETRIES)
+            .and_then(|n| u32::try_from(n).ok())
+            .map(Some)
+            .ok_or_else(|| format!("`{key}.max_retries` must be an integer from 0 to 10")),
+    }
 }
 
 /// Whether `scorers` has a scorer that cannot grade without a judge model: `llm_judge`,
@@ -556,12 +703,11 @@ scorers: [contains: "x"]
         assert_eq!(s.min_pass_rate, Some(0.9));
         assert_eq!(
             s.judge,
-            Some(JudgeSpec {
-                model: "gemini-3.8-flash".into(),
-                project: "judge-proj".into(),
-                location: "europe-west4".into(),
-                timeout: Duration::from_secs(120),
-            })
+            Some(JudgeSpec::new(
+                "gemini-3.8-flash",
+                "judge-proj",
+                "europe-west4"
+            ))
         );
         let kinds: Vec<_> = s.scorers.iter().map(ScorerSpec::kind).collect();
         assert_eq!(kinds, ["not_contains", "contains", "tools", "llm_judge"]);
@@ -587,12 +733,11 @@ scorers: [contains: "x"]
         assert_eq!(s.window, TimeDelta::days(7));
         assert_eq!(
             s.judge,
-            Some(JudgeSpec {
-                model: "gemini-3.8-flash".into(),
-                project: "p".into(),
-                location: DEFAULT_JUDGE_LOCATION.into(),
-                timeout: DEFAULT_JUDGE_TIMEOUT,
-            })
+            Some(JudgeSpec::new(
+                "gemini-3.8-flash",
+                "p",
+                DEFAULT_JUDGE_LOCATION
+            ))
         );
     }
 
@@ -835,5 +980,123 @@ scorers: [contains: "x"]
         let s =
             MonitorSpec::from_yaml(&yaml("judge: { model: m }\n", "[safe: { turn: 1 }]")).unwrap();
         assert!(needs_judge(&s.scorers) && grades_with_judge(&s.scorers));
+    }
+
+    #[test]
+    fn judge_spec_builders_set_every_field() {
+        let j = crate::JudgeSpec::new("m", "p", "us")
+            .with_fallback(crate::JudgeBackup::new("b", "global"))
+            .with_max_retries(1)
+            .with_timeout(Duration::from_secs(45));
+        assert_eq!(
+            (j.model.as_str(), j.project.as_str(), j.location.as_str()),
+            ("m", "p", "us")
+        );
+        assert_eq!(j.timeout, Duration::from_secs(45));
+        assert_eq!(j.fallback, [crate::JudgeBackup::new("b", "global")]);
+        assert_eq!(j.max_retries, Some(1));
+        let d = JudgeSpec::new("m", "p", "us");
+        assert_eq!(d.timeout, DEFAULT_JUDGE_TIMEOUT);
+        assert!(d.fallback.is_empty());
+        assert_eq!(d.max_retries, None);
+    }
+
+    fn judged(j: &str) -> String {
+        format!(
+            "name: m\nsource: {{ bigquery: {{ project: p, dataset: d, table: t }} }}\n\
+             window: 1h\njudge: {j}\nscorers: [llm_judge: be nice]\n"
+        )
+    }
+
+    #[test]
+    fn parses_judge_fallback_and_max_retries() {
+        let s = MonitorSpec::from_yaml(&judged(
+            "{ model: m, location: europe-west4, max_retries: 0, \
+             fallback: [b1, { model: b2 }, { model: b3, location: global }] }",
+        ))
+        .unwrap();
+        let j = s.judge.unwrap();
+        assert_eq!(
+            j.fallback,
+            [
+                JudgeBackup::new("b1", "europe-west4"),
+                JudgeBackup::new("b2", "europe-west4"),
+                JudgeBackup::new("b3", "global"),
+            ]
+        );
+        assert_eq!(j.max_retries, Some(0));
+        let j = MonitorSpec::from_yaml(&judged("{ model: m, max_retries: 10, fallback: [b] }"))
+            .unwrap()
+            .judge
+            .unwrap();
+        assert_eq!(j.max_retries, Some(10));
+        assert_eq!(j.fallback, [JudgeBackup::new("b", DEFAULT_JUDGE_LOCATION)]);
+        let j = MonitorSpec::from_yaml(&judged("{ model: m }"))
+            .unwrap()
+            .judge
+            .unwrap();
+        assert!(j.fallback.is_empty());
+        assert_eq!(j.max_retries, None);
+    }
+
+    #[test]
+    fn invalid_judge_fallback_and_max_retries_are_named() {
+        for (j, needle) in [
+            (
+                "{ model: m, fallback: [] }",
+                "`judge.fallback` must be a non-empty list",
+            ),
+            (
+                "{ model: m, fallback: b }",
+                "`judge.fallback` must be a non-empty list",
+            ),
+            (
+                "{ model: m, fallback: [\"\"] }",
+                "`judge.fallback[0]` must be a non-empty model name",
+            ),
+            (
+                "{ model: m, fallback: [b, 42] }",
+                "`judge.fallback[1]` must be a model name or a mapping",
+            ),
+            (
+                "{ model: m, fallback: [{ model: b, project: q }] }",
+                "`judge.fallback[0]`: unknown key `project` (expected one of: model, location)",
+            ),
+            (
+                "{ model: m, fallback: [{ model: \"\" }] }",
+                "`judge.fallback[0].model` must be a non-empty string",
+            ),
+            (
+                "{ model: m, fallback: [{ location: us }] }",
+                "`judge.fallback[0].model` must be a non-empty string",
+            ),
+            (
+                "{ model: m, fallback: [{ model: b, location: \"bad loc\" }] }",
+                "`judge.fallback[0].location` must match [A-Za-z0-9-]+",
+            ),
+            (
+                "{ model: m, max_retries: -1 }",
+                "`judge.max_retries` must be an integer from 0 to 10",
+            ),
+            (
+                "{ model: m, max_retries: 11 }",
+                "`judge.max_retries` must be an integer from 0 to 10",
+            ),
+            (
+                "{ model: m, max_retries: two }",
+                "`judge.max_retries` must be an integer from 0 to 10",
+            ),
+            (
+                "{ model: m, max_retries: \"2\" }",
+                "`judge.max_retries` must be an integer from 0 to 10",
+            ),
+            (
+                "{ model: m, max_retries: 2.0 }",
+                "`judge.max_retries` must be an integer from 0 to 10",
+            ),
+        ] {
+            let msg = spec_err(&judged(j));
+            assert!(msg.contains(needle), "{j}\n=> {msg}");
+        }
     }
 }

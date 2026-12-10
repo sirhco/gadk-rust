@@ -196,8 +196,8 @@ use crate::source::bigquery::{BigQueryGuardSource, BigQueryTranscriptSource};
 use crate::source::cloud_trace::CloudTraceTranscriptSource;
 use crate::source::{TranscriptQuery, TranscriptSource};
 use crate::spec::{
-    DEFAULT_JUDGE_TIMEOUT, JudgeSpec, MAX_LIMIT, MonitorSpec, SourceSpec, amount,
-    is_dataset_or_table, is_project_id, parse_window,
+    JudgeSpec, MAX_LIMIT, MonitorSpec, SourceSpec, amount, is_dataset_or_table, is_project_id,
+    parse_window,
 };
 use crate::store::{ReportStore, gcs};
 
@@ -576,14 +576,9 @@ impl Backends for CloudBackends {
         location: &str,
         name: &str,
     ) -> Result<Arc<dyn Llm>, MonitorError> {
-        // The same Gemini-on-Vertex-AI build as the judge's, with the same error text.
-        vertex_judge(&JudgeSpec {
-            model: name.to_owned(),
-            project: project.to_owned(),
-            location: location.to_owned(),
-            timeout: DEFAULT_JUDGE_TIMEOUT,
-        })
-        .await
+        // The same Gemini-on-Vertex-AI build as the judge's, with the same error text, but never
+        // with backups or a changed retry count.
+        vertex_judge(&JudgeSpec::new(name, project, location)).await
     }
 
     fn guard_source(
@@ -6621,12 +6616,7 @@ mod tests {
         }
 
         fn judge_spec() -> JudgeSpec {
-            JudgeSpec {
-                model: "m-judge".into(),
-                project: "p".into(),
-                location: "us-central1".into(),
-                timeout: Duration::from_secs(5),
-            }
+            JudgeSpec::new("m-judge", "p", "us-central1").with_timeout(Duration::from_secs(5))
         }
 
         #[test]
