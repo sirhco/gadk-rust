@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.57] - 2026-12-10
+
 ### Added
 
 - `gadk-model`: `FallbackLlm::with_labels` names the models of a chain; every item a labelled
@@ -1668,7 +1670,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.56...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.57...HEAD
+[0.5.57]: https://github.com/sirhco/gadk-rust/compare/v0.5.56...v0.5.57
 [0.5.56]: https://github.com/sirhco/gadk-rust/compare/v0.5.55...v0.5.56
 [0.5.55]: https://github.com/sirhco/gadk-rust/compare/v0.5.54...v0.5.55
 [0.5.54]: https://github.com/sirhco/gadk-rust/compare/v0.5.53...v0.5.54
