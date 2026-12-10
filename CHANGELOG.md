@@ -42,6 +42,19 @@ the public API.
   choice question over the user's message and runs it, or a fallback agent when the confidence
   is below `min_confidence` (default 0.7) or the decision fails. New `decide_router` example;
   `decide_guardrail` now guards an agent's replies.
+- `gadk-agent`: `LiveReconnect` sets the live flow's reconnect policy per run through the new
+  `LiveRunConfig.reconnect` (`None` keeps the defaults, now public as
+  `DEFAULT_LIVE_RECONNECT_*`): backoff, jitter, the consecutive and short-lived budgets, healthy
+  uptime, and `LiveReconnect::disabled()`. An invalid policy makes `run_live` fail before it
+  connects (`invalid live reconnect policy: …`). Also in `gadk::prelude`.
+- `gadk-model`: `LlmResponse.go_away` carries the Live API's `goAway` time left (never
+  serialized); `gadk-gemini` sets it on the Gemini API and Vertex AI.
+- `gadk-engine`: on `goAway`, when the session holds a resumption handle, the live flow redials
+  with it at the first safe point (no model turn open, no function response waiting, no write in
+  flight) or one second before the server's deadline, without backoff and without spending the
+  reconnect budget. Reconnect activity is logged on target `adk` (`live session: go_away
+  received`, `planned redial`, `resumed`, and `reconnect attempt` with its `cause`). See
+  "Reconnects and GoAway" in the gadk-engine README.
 
 ### Changed
 
@@ -50,6 +63,9 @@ the public API.
   literal.
 - `gadk-eval-monitor`: `vertex_judge` now always returns a `FallbackLlm` (labelled
   `model@location`), even without backups; its `name()` is still the judge model's.
+- `gadk-agent` and `gadk-model`: `LiveRunConfig` has the new public field `reconnect` and
+  `LlmResponse` the new public field `go_away`; struct literals that name every field must add
+  them (literals ending in `..Default::default()` are unaffected).
 
 ## [0.5.56] - 2026-12-10
 
