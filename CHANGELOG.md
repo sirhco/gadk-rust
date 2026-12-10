@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.55] - 2026-12-10
+
 ### Added
 
 - `gadk-eval-monitor`: `judge` blocks (monitor, guard and experiment specs) and the experiment
@@ -1612,7 +1614,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.54...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.55...HEAD
+[0.5.55]: https://github.com/sirhco/gadk-rust/compare/v0.5.54...v0.5.55
 [0.5.54]: https://github.com/sirhco/gadk-rust/compare/v0.5.53...v0.5.54
 [0.5.53]: https://github.com/sirhco/gadk-rust/compare/v0.5.52...v0.5.53
 [0.5.52]: https://github.com/sirhco/gadk-rust/compare/v0.5.51...v0.5.52
