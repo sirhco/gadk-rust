@@ -1708,6 +1708,7 @@ name = "gadk-decide"
 version = "0.5.56"
 dependencies = [
  "futures",
+ "gadk-agent",
  "gadk-gemini",
  "gadk-genai",
  "gadk-model",
