@@ -427,7 +427,9 @@ pub struct Usage {
     /// Calls answered per model, keyed `name@location` (`name` for a model without a
     /// location). Each call that returned a response is counted once, under the model that
     /// returned it, so the values sum to [`calls`](Self::calls). With backup models a
-    /// decision's votes can come from more than one model.
+    /// decision's votes can come from more than one model. Two models with the same name and
+    /// location (for example in different projects) share one key, so their counts are added
+    /// together.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub models: BTreeMap<String, u32>,
 }

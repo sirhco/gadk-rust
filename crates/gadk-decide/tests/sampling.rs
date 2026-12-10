@@ -652,6 +652,40 @@ async fn rate_limited_primary_fails_over_to_backup() {
 }
 
 #[tokio::test]
+async fn two_backups_are_tried_in_order() {
+    let client = ScriptedClient::new(|req| {
+        if req.url.contains("/locations/europe-west1/") {
+            all("true")
+        } else {
+            api_error(429, "RESOURCE_EXHAUSTED")
+        }
+    });
+    let b1 = model_at(&client, "global", Some(0)).await;
+    let b2 = model_at(&client, "europe-west1", Some(0)).await;
+    let backend = SamplingBackend::builder(model(&client).await)
+        .variations(4)
+        .fallback(b1)
+        .fallback(b2)
+        .build()
+        .unwrap();
+    let outcome = backend.decide_with_usage(&ticket()).await;
+    let resp = outcome.result.unwrap();
+    assert!(resp.answers.contains_key("urgent"));
+    assert_eq!(outcome.usage.calls, 4);
+    let expected: BTreeMap<String, u32> =
+        [("gemini-3.5-flash-lite@europe-west1".to_string(), 4)].into();
+    assert_eq!(outcome.usage.models, expected);
+    for loc in ["us", "global", "europe-west1"] {
+        let n = client
+            .requests()
+            .iter()
+            .filter(|r| r.url.contains(&format!("/locations/{loc}/")))
+            .count();
+        assert_eq!(n, 4, "requests to {loc}");
+    }
+}
+
+#[tokio::test]
 async fn bad_request_does_not_fail_over() {
     let client = ScriptedClient::new(|req| {
         if is_backup(req) {

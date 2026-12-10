@@ -10,7 +10,7 @@ the public API.
 ### Added
 
 - `gadk-decide`: `SamplingBackendBuilder::fallback` adds backup models, tried in order for each
-  model call that fails with HTTP 408/429/5xx, a network error or an empty response;
+  model call that fails with HTTP 408, 429, 500, 502, 503 or 504, a network error or an empty response;
   `SamplingBackendBuilder::max_retries` (0-10) sets the retries of the primary and every backup.
   `Usage::models` counts the calls each model answered (`name@location`). The README no longer
   says the client does not retry.

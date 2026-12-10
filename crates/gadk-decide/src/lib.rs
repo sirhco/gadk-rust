@@ -158,7 +158,7 @@
 //! ## Retries and backup models
 //!
 //! [`SamplingBackendBuilder::fallback`] adds backup models, tried in order for each model call
-//! that fails with HTTP 408/429/5xx, a network error or an empty response;
+//! that fails with HTTP 408, 429, 500, 502, 503 or 504, a network error or an empty response;
 //! [`SamplingBackendBuilder::max_retries`] sets the retries of every model. Calls fail over
 //! one by one, so [`Usage::models`] can list more than one model.
 //!

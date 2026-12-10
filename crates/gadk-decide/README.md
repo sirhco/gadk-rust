@@ -93,7 +93,8 @@ one call failed). A blocked input returns a response with `prompt_feedback` and 
 - Usage covers calls that returned a response. A call dropped by a timeout or an early stop may
   still be billed by Vertex but is not counted.
 - `usage.models` counts the calls each model answered, keyed `name@location`
-  (`gemini-3.8-flash@us`); its values sum to `usage.calls`.
+  (`gemini-3.8-flash@us`); its values sum to `usage.calls`. Two models with the same name and
+  location (for example in different projects) share one key, so their counts are added together.
 
 ### Retries and backup models
 
@@ -101,7 +102,8 @@ one call failed). A blocked input returns a response with `prompt_feedback` and 
   moves to the next model when it fails with HTTP 408, 429, 500, 502, 503 or 504, a network
   error or an empty response. A response with no usable labels is not a failure and does not
   move on. HTTP 401, 403 or 404 from any model stops the decision, as above (a backup that does
-  not offer the model in its location gives 404).
+  not offer the model in its location gives 404). A 409, or a 5xx other than these, is retried
+  but does not move to the next model.
 - Calls fail over one by one, so one decision's votes can come from several models. Backups
   should be the same model in another location, or one you have checked gives similar answers;
   `usage.models` shows the mix, so you can flag or drop decisions that used a backup.
