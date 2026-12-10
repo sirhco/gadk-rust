@@ -173,12 +173,13 @@ itself: at the first safe point (no model turn open, no user turn waiting for it
 function response waiting to be sent, no write in flight) or one second before the server's
 deadline, whichever comes first. The old connection finishes its current write and takes no more
 input (a write still in flight one second after the deadline is cut off, and that request is
-lost although `send` returned); a function response not yet sent moves to the new connection. This planned redial does not back off and spends neither
-`max_attempts` nor `max_short_lived`; if its dial fails, the flow goes on as for any failed
-redial. Without a handle, a GoAway is only logged and the connection is used until it drops.
+lost although `send` returned); a function response not yet sent moves to the new connection.
+This planned redial does not back off and spends neither `max_attempts` nor `max_short_lived`;
+if its dial fails, the flow goes on as for any failed redial. Without a handle, a GoAway is only logged and the connection is used until it drops.
 
 Set `session_resumption` (for example `Some(SessionResumptionConfig::default())`): the server
-only sends handles when it is set, and without a handle a redial starts a new server session
+only sends handles when it is set, and the first one only after the session's first turn (a
+GoAway before any turn is only logged). Without a handle a redial starts a new server session
 (the flow resends the request history). One risk remains on the Gemini API: input written just
 before a redial may be missing from the state the server resumes from (Vertex AI resumes
 transparently and replays it).

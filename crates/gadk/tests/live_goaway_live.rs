@@ -22,7 +22,7 @@
 //! Uses Application Default Credentials for Gemini on Vertex AI at
 //! `GADK_LIVE_GOAWAY_LOCATION` (default `global`); `GADK_LIVE_GOAWAY_MODEL` is required and must
 //! name a model the Live API serves there. The session runs with session resumption on and stays
-//! open until the server sends `goAway` (about ten minutes in) and the flow has redialled with
+//! open, after a warm-up question that gets the first resumption handle, until the server sends `goAway` (about ten minutes in) and the flow has redialled with
 //! the handle; then a question must still be answered. Bounded at 20 minutes; on timeout the
 //! test fails with the reconnect log it saw.
 
@@ -94,6 +94,11 @@ impl Capture {
             .unwrap()
             .iter()
             .any(|l| l.message == message && l.fields.get(field).is_some_and(|v| v == value))
+    }
+
+    /// Whether an event with this message was recorded.
+    fn saw_message(&self, message: &str) -> bool {
+        self.0.lock().unwrap().iter().any(|l| l.message == message)
     }
 
     /// Everything recorded, one line per event.
@@ -171,6 +176,29 @@ async fn planned_redial_on_go_away() {
             }
         })
     };
+
+    // The server issues resumption handles only once the session has had a turn, so ask a
+    // warm-up question first and wait for its answer and a handle.
+    session
+        .send(LiveRequest {
+            content: Some(Content::from_text("Say hello.", ROLE_USER)),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let warm_up_deadline = Instant::now() + ANSWER_BOUND;
+    while texts.lock().unwrap().trim().is_empty()
+        || !capture.saw_message("received session resumption handle")
+    {
+        if Instant::now() >= warm_up_deadline {
+            panic!(
+                "no warm-up answer and resumption handle within {ANSWER_BOUND:?}; errors: {:?}; log:\n{}",
+                errors.lock().unwrap(),
+                capture.dump()
+            );
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
 
     let deadline = Instant::now() + BOUND;
     loop {
