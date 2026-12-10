@@ -47,8 +47,10 @@ Measured on 20 synthetic support tickets with one noul and one 3-option choice q
 720 tokens per request. Most single calls took between 0.8 and 1.7 s; the tail comes from
 occasional slow responses (some single requests took over 10 s).
 
-The model client does not retry. A failed call (for example 429 when over quota) counts against
-`min_valid_fraction`; lower `max_concurrency` if you see quota errors.
+Each call retries HTTP 408/409/429/5xx and network errors the way the `GeminiModel` you pass in
+is set up (2 retries by default; a 429's `RetryInfo` delay is honoured up to 60 s). A call that
+still fails counts against `min_valid_fraction`; lower `max_concurrency` if you see quota
+errors, or add backup models (below).
 
 ## Configuration
 
@@ -67,6 +69,8 @@ checks every setting.
 | `max_calls` (questions × variations) | 64 | ≥ 1 |
 | `max_concurrency` | `DEFAULT_MAX_CONCURRENCY` (8) | ≥ 1 |
 | `timeout` | none | > 0 |
+| `max_retries` (per model call, every model) | each model's own policy (2) | 0–10 |
+| `fallback` (backup model, repeatable) | none | Vertex AI `GeminiModel` |
 
 A request is all-or-nothing: if a question gets too few usable samples, `decide` fails with
 `DecideError::Incomplete` (or `DecideError::Model` when it got no usable samples and at least
@@ -88,6 +92,25 @@ one call failed). A blocked input returns a response with `prompt_feedback` and 
   5xx, network) count against `min_valid_fraction` and the other calls go on.
 - Usage covers calls that returned a response. A call dropped by a timeout or an early stop may
   still be billed by Vertex but is not counted.
+- `usage.models` counts the calls each model answered, keyed `name@location`
+  (`gemini-3.8-flash@us`); its values sum to `usage.calls`.
+
+### Retries and backup models
+
+- `fallback(model)` adds a backup model; add several to try them in order. Each model call
+  moves to the next model when it fails with HTTP 408, 429, 500, 502, 503 or 504, a network
+  error or an empty response. A response with no usable labels is not a failure and does not
+  move on. HTTP 401, 403 or 404 from any model stops the decision, as above (a backup that does
+  not offer the model in its location gives 404).
+- Calls fail over one by one, so one decision's votes can come from several models. Backups
+  should be the same model in another location, or one you have checked gives similar answers;
+  `usage.models` shows the mix, so you can flag or drop decisions that used a backup.
+- `max_retries(n)` (0–10) sets the retries of the primary and every backup. A model's retries
+  come before failing over, and retries, failover and permit waits all count against
+  `timeout`. With the default 2 retries and `RetryInfo` delays, a 429 can use up the timeout
+  before a backup is tried; `max_retries(0)` with backups moves to the next model at once.
+- A call holds its concurrency permit while it fails over, so `max_concurrency` bounds the
+  calls in flight across all models together.
 
 ## Usage examples
 
@@ -212,6 +235,32 @@ async fn build_backend() -> Result<SamplingBackend, Box<dyn std::error::Error>> 
         .calibration(Calibration::new().with_noul(1.5).with_choice(1.2))
         .build()?;
     Ok(backend)
+}
+```
+
+### Backup models in another location
+
+```rust
+use gadk_decide::SamplingBackend;
+use gadk_gemini::{ClientConfig, GeminiModel};
+use gadk_model::Backend;
+
+async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+    let vertex = |location: &str| ClientConfig {
+        backend: Some(Backend::VertexAi),
+        project: Some("my-project".into()),
+        location: Some(location.into()),
+        ..Default::default()
+    };
+    let primary = GeminiModel::new_concrete("gemini-3.8-flash", vertex("us")).await?;
+    let backup = GeminiModel::new_concrete("gemini-3.8-flash", vertex("global")).await?;
+    let backend = SamplingBackend::builder(primary)
+        .fallback(backup) // tried per call on 429/5xx/network errors
+        .max_retries(0) // move to the backup at once
+        .build()?;
+    // After a decision: outcome.usage.models, e.g. {"gemini-3.8-flash@global": 3, "gemini-3.8-flash@us": 13}
+    let _ = backend;
+    Ok(())
 }
 ```
 

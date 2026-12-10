@@ -16,13 +16,14 @@
 
 //! Live check against Vertex AI. Run with
 //! `GADK_DECIDE_PROJECT=<project> cargo test -p gadk-decide --test live -- --ignored`.
+//! The backup tests use `GADK_DECIDE_BACKUP_LOCATION` (default `global`).
 
 use std::time::Duration;
 use std::time::Instant;
 
 use gadk_decide::{Answer, DecisionBackend, DecisionRequest, Question, SamplingBackend};
 use gadk_gemini::{ClientConfig, GeminiModel};
-use gadk_model::Backend;
+use gadk_model::{Backend, HttpOptions};
 
 #[tokio::test]
 #[ignore = "needs GADK_DECIDE_PROJECT (real project, ADC); run with -- --ignored"]
@@ -104,4 +105,83 @@ async fn live_decide_answers_every_question_type() {
     assert!(outcome.usage.calls > 0);
     assert_eq!(outcome.usage, resp.usage);
     assert_eq!(resp.answers.len(), 3);
+}
+
+async fn vertex(project: &str, location: &str, http_options: HttpOptions) -> GeminiModel {
+    let model_name =
+        std::env::var("GADK_DECIDE_MODEL").unwrap_or_else(|_| "gemini-3.5-flash-lite".to_string());
+    GeminiModel::new_concrete(
+        &model_name,
+        ClientConfig {
+            backend: Some(Backend::VertexAi),
+            project: Some(project.to_string()),
+            location: Some(location.to_string()),
+            http_options,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap()
+}
+
+fn backup_location() -> String {
+    std::env::var("GADK_DECIDE_BACKUP_LOCATION").unwrap_or_else(|_| "global".to_string())
+}
+
+fn small_request() -> DecisionRequest {
+    DecisionRequest::new("I was charged twice this month and nobody answers my emails.").question(
+        "urgent",
+        Question::noul("Does this ticket need action today?"),
+    )
+}
+
+#[tokio::test]
+#[ignore = "needs GADK_DECIDE_PROJECT (real project, ADC); run with -- --ignored"]
+async fn live_backup_wiring() {
+    let Ok(project) = std::env::var("GADK_DECIDE_PROJECT") else {
+        eprintln!("skipping: GADK_DECIDE_PROJECT is not set");
+        return;
+    };
+    let location = std::env::var("GADK_DECIDE_LOCATION").unwrap_or_else(|_| "us".to_string());
+    let backend =
+        SamplingBackend::builder(vertex(&project, &location, HttpOptions::default()).await)
+            .fallback(vertex(&project, &backup_location(), HttpOptions::default()).await)
+            .max_retries(1)
+            .build()
+            .unwrap();
+    let resp = backend.decide(&small_request()).await.unwrap();
+    eprintln!("usage: {:?}", resp.usage);
+    assert!(resp.answers.contains_key("urgent"));
+    assert!(!resp.usage.models.is_empty());
+    assert_eq!(resp.usage.models.values().sum::<u32>(), resp.usage.calls);
+}
+
+#[tokio::test]
+#[ignore = "needs GADK_DECIDE_PROJECT (real project, ADC); run with -- --ignored"]
+async fn live_unreachable_primary_fails_over() {
+    let Ok(project) = std::env::var("GADK_DECIDE_PROJECT") else {
+        eprintln!("skipping: GADK_DECIDE_PROJECT is not set");
+        return;
+    };
+    // `.invalid` never resolves (RFC 6761): a network error, which fails over. A made-up
+    // location would not do: *.googleapis.com answers it with 404, which stops the decision.
+    let unreachable = HttpOptions {
+        base_url: Some("https://gadk-unreachable.invalid/".to_string()),
+        ..Default::default()
+    };
+    let backup = vertex(&project, &backup_location(), HttpOptions::default()).await;
+    let backup_key = format!("{}@{}", gadk_model::Llm::name(&backup), backup_location());
+    let backend = SamplingBackend::builder(vertex(&project, "us", unreachable).await)
+        .fallback(backup)
+        .max_retries(1)
+        .build()
+        .unwrap();
+    let resp = backend.decide(&small_request()).await.unwrap();
+    eprintln!("usage: {:?}", resp.usage);
+    assert!(resp.answers.contains_key("urgent"));
+    assert_eq!(
+        resp.usage.models.keys().collect::<Vec<_>>(),
+        vec![&backup_key]
+    );
+    assert_eq!(resp.usage.models[&backup_key], resp.usage.calls);
 }

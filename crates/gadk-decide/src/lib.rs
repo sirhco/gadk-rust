@@ -155,6 +155,35 @@
 //! # Ok(()) }
 //! ```
 //!
+//! ## Retries and backup models
+//!
+//! [`SamplingBackendBuilder::fallback`] adds backup models, tried in order for each model call
+//! that fails with HTTP 408/429/5xx, a network error or an empty response;
+//! [`SamplingBackendBuilder::max_retries`] sets the retries of every model. Calls fail over
+//! one by one, so [`Usage::models`] can list more than one model.
+//!
+//! ```no_run
+//! # use gadk_gemini::{ClientConfig, GeminiModel};
+//! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
+//! use gadk_decide::SamplingBackend;
+//! use gadk_model::Backend;
+//!
+//! let vertex = |location: &str| ClientConfig {
+//!     backend: Some(Backend::VertexAi),
+//!     project: Some("my-project".into()),
+//!     location: Some(location.into()),
+//!     ..Default::default()
+//! };
+//! let primary = GeminiModel::new_concrete("gemini-3.8-flash", vertex("us")).await?;
+//! let backup = GeminiModel::new_concrete("gemini-3.8-flash", vertex("global")).await?;
+//! let backend = SamplingBackend::builder(primary)
+//!     .fallback(backup)
+//!     .max_retries(0) // move to the backup at once
+//!     .build()?;
+//! # let _ = backend;
+//! # Ok(()) }
+//! ```
+//!
 //! ## Routing with a confidence threshold
 //!
 //! ```no_run
@@ -250,7 +279,7 @@
 //!
 //! `decide_with_usage` reports the usage of the calls that returned a response also when the
 //! decision fails; `timeout` bounds one decision. A call failing with HTTP 401, 403 or 404 stops
-//! the remaining calls.
+//! the remaining calls. `usage.models` counts the calls each model answered.
 //!
 //! ```no_run
 //! # use gadk_gemini::{ClientConfig, GeminiModel};
