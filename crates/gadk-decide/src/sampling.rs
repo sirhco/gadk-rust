@@ -25,7 +25,7 @@ use gadk_gemini::GeminiModel;
 use gadk_genai::{
     Candidate, GenerateContentConfig, GenerateContentResponse, Schema, ThinkingConfig, Type,
 };
-use gadk_model::{LlmRequest, ModelError};
+use gadk_model::{Llm, LlmRequest, ModelError, default_should_fail_over};
 use tokio::sync::Semaphore;
 
 use crate::prompt::{Variation, build_variations, input_text, option_count};
@@ -107,6 +107,7 @@ struct Settings {
     max_calls: usize,
     max_concurrency: usize,
     timeout: Option<Duration>,
+    max_retries: Option<u32>,
 }
 
 impl Default for Settings {
@@ -122,6 +123,7 @@ impl Default for Settings {
             max_calls: DEFAULT_MAX_CALLS,
             max_concurrency: DEFAULT_MAX_CONCURRENCY,
             timeout: None,
+            max_retries: None,
         }
     }
 }
@@ -155,6 +157,11 @@ impl Settings {
         if self.timeout == Some(Duration::ZERO) {
             return bad("timeout must be greater than 0, got 0ns".to_string());
         }
+        if let Some(n) = self.max_retries
+            && n > 10
+        {
+            return bad(format!("max_retries must be 0 to 10, got {n}"));
+        }
         let c = self.calibration;
         for (kind, t) in [("noul", c.noul), ("choice", c.choice), ("score", c.score)] {
             if let Some(t) = t
@@ -173,6 +180,7 @@ impl Settings {
 #[derive(Debug, Clone)]
 pub struct SamplingBackendBuilder {
     model: GeminiModel,
+    backups: Vec<GeminiModel>,
     settings: Settings,
 }
 
@@ -245,10 +253,39 @@ impl SamplingBackendBuilder {
         self
     }
 
+    /// Adds a backup model, tried after the primary and earlier backups for any model call
+    /// that fails with an error [`gadk_model::default_should_fail_over`] accepts (HTTP 408,
+    /// 429, 500, 502, 503 or 504, a network error or an empty response). Each call fails over
+    /// on its own, so one decision's votes can come from several models;
+    /// [`Usage::models`](crate::Usage::models) shows which. Use Vertex AI models, like the
+    /// primary.
+    pub fn fallback(mut self, model: GeminiModel) -> Self {
+        self.backups.push(model);
+        self
+    }
+
+    /// Retries per model call after the first attempt, 0–10, applied to the primary and every
+    /// backup (default: each model keeps its own policy, 2 retries for a new `GeminiModel`).
+    /// Retries of one model come before failing over to the next, and both count against
+    /// [`timeout`](Self::timeout); `max_retries(0)` with backups moves to the next model at
+    /// once.
+    pub fn max_retries(mut self, n: u32) -> Self {
+        self.settings.max_retries = Some(n);
+        self
+    }
+
     /// The backend, or [`DecideError::Invalid`] naming the first setting out of range.
     pub fn build(self) -> Result<SamplingBackend, DecideError> {
         self.settings.check()?;
-        Ok(SamplingBackend::from_parts(self.model, self.settings))
+        let retries = self.settings.max_retries;
+        let models = std::iter::once(self.model)
+            .chain(self.backups)
+            .map(|m| match retries {
+                Some(n) => m.with_max_retries(n),
+                None => m,
+            })
+            .collect();
+        Ok(SamplingBackend::from_parts(models, self.settings))
     }
 }
 
@@ -257,7 +294,10 @@ impl SamplingBackendBuilder {
 /// Clones share one concurrency limit.
 #[derive(Debug, Clone)]
 pub struct SamplingBackend {
-    model: GeminiModel,
+    /// Primary first, then backups in order; never empty.
+    models: Vec<GeminiModel>,
+    /// `model_key` of each model, same order.
+    keys: Vec<String>,
     settings: Settings,
     permits: Arc<Semaphore>,
 }
@@ -267,19 +307,22 @@ impl SamplingBackend {
     pub fn builder(model: GeminiModel) -> SamplingBackendBuilder {
         SamplingBackendBuilder {
             model,
+            backups: Vec::new(),
             settings: Settings::default(),
         }
     }
 
     /// A backend over `model` with the default settings.
     pub fn new(model: GeminiModel) -> Self {
-        Self::from_parts(model, Settings::default())
+        Self::from_parts(vec![model], Settings::default())
     }
 
-    fn from_parts(model: GeminiModel, settings: Settings) -> Self {
+    fn from_parts(models: Vec<GeminiModel>, settings: Settings) -> Self {
         let permits = Arc::new(Semaphore::new(settings.max_concurrency));
+        let keys = models.iter().map(model_key).collect();
         Self {
-            model,
+            models,
+            keys,
             settings,
             permits,
         }
@@ -324,7 +367,10 @@ impl SamplingBackend {
                 .iter()
                 .flat_map(|(_, _, variations)| variations.iter())
                 .enumerate()
-                .map(|(i, v)| async move { (i, self.call(v).await) })
+                .map(|(i, v)| async move {
+                    let (m, result) = self.call(v).await;
+                    (i, m, result)
+                })
                 .collect();
             let deadline = self
                 .settings
@@ -342,13 +388,13 @@ impl SamplingBackend {
                     biased;
                     next = pending.next() => match next {
                         None => break,
-                        Some((_, Err(e))) if stops_early(&e) => {
+                        Some((_, _, Err(e))) if stops_early(&e) => {
                             // Dropping `pending` on return cancels the other calls.
                             return DecisionOutcome::new(Err(DecideError::Model(e)), usage);
                         }
-                        Some((i, result)) => {
+                        Some((i, m, result)) => {
                             if let Ok(resp) = &result {
-                                add_usage(&mut usage, resp);
+                                add_usage(&mut usage, &self.keys[m], resp);
                             }
                             slots[i] = Some(result);
                         }
@@ -414,12 +460,16 @@ impl SamplingBackend {
         DecisionOutcome::new(Ok(resp), usage)
     }
 
-    async fn call(&self, variation: &Variation) -> Result<GenerateContentResponse, ModelError> {
-        let _permit = self
-            .permits
-            .acquire()
-            .await
-            .map_err(|e| ModelError::Other(Box::new(e)))?;
+    /// The index of the model that produced the result, and the result. Holds one permit
+    /// while it tries the primary and then each backup.
+    async fn call(
+        &self,
+        variation: &Variation,
+    ) -> (usize, Result<GenerateContentResponse, ModelError>) {
+        let _permit = match self.permits.acquire().await {
+            Ok(p) => p,
+            Err(e) => return (0, Err(ModelError::Other(Box::new(e)))),
+        };
         let config = GenerateContentConfig {
             temperature: Some(self.settings.temperature),
             candidate_count: i32::try_from(self.settings.samples).unwrap_or(i32::MAX),
@@ -440,7 +490,22 @@ impl SamplingBackend {
             config: Some(config),
             ..Default::default()
         };
-        self.model.generate_content_response(req).await
+        let last = self.models.len() - 1;
+        for (i, model) in self.models.iter().take(last).enumerate() {
+            match model.generate_content_response(req.clone()).await {
+                Err(e) if default_should_fail_over(&e) => {
+                    tracing::warn!(
+                        target: "adk",
+                        model = %self.keys[i],
+                        next = %self.keys[i + 1],
+                        error = %e,
+                        "adk: decision call failed; trying the next model"
+                    );
+                }
+                result => return (i, result),
+            }
+        }
+        (last, self.models[last].generate_content_response(req).await)
     }
 }
 
@@ -454,6 +519,7 @@ impl DecisionBackend for SamplingBackend {
 
     /// Reports the usage of every call that returned a response, also when the decision fails
     /// (after validation): on an early stop, a timeout or too few usable samples.
+    /// `usage.models` says which model answered each counted call.
     fn decide_with_usage<'a>(&'a self, req: &'a DecisionRequest) -> BoxFuture<'a, DecisionOutcome> {
         Box::pin(self.run_with_usage(req))
     }
@@ -473,8 +539,17 @@ fn candidate_text(candidate: &Candidate) -> String {
         .unwrap_or_default()
 }
 
-fn add_usage(usage: &mut Usage, resp: &GenerateContentResponse) {
+/// The [`Usage::models`] key of `model`: `name@location`, or `name` without a location.
+fn model_key(model: &GeminiModel) -> String {
+    match &model.resolved().location {
+        Some(location) => format!("{}@{location}", model.name()),
+        None => model.name().to_string(),
+    }
+}
+
+fn add_usage(usage: &mut Usage, key: &str, resp: &GenerateContentResponse) {
     usage.calls += 1;
+    *usage.models.entry(key.to_string()).or_default() += 1;
     if let Some(u) = &resp.usage_metadata {
         usage.prompt_tokens += i64::from(u.prompt_token_count);
         usage.output_tokens += i64::from(u.candidates_token_count);
@@ -549,11 +624,13 @@ mod builder {
         let a = SamplingBackend::new(m.clone());
         let b = SamplingBackend::builder(m).build().unwrap();
         assert_eq!(a.settings, b.settings);
+        assert_eq!(a.keys, vec!["gemini-3.5-flash-lite@us".to_string()]);
         assert_eq!(a.settings.variations, DEFAULT_VARIATIONS);
         assert_eq!(a.settings.samples, DEFAULT_SAMPLES);
         assert_eq!(a.settings.max_concurrency, DEFAULT_MAX_CONCURRENCY);
         assert_eq!(a.settings.thinking_budget, None);
         assert_eq!(a.settings.timeout, None);
+        assert_eq!(a.settings.max_retries, None);
     }
 
     #[tokio::test]
@@ -614,6 +691,10 @@ mod builder {
             build_err(|b| b.timeout(Duration::ZERO)).await,
             "timeout must be greater than 0, got 0ns"
         );
+        assert_eq!(
+            build_err(|b| b.max_retries(11)).await,
+            "max_retries must be 0 to 10, got 11"
+        );
     }
 
     #[tokio::test]
@@ -629,11 +710,13 @@ mod builder {
             .max_calls(1)
             .max_concurrency(1)
             .timeout(Duration::from_millis(1))
+            .max_retries(10)
             .build()
             .unwrap();
         assert_eq!(backend.settings.variations, 32);
         assert_eq!(backend.settings.timeout, Some(Duration::from_millis(1)));
         assert_eq!(backend.settings.calibration.noul, Some(1.5));
+        assert_eq!(backend.settings.max_retries, Some(10));
     }
 
     #[test]
