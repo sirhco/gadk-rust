@@ -87,7 +87,8 @@ enum Outcome {
 /// Why a planned redial happened (the `reason` of the `live session: planned redial` log).
 #[derive(Clone, Copy)]
 enum PlannedReason {
-    /// No model turn open, no pending function response, no held events, no write in flight.
+    /// No model turn open, no content waiting for its reply, no pending function response, no
+    /// held events, no write in flight.
     SafePoint,
     /// The GoAway deadline passed first.
     Deadline,
@@ -112,6 +113,11 @@ struct SenderCtl {
     exited: CancellationToken,
     /// True while the sender writes a request it took.
     writing: Arc<AtomicBool>,
+    /// True from the moment the sender takes a content (a user turn or a function response,
+    /// which the model answers) until the consumer sees that model turn complete or be
+    /// interrupted. Realtime input does not raise it. Per connection: a new connection starts
+    /// with it lowered, and the deadline still bounds a planned redial waiting on it.
+    awaiting_reply: Arc<AtomicBool>,
     /// Signalled when a write ends, so a planned redial waiting for it wakes at once.
     idle: Arc<Notify>,
 }
@@ -122,12 +128,17 @@ impl SenderCtl {
             drain: CancellationToken::new(),
             exited: CancellationToken::new(),
             writing: Arc::new(AtomicBool::new(false)),
+            awaiting_reply: Arc::new(AtomicBool::new(false)),
             idle: Arc::new(Notify::new()),
         }
     }
 
     fn is_writing(&self) -> bool {
         self.writing.load(Ordering::SeqCst)
+    }
+
+    fn is_awaiting_reply(&self) -> bool {
+        self.awaiting_reply.load(Ordering::SeqCst)
     }
 
     /// Stops the sender after its current write and waits (up to [`CLOSE_TIMEOUT`]) until it
@@ -381,7 +392,7 @@ async fn session_task(
             }
         }
         if let Some(sr) = &connect_cfg.session_resumption {
-            tracing::debug!(handle = %sr.handle, "connecting with live session handle");
+            tracing::debug!(target: "adk", handle = %sr.handle, "connecting with live session handle");
         }
 
         // The connection's cancellation token.
@@ -423,7 +434,7 @@ async fn session_task(
         if !req.contents.is_empty()
             && let Err(e) = conn.send_history(&req.contents).await
         {
-            tracing::warn!(error = %e, "failed to send history");
+            tracing::warn!(target: "adk", error = %e, "failed to send history");
             // Close the connection before reporting.
             conn_token.cancel();
             let _ = tokio::time::timeout(CLOSE_TIMEOUT, conn.close()).await;
@@ -464,6 +475,7 @@ async fn session_task(
                     && pending_send.is_none()
                     && held.is_empty()
                     && !ctl.is_writing()
+                    && !ctl.is_awaiting_reply()
                     && rx.is_empty();
                 let reason = if safe {
                     Some(PlannedReason::SafePoint)
@@ -529,6 +541,7 @@ async fn session_task(
                     let call_ev = has_calls.then(|| ev.clone());
                     if turn_complete || interrupted {
                         turn_open = false;
+                        ctl.awaiting_reply.store(false, Ordering::SeqCst);
                     } else if has_content {
                         turn_open = true;
                     }
@@ -640,7 +653,7 @@ async fn session_task(
                         break 'consume Outcome::Stop;
                     }
                     if err.is_resumable() {
-                        tracing::warn!(error = %err, "live connection error, attempting to resume");
+                        tracing::warn!(target: "adk", error = %err, "live connection error, attempting to resume");
                         // Score the connection's life from where the error was produced, not
                         // from here (this loop also runs tools and blocks on the caller).
                         last_conn_was_brief =
@@ -794,11 +807,14 @@ async fn reader(
 /// `LiveSession::send` future after the request was queued (for example a streaming tool whose
 /// token was cancelled mid-send) still has it delivered by whichever connection's sender takes it,
 /// unless the input side closed (a terminal error or the hand-over) or the session was closed
-/// first: then it is never taken. A taken request is lost only if its write fails.
+/// first: then it is never taken. A taken request is lost only if its write fails, or if a
+/// planned redial's deadline interrupts the write (the old connection is closed after
+/// [`CLOSE_TIMEOUT`]); `send` may already have returned `Ok` for it.
 ///
 /// A planned redial cancels `ctl.drain`: an idle sender returns at once without taking a
 /// request; a write in progress finishes first (only `token` interrupts it). `ctl.writing` is
-/// raised while a taken request is written.
+/// raised while a taken request is written; `ctl.awaiting_reply` is
+/// raised when a content is taken, before its write.
 async fn sender(
     conn: Arc<dyn LiveConnection>,
     token: CancellationToken,
@@ -821,6 +837,9 @@ async fn sender(
         };
         let _writing = Writing::start(&ctl);
         if let Some(content) = req.content {
+            // Raised before the write, so a reply that overtakes the write's return still
+            // lowers it.
+            ctl.awaiting_reply.store(true, Ordering::SeqCst);
             let sent = tokio::select! {
                 _ = token.cancelled() => return,
                 r = conn.send_content(content) => r,

@@ -50,11 +50,11 @@ the public API.
 - `gadk-model`: `LlmResponse.go_away` carries the Live API's `goAway` time left (never
   serialized); `gadk-gemini` sets it on the Gemini API and Vertex AI.
 - `gadk-engine`: on `goAway`, when the session holds a resumption handle, the live flow redials
-  with it at the first safe point (no model turn open, no function response waiting, no write in
-  flight) or one second before the server's deadline, without backoff and without spending the
-  reconnect budget. Reconnect activity is logged on target `adk` (`live session: go_away
-  received`, `planned redial`, `resumed`, and `reconnect attempt` with its `cause`). See
-  "Reconnects and GoAway" in the gadk-engine README.
+  with it at the first safe point (no model turn open, no user turn waiting for its reply, no
+  function response waiting, no write in flight) or one second before the server's deadline,
+  without backoff and without spending the reconnect budget. Reconnect activity is logged on
+  target `adk` (`live session: go_away received`, `planned redial`, `resumed`, and `reconnect
+  attempt` with its `cause`). See "Reconnects and GoAway" in the gadk-engine README.
 
 ### Changed
 

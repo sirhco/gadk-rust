@@ -169,10 +169,11 @@ triggers no redial.
 
 The Live API sends `goAway` before it closes a connection at its lifetime limit. When
 reconnects are on and the session holds a resumption handle, the flow replaces the connection
-itself: at the first safe point (no model turn open, no function response waiting to be sent, no
-write in flight) or one second before the server's deadline, whichever comes first. The old
-connection finishes its current write and takes no more input; a function response not yet
-sent moves to the new connection. This planned redial does not back off and spends neither
+itself: at the first safe point (no model turn open, no user turn waiting for its reply, no
+function response waiting to be sent, no write in flight) or one second before the server's
+deadline, whichever comes first. The old connection finishes its current write and takes no more
+input (a write still in flight one second after the deadline is cut off, and that request is
+lost although `send` returned); a function response not yet sent moves to the new connection. This planned redial does not back off and spends neither
 `max_attempts` nor `max_short_lived`; if its dial fails, the flow goes on as for any failed
 redial. Without a handle, a GoAway is only logged and the connection is used until it drops.
 

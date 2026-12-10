@@ -384,6 +384,11 @@ async fn the_deadline_moves_a_pending_function_response_to_the_new_connection() 
     assert_eq!(ping_responses(&llm.connection_sent(0)), 0);
     assert_eq!(ping_responses(&llm.connection_sent(1)), 1);
     assert_eq!(ping_responses(&llm.sent_contents()), 1);
+    // "first" was cut mid-write when the deadline closed the old connection: send() returned Ok,
+    // but neither connection received it. "second" was never taken by the old sender, so the new
+    // connection delivers it.
+    assert!(!sent_texts(&llm.sent_contents()).contains(&"first".to_string()));
+    assert!(sent_texts(&llm.connection_sent(1)).contains(&"second".to_string()));
     assert!(first.await.unwrap().is_ok());
     assert!(second.await.unwrap().is_ok());
     sess.close().await.unwrap();
@@ -644,6 +649,8 @@ async fn a_write_in_flight_delays_the_redial_only_until_it_ends() {
     assert_eq!(llm.connects(), 1, "redialled during a write");
     let released = tokio::time::Instant::now();
     llm.release_sends();
+    // The model answers "first" at once, so the redial waits for nothing but the write.
+    assert!(llm.push_steps(0, vec![ScriptStep::respond(model_turn("reply", true))]));
     wait_for("the planned redial", || llm.connects() == 2).await;
     let waited = llm.connect_times()[1] - released;
     assert!(
@@ -652,6 +659,77 @@ async fn a_write_in_flight_delays_the_redial_only_until_it_ends() {
     );
     assert!(first.await.unwrap().is_ok());
     assert_eq!(llm.connection_sent(0).len(), 1);
+    sess.close().await.unwrap();
+    let got = drained.await.unwrap();
+    assert!(got.err.is_none(), "{:?}", got.err);
+}
+
+/// The text of every part in `sent`, in order.
+fn sent_texts(sent: &[Content]) -> Vec<String> {
+    sent.iter()
+        .flat_map(|c| &c.parts)
+        .filter(|p| !p.text.is_empty())
+        .map(|p| p.text.clone())
+        .collect()
+}
+
+/// A dial with a handle that sends a GoAway (10 s left) once the flow has started writing.
+fn go_away_after_a_write() -> ScriptedDial {
+    with_handle(vec![ScriptStep::WaitForRequests(1), go_away_step(10)])
+}
+
+/// R6: a user turn written just before a GoAway waits for its reply; the redial comes at the
+/// safe point once the model turn completes.
+#[tokio::test(start_paused = true)]
+async fn a_user_turn_awaiting_its_reply_delays_the_redial_until_the_turn_completes() {
+    crate::telemetry::span_digest::pin_tracing_interest();
+    let capture = Capture::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+    let llm = ScriptedLiveLlm::with_dials(MODEL, vec![go_away_after_a_write(), stays_up()]);
+    let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(5, 20)));
+    let (sess, stream) = run_live(live_flow(llm.clone() as Arc<dyn Llm>), ctx).unwrap();
+    let drained = collect(stream);
+    sess.send(text_req("question")).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(llm.connects(), 1, "redialled before the model answered");
+    assert!(llm.push_steps(0, vec![ScriptStep::respond(model_turn("answer", true))]));
+    wait_for("the planned redial", || llm.connects() == 2).await;
+    let gap = llm.connect_times()[1] - llm.connect_times()[0];
+    assert!(
+        gap >= Duration::from_secs(3) && gap < Duration::from_secs(9),
+        "redialled after {gap:?}, not when the turn completed"
+    );
+    let planned = capture.named("live session: planned redial");
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    assert_eq!(field(&planned[0], "reason"), "safe_point");
+    assert_eq!(sent_texts(&llm.connection_sent(0)), vec!["question"]);
+    sess.close().await.unwrap();
+    let got = drained.await.unwrap();
+    assert_eq!(got.texts, vec!["answer"]);
+    assert!(got.err.is_none(), "{:?}", got.err);
+}
+
+/// R6: a user turn the model never answers is cut at the deadline, time_left − 1 s.
+#[tokio::test(start_paused = true)]
+async fn a_user_turn_never_answered_redials_at_the_deadline() {
+    crate::telemetry::span_digest::pin_tracing_interest();
+    let capture = Capture::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+    let llm = ScriptedLiveLlm::with_dials(MODEL, vec![go_away_after_a_write(), stays_up()]);
+    let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(5, 20)));
+    let (sess, stream) = run_live(live_flow(llm.clone() as Arc<dyn Llm>), ctx).unwrap();
+    let drained = collect(stream);
+    sess.send(text_req("question")).await.unwrap();
+    wait_for("the planned redial", || llm.connects() == 2).await;
+    assert_eq!(
+        llm.connect_times()[1] - llm.connect_times()[0],
+        Duration::from_secs(9)
+    );
+    let planned = capture.named("live session: planned redial");
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    assert_eq!(field(&planned[0], "reason"), "deadline");
     sess.close().await.unwrap();
     let got = drained.await.unwrap();
     assert!(got.err.is_none(), "{:?}", got.err);
