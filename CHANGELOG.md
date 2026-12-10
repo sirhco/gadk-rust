@@ -7,6 +7,20 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-eval-monitor`: `judge` blocks (monitor, guard and experiment specs) and the experiment
+  `simulator` block take `fallback` (backup models, each a name or `{ model, location }`, tried
+  in order through `FallbackLlm`) and `max_retries` (0-10 per model). `vertex_judge` builds the
+  chain; batch mode and the evaluation service ignore both. New `JudgeBackup`.
+
+### Changed
+
+- `gadk-eval-monitor`: `JudgeSpec` is `#[non_exhaustive]` and has the new fields `fallback` and
+  `max_retries`; build it with `JudgeSpec::new(model, project, location)` and `with_timeout`,
+  `with_fallback`, `with_max_retries` instead of a struct literal. An experiment's simulator
+  reuses the judge model only when the two blocks are equal, backups and retries included.
+
 ### Fixed
 
 - `gadk-model`: `RestTransport::send_method_with_body_rule` passes only error responses (status
