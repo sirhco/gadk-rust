@@ -59,7 +59,12 @@ pub use context::{
 pub use error::{AgentError, EventStream, SharedToolError, ToolError};
 #[doc(hidden)]
 pub use go_fmt::go_quote;
-pub use live::{LiveRequest, LiveRunConfig, LiveSession};
+pub use live::{
+    DEFAULT_LIVE_RECONNECT_HEALTHY_UPTIME, DEFAULT_LIVE_RECONNECT_INITIAL_BACKOFF,
+    DEFAULT_LIVE_RECONNECT_JITTER, DEFAULT_LIVE_RECONNECT_MAX_ATTEMPTS,
+    DEFAULT_LIVE_RECONNECT_MAX_BACKOFF, DEFAULT_LIVE_RECONNECT_MAX_TOTAL, LiveReconnect,
+    LiveRequest, LiveRunConfig, LiveSession,
+};
 pub use loader::{Loader, LoaderError, MultiLoader, SingleLoader};
 pub use mode::{BoundModes, Mode};
 pub use parent_map::ParentMap;
