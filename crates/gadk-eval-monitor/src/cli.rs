@@ -2387,8 +2387,8 @@ async fn run_spec(
 }
 
 /// The user simulator of an experiment whose set has a simulated case, `None` otherwise:
-/// `judge_model` (the live Gemini judge, when it was built) if `spec.simulator` names the same
-/// model, project and location as `spec.judge`, else [`Backends::judge`] for `spec.simulator`,
+/// `judge_model` (the live Gemini judge, when it was built) if `spec.simulator` equals
+/// `spec.judge` (model, project, location, backups and retries), else [`Backends::judge`] for `spec.simulator`,
 /// whose build error reads `judge: simulator: <detail>`.
 async fn simulator_model(
     spec: &ExperimentSpec,
@@ -2401,8 +2401,7 @@ async fn simulator_model(
     }
     let (sim, judge) = (&spec.simulator, &spec.judge);
     if let Some(model) = judge_model
-        && (&sim.model, &sim.project, &sim.location)
-            == (&judge.model, &judge.project, &judge.location)
+        && sim == judge
     {
         return Ok(Some(model.clone()));
     }
@@ -2449,6 +2448,7 @@ fn build_agent(
 #[cfg(test)]
 mod tests {
     mod batch_mode;
+    mod judge_fallback;
     mod metrics_mode;
     mod schedule_mode;
 
@@ -4314,6 +4314,31 @@ mod tests {
                 assert_eq!(lab.calls(), ["judge m-judge p/us", "model p/us/m-flash"]);
                 // The judge model replies with verdict JSON, never `</finished>`.
                 assert_eq!(stdout.matches("0/2 (0%)").count(), 2, "{stdout}");
+            }
+        }
+
+        #[tokio::test]
+        async fn a_simulator_with_other_settings_is_built_separately() {
+            // Same model, project and location as the judge, but its own backups or retry
+            // count: the judge's model (built without them) must not be reused.
+            for extra in ["max_retries: 0", "fallback: [m-backup]"] {
+                let dir = tempfile::tempdir().unwrap();
+                let spec = simulated_experiment(
+                    dir.path(),
+                    &format!("{TEXT_AGENT}simulator: {{ model: m-judge, {extra} }}\n"),
+                );
+                let lab = Lab::default();
+                let (code, stdout, stderr) = cli_run(&["experiment", &spec], &lab).await;
+                assert_eq!(code, 0, "{extra}: {stdout}{stderr}");
+                assert_eq!(
+                    lab.calls(),
+                    [
+                        "judge m-judge p/us",
+                        "judge m-judge p/us",
+                        "model p/us/m-flash"
+                    ],
+                    "{extra}"
+                );
             }
         }
 

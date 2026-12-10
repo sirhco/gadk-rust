@@ -527,3 +527,28 @@ async fn a_simulated_experiment_in_batch_mode_keeps_finished() {
         );
     }
 }
+
+#[tokio::test]
+async fn batch_mode_ignores_the_judge_backups_and_retries() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("judged.yaml");
+    std::fs::write(
+        &p,
+        "name: support\nsource: { bigquery: { project: p, dataset: d, table: t } }\n\
+         window: 1d\njudge: { model: gemini-3.8-flash, max_retries: 0, fallback: [gemini-3.5-flash-lite] }\n\
+         scorers: [contains: \"order\", llm_judge: be nice]\n",
+    )
+    .unwrap();
+    let spec = p.display().to_string();
+    let batched = Batched::new(
+        vec![passing("a"), failing("b")],
+        FakePredictor::new(VERDICT),
+    );
+    let (code, stdout, stderr) = cli_run(&batch_args(&["monitor", &spec]), &batched).await;
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert_eq!(stderr, format!("batch job: {FAKE_JOB}\n"));
+    assert_eq!(
+        batched.calls(),
+        ["batch_predictor gemini-3.8-flash p/us gs://bkt/stage 21600s"]
+    );
+}
