@@ -96,8 +96,8 @@ impl std::fmt::Debug for RestReply {
     }
 }
 
-/// A rule that reads a retryable response's body when it carries no `Retry-After` /
-/// `Retry-After-Ms` header (see [`RestTransport::send_method_with_body_rule`]):
+/// A rule that reads a retryable error response's body (status ≥ 400) when it carries no
+/// `Retry-After` / `Retry-After-Ms` header (see [`RestTransport::send_method_with_body_rule`]):
 /// `Some(Wait(d))` retries after `d`, `Some(Stop)` makes the response final, `None` uses
 /// the policy's backoff.
 pub type BodyRule = dyn Fn(http::StatusCode, &[u8]) -> Option<RetryAfter> + Send + Sync;
@@ -214,7 +214,10 @@ impl RestTransport {
         };
         if retry_count < self.policy.max_retries && should_retry(res.status(), res.headers()) {
             let status = res.status();
+            // Only an error status's body goes to the rule: a status < 400 retried for
+            // `x-should-retry` may carry a large or streaming body.
             if let Some(rule) = body_rule
+                && status.as_u16() >= 400
                 && !res.headers().contains_key("retry-after")
                 && !res.headers().contains_key("retry-after-ms")
             {
@@ -299,9 +302,11 @@ impl RestTransport {
             .await
     }
 
-    /// [`send_method`](Self::send_method) with a [`BodyRule`] for retryable responses that
-    /// carry no `Retry-After` / `Retry-After-Ms` header: while retries remain, such a response's
-    /// body is read and passed to `body_rule` with its status. `Some(RetryAfter::Wait(d))`
+    /// [`send_method`](Self::send_method) with a [`BodyRule`] for retryable error responses
+    /// (status ≥ 400) that carry no `Retry-After` / `Retry-After-Ms` header: while retries
+    /// remain, such a response's body is read and passed to `body_rule` with its status. A
+    /// retryable status < 400 (`x-should-retry: true`) is retried as in `send_method`, its body
+    /// unread. `Some(RetryAfter::Wait(d))`
     /// retries after `d` (still cut short by a [`CallTimeout::Call`] deadline);
     /// `Some(RetryAfter::Stop)` ends the call with that response as [`RestReply::Read`];
     /// `None`, or a body that fails to read, retries after the policy's backoff. Everything
@@ -1512,5 +1517,34 @@ mod tests {
             1,
             "only the first (non-last) attempt asks the rule"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn success_status_skips_body_rule() {
+        // A 2xx that asks to be retried (`x-should-retry: true`) is retried per the policy
+        // without reading its body: on a streaming call that body could be a whole stream.
+        let fake = ScriptedClient::sequence(vec![
+            reply(200, "first").header("x-should-retry", "true"),
+            reply(200, OK),
+        ]);
+        let (seen, rule) = recording_rule(Some(RetryAfter::Stop));
+        let res = streaming(
+            openai(fake.clone(), 2)
+                .send_method_with_body_rule(
+                    Method::POST,
+                    &Uri::from_static(URI),
+                    Bytes::from_static(BODY),
+                    true,
+                    &fixed_headers(),
+                    CallTimeout::None,
+                    &*rule,
+                )
+                .await
+                .unwrap(),
+        );
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(collect_body(res.into_body()).await.unwrap(), OK.as_bytes());
+        assert_eq!(fake.hits(), 2);
+        assert!(seen.lock().is_empty(), "the rule never sees a 2xx body");
     }
 }

@@ -7,6 +7,12 @@ the public API.
 
 ## [Unreleased]
 
+### Fixed
+
+- `gadk-model`: `RestTransport::send_method_with_body_rule` passes only error responses (status
+  ≥ 400) to its `BodyRule`; a 2xx retried for `x-should-retry: true` is retried without reading
+  its body, which on a streaming call could be the whole stream.
+
 ## [0.5.54] - 2026-12-09
 
 ### Added
