@@ -18,6 +18,7 @@
 //! [`api_error_from_response`] as its error branch).
 
 use std::fmt;
+use std::time::Duration;
 
 use http::HeaderMap;
 use serde::{Deserialize, Deserializer};
@@ -244,6 +245,48 @@ where
     Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
 }
 
+/// The `@type` of a `google.rpc.RetryInfo` error detail.
+const RETRY_INFO_TYPE: &str = "type.googleapis.com/google.rpc.RetryInfo";
+
+/// The server's requested wait from a Google API error's `error.details`: the `retryDelay`
+/// of the first `google.rpc.RetryInfo` entry, a protobuf JSON Duration such as `"17s"` or
+/// `"0.5s"`.
+///
+/// Digits past nanoseconds are truncated; a value too large for [`Duration`] saturates to
+/// [`Duration::MAX`]. `None` when there is no `RetryInfo` entry or its `retryDelay` is not a
+/// non-negative `<digits>[.<digits>]s` string.
+pub fn retry_info_delay(details: &[Value]) -> Option<Duration> {
+    let entry = details
+        .iter()
+        .find(|d| d.get("@type").and_then(Value::as_str) == Some(RETRY_INFO_TYPE))?;
+    parse_proto_duration(entry.get("retryDelay")?.as_str()?)
+}
+
+/// Parses `<digits>[.<digits>]s`.
+fn parse_proto_duration(text: &str) -> Option<Duration> {
+    let number = text.strip_suffix('s')?;
+    let (whole, frac) = match number.split_once('.') {
+        Some((whole, frac)) if !frac.is_empty() => (whole, frac),
+        Some(_) => return None,
+        None => (number, ""),
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(whole) || (!frac.is_empty() && !digits(frac)) {
+        return None;
+    }
+    // All digits, so the only parse failure is overflow.
+    let Ok(secs) = whole.parse::<u64>() else {
+        return Some(Duration::MAX);
+    };
+    let mut nanos: u32 = 0;
+    let mut scale: u32 = 100_000_000;
+    for b in frac.bytes().take(9) {
+        nanos += u32::from(b - b'0') * scale;
+        scale /= 10;
+    }
+    Some(Duration::new(secs, nanos))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -377,5 +420,46 @@ mod tests {
             assert!(err.message.is_empty() && err.errors.is_empty());
             assert_eq!(err.body, String::from_utf8_lossy(body));
         }
+    }
+
+    fn retry_info(delay: &str) -> Vec<Value> {
+        vec![
+            json!({"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "RATE_LIMIT_EXCEEDED"}),
+            json!({"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": delay}),
+        ]
+    }
+
+    #[test]
+    fn retry_info_delay_parses_protobuf_durations() {
+        for (text, want) in [
+            ("17s", Duration::from_secs(17)),
+            ("0.5s", Duration::from_millis(500)),
+            ("1.250s", Duration::from_millis(1250)),
+            ("0s", Duration::ZERO),
+            // Digits past nanoseconds are truncated.
+            ("1.0123456789s", Duration::new(1, 12_345_678)),
+            // Too large for a Duration: saturates, so it reads as a very long wait.
+            ("99999999999999999999s", Duration::MAX),
+        ] {
+            assert_eq!(retry_info_delay(&retry_info(text)), Some(want), "{text}");
+        }
+    }
+
+    #[test]
+    fn retry_info_delay_rejects_other_forms() {
+        for text in ["abc", "-1s", "5m", "s", "1.s", ".5s", "1.5", "1e3s", " 1s"] {
+            assert_eq!(retry_info_delay(&retry_info(text)), None, "{text}");
+        }
+        assert_eq!(retry_info_delay(&[]), None);
+        assert_eq!(
+            retry_info_delay(&[json!({"@type": "type.googleapis.com/google.rpc.ErrorInfo"})]),
+            None
+        );
+        assert_eq!(
+            retry_info_delay(&[
+                json!({"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": 17})
+            ]),
+            None
+        );
     }
 }

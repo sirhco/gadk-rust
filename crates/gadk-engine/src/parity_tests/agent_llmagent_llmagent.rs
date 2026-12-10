@@ -185,9 +185,13 @@ async fn test_llm_agent() {
         http_client: Some(Arc::new(NoNetwork)),
         ..Default::default()
     };
-    let model = gadk_gemini::GeminiModel::new(MODEL_NAME, cfg)
-        .await
-        .unwrap_or_else(|e| panic!("failed to create model: {e}"));
+    // No transport retries: the connection error would otherwise pay real backoff.
+    let model: Arc<dyn gadk_model::Llm> = Arc::new(
+        gadk_gemini::GeminiModel::new_concrete(MODEL_NAME, cfg)
+            .await
+            .unwrap_or_else(|e| panic!("failed to create model: {e}"))
+            .with_max_retries(0),
+    );
     let runner = TestAgentRunner::new(hello_world_agent(model)).await;
     let (texts, err) = collect_texts(runner.run(MESSAGE)).await;
     let err = err.unwrap_or_else(|| panic!("stream = ({texts:?}, nil), want (_, no network)"));

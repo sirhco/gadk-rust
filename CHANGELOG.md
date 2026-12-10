@@ -7,6 +7,21 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-gemini`: `GeminiModel` (and `ApigeeModel`) retry HTTP 408, 409, 429, 5xx, connection
+  errors and auth-header failures by default with `GEMINI_RETRY_POLICY` (2 retries, backoff
+  capped at 8 s, server waits honoured up to 60 s, including a 429's `google.rpc.RetryInfo`;
+  a longer quota wait returns at once so `FallbackLlm` can switch). Configure with
+  `with_max_retries` / `with_retry_policy`; `with_max_retries(0)` restores single attempts.
+- `gadk-model`: `rest::retry_info_delay`, `RestTransport::send_method_with_body_rule` and
+  `rest::BodyRule`; every `RestTransport` retry logs a `debug` event (target `adk`).
+
+### Changed
+
+- `gadk-gemini`: requests are now retried by default (see Added); a call can take longer and a
+  retried `generateContent` may run twice. `with_max_retries(0)` restores single attempts.
+
 ## [0.5.53] - 2026-12-09
 
 ### Added

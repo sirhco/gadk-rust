@@ -23,6 +23,7 @@ mod error;
 mod live;
 mod model;
 mod request;
+mod retry;
 mod transport;
 
 pub use config::{Auth, CLOUD_PLATFORM_SCOPE, ClientConfig, ResolvedConfig, resolve};
@@ -30,6 +31,7 @@ pub use error::GeminiError;
 pub use gadk_platform::env::{EnvProvider, MapEnv, ProcessEnv};
 pub use live::{LiveConnection, RealtimeInput};
 pub use model::GeminiModel;
+pub use retry::GEMINI_RETRY_POLICY;
 
 /// Internals exposed for the integration tests and the engine's tests. Not part of the
 /// public API.

@@ -13,8 +13,10 @@ The crate also holds what those providers share:
   exactly one pattern must match. Provider crates do not register themselves.
 - `HttpClient`: the HTTP seam every provider sends through (`ReqwestClient` by default), so tests
   and applications can supply their own client.
-- `rest`: the REST transport of `gadk-anthropic` and `gadk-openai`: one `POST` with a retry
-  policy, call timeouts and per-attempt headers, and the Google API error type.
+- `rest`: the REST transport of `gadk-anthropic`, `gadk-openai` and `gadk-gemini`: one request
+  with a retry policy, call timeouts and per-attempt headers, an optional body rule for
+  retryable responses (`send_method_with_body_rule`), `retry_info_delay` for
+  `google.rpc.RetryInfo`, and the Google API error type.
 - `sse`: the incremental server-sent-events parser.
 - `vertex`: the Vertex AI host rule (`host`, `base_url`, `MULTI_REGIONS`): `global` →
   `aiplatform.googleapis.com`, `us` / `eu` → `aiplatform.{location}.rep.googleapis.com`, any

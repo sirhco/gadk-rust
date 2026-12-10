@@ -33,6 +33,40 @@ The base URL is `http_options.base_url`, else `GOOGLE_VERTEX_BASE_URL` (Vertex A
 base URL (for example a proxy) is enough on its own: unless the config itself sets a project and
 location, the request paths leave them out and Application Default Credentials are not looked up.
 
+## Retries
+
+Requests are retried by default with [`GEMINI_RETRY_POLICY`](https://docs.rs/gadk-gemini/latest/gadk_gemini/constant.GEMINI_RETRY_POLICY.html): up to 2 retries with exponential
+backoff (0.5 s, doubling, capped at 8 s, with jitter) on HTTP 408, 409, 429 and every 5xx, on
+connection errors and on auth-header failures. A server-directed wait is honoured up to 60 s:
+a `Retry-After` header, or on a 429 the body's `google.rpc.RetryInfo.retryDelay`. A longer wait
+(a quota that resets later) returns the 429 at once, so a
+[`FallbackLlm`](https://docs.rs/gadk-model/latest/gadk_model/struct.FallbackLlm.html) can switch
+to a backup model straight away. A stream is retried only before its response arrives, never
+after the first chunk. Each continuation hop is its own request, with its own retries and
+timeout. A 429 whose `RetryInfo` is 60 s or less is waited out (up to the retry count) before
+`FallbackLlm` sees an error; for faster switching use `with_max_retries(0)` on the primary or
+`FallbackLlm::with_first_chunk_timeout`.
+
+```rust
+use gadk_gemini::{ClientConfig, GEMINI_RETRY_POLICY, GeminiModel};
+use gadk_model::rest::RetryPolicy;
+
+// Never retry:
+let model = GeminiModel::new_concrete("gemini-3.8-flash", ClientConfig::default())
+    .await?
+    .with_max_retries(0);
+
+// A custom policy:
+let model = GeminiModel::new_concrete("gemini-3.8-flash", ClientConfig::default())
+    .await?
+    .with_retry_policy(RetryPolicy { max_retries: 4, ..GEMINI_RETRY_POLICY });
+```
+
+The model's timeout (`http_options.timeout`) covers the whole `generateContent` call, retries and
+waits included; for a stream it covers getting the response, then each chunk. A retried
+`generateContent` may run twice on the server (for example after a dropped connection) and be
+billed twice. Each retry logs a `debug` event with target `adk`.
+
 ## Example
 
 ```rust
