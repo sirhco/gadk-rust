@@ -24,5 +24,7 @@ tracing = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
+gadk-engine = { workspace = true, features = ["testutil"] }
+gadk-session = { workspace = true }
 gadk-model = { workspace = true, features = ["test-util"] }
 tokio = { workspace = true, features = ["test-util"] }

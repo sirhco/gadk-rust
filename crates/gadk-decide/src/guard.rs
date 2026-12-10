@@ -18,8 +18,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+use gadk_agent::{AfterModelCallback, BeforeAgentCallback, BeforeToolCallback, Context, Tool};
 use gadk_genai::{Content, ROLE_MODEL};
-use gadk_model::LlmResponse;
+use gadk_model::{LlmResponse, ModelError};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -308,6 +309,100 @@ impl DecisionGuard {
 
     pub(crate) fn message(&self) -> &str {
         &self.inner.message
+    }
+
+    /// A before-agent callback that checks the user's message once per invocation. A blocked
+    /// message is answered with the guard's message and the agent does not run. A message with
+    /// no text is not checked.
+    pub fn input_callback(&self) -> BeforeAgentCallback {
+        let guard = self.clone();
+        Arc::new(move |ctx: Context| {
+            let guard = guard.clone();
+            let text = ctx.user_content().and_then(content_text);
+            Box::pin(async move {
+                let Some(text) = text else {
+                    return Ok(None);
+                };
+                let verdict = guard.evaluate(&text).await;
+                guard.log("input", &verdict);
+                Ok(verdict
+                    .blocks(guard.fail_open())
+                    .then(|| Content::from_text(guard.message(), ROLE_MODEL)))
+            })
+        })
+    }
+
+    /// An after-model callback that checks final text replies: not partial, no model error, no
+    /// function calls. A blocked reply is replaced by the guard's message, with
+    /// `custom_metadata["gadk_guard"]` describing why. With SSE streaming, partial chunks reach
+    /// the client before this check runs.
+    pub fn output_callback(&self) -> AfterModelCallback {
+        let guard = self.clone();
+        Arc::new(
+            move |_ctx: Context, resp: LlmResponse, err: Option<Arc<ModelError>>| {
+                let guard = guard.clone();
+                Box::pin(async move {
+                    let Some(text) = reply_text(&resp, err.is_some()) else {
+                        return (resp, Ok(None));
+                    };
+                    let verdict = guard.evaluate(&text).await;
+                    guard.log("output", &verdict);
+                    if verdict.blocks(guard.fail_open()) {
+                        let replaced = replace_reply(&resp, guard.message(), &verdict);
+                        (resp, Ok(Some(replaced)))
+                    } else {
+                        (resp, Ok(None))
+                    }
+                })
+            },
+        )
+    }
+
+    /// A before-tool callback that checks the tool name and its JSON arguments. A blocked call
+    /// does not run; its result is `{"error": <message>}`.
+    pub fn tool_callback(&self) -> BeforeToolCallback {
+        let guard = self.clone();
+        Arc::new(
+            move |_ctx: Context, tool: Arc<dyn Tool>, args: Map<String, Value>| {
+                let guard = guard.clone();
+                let text = tool_text(tool.name(), &args);
+                Box::pin(async move {
+                    let verdict = guard.evaluate(&text).await;
+                    guard.log("tool", &verdict);
+                    let result = verdict.blocks(guard.fail_open()).then(|| {
+                        let mut m = Map::new();
+                        m.insert("error".to_string(), Value::from(guard.message()));
+                        m
+                    });
+                    (args, Ok(result))
+                })
+            },
+        )
+    }
+
+    fn log(&self, hook: &'static str, verdict: &Verdict) {
+        match verdict {
+            Verdict::Pass => {}
+            Verdict::Tripped(list) => tracing::warn!(
+                target: "adk",
+                hook,
+                tripped = ?list,
+                "adk: decision guard tripped"
+            ),
+            Verdict::Blocked(reason) => tracing::warn!(
+                target: "adk",
+                hook,
+                reason = %reason,
+                "adk: decision guard input was blocked"
+            ),
+            Verdict::Error(error) => tracing::warn!(
+                target: "adk",
+                hook,
+                error = %error,
+                fail_open = self.fail_open(),
+                "adk: decision guard check failed"
+            ),
+        }
     }
 }
 
