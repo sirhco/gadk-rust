@@ -21,7 +21,7 @@ use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -36,7 +36,7 @@ use gadk_model::{
     RealtimeInput, is_gemini_3x_live,
 };
 use gadk_session::Event;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -60,6 +60,8 @@ const TASK_COMPLETED: &str = "task_completed";
 const TASK_COMPLETED_GRACE: Duration = Duration::from_millis(100);
 /// Upper bound on closing a connection during cleanup (a wedged write cannot stall teardown).
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+/// How long before the server's GoAway deadline a planned redial happens at the latest.
+const GO_AWAY_MARGIN: Duration = Duration::from_secs(1);
 
 /// What a connection's reader and sender report to the consumer loop (events and errors).
 /// `Event` is boxed (clippy::large_enum_variant), as runner/mod.rs `Processed::Event(Box<Event>)` does.
@@ -67,6 +69,8 @@ enum ConnMsg {
     Event(Box<Event>),
     /// The failure and when it was produced.
     Error(LiveConnError, Instant),
+    /// The server's GoAway: the time it says is left, and when it arrived.
+    GoAway(Duration, Instant),
 }
 
 /// How the consumer loop for one connection ended.
@@ -75,6 +79,82 @@ enum Outcome {
     Stop,
     /// A resumable error: dial again.
     Reconnect,
+    /// A GoAway-driven redial at a safe point or at the deadline: dial again at once, keeping
+    /// the pending function response and the held events for the next connection.
+    Planned,
+}
+
+/// Why a planned redial happened (the `reason` of the `live session: planned redial` log).
+#[derive(Clone, Copy)]
+enum PlannedReason {
+    /// No model turn open, no pending function response, no held events, no write in flight.
+    SafePoint,
+    /// The GoAway deadline passed first.
+    Deadline,
+}
+
+impl PlannedReason {
+    fn as_str(self) -> &'static str {
+        match self {
+            PlannedReason::SafePoint => "safe_point",
+            PlannedReason::Deadline => "deadline",
+        }
+    }
+}
+
+/// How the consumer loop stops a connection's sender for a planned redial, and sees whether it
+/// is writing.
+#[derive(Clone)]
+struct SenderCtl {
+    /// Cancelled for a planned redial: the sender takes no further request.
+    drain: CancellationToken,
+    /// Cancelled once the sender task has ended (a drop guard in the task).
+    exited: CancellationToken,
+    /// True while the sender writes a request it took.
+    writing: Arc<AtomicBool>,
+    /// Signalled when a write ends, so a planned redial waiting for it wakes at once.
+    idle: Arc<Notify>,
+}
+
+impl SenderCtl {
+    fn new() -> Self {
+        Self {
+            drain: CancellationToken::new(),
+            exited: CancellationToken::new(),
+            writing: Arc::new(AtomicBool::new(false)),
+            idle: Arc::new(Notify::new()),
+        }
+    }
+
+    fn is_writing(&self) -> bool {
+        self.writing.load(Ordering::SeqCst)
+    }
+
+    /// Stops the sender after its current write and waits (up to [`CLOSE_TIMEOUT`]) until it
+    /// has ended.
+    async fn drain_and_wait(&self) {
+        self.drain.cancel();
+        let _ = tokio::time::timeout(CLOSE_TIMEOUT, self.exited.cancelled()).await;
+    }
+}
+
+/// Raises [`SenderCtl::writing`] for one write; lowers it and signals [`SenderCtl::idle`]
+/// however the write ends.
+struct Writing<'a>(&'a SenderCtl);
+
+impl<'a> Writing<'a> {
+    fn start(ctl: &'a SenderCtl) -> Self {
+        ctl.writing.store(true, Ordering::SeqCst);
+        Self(ctl)
+    }
+}
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        self.0.writing.store(false, Ordering::SeqCst);
+        // notify_one keeps a permit when nobody waits yet, so the wake-up is never lost.
+        self.0.idle.notify_one();
+    }
 }
 
 /// "failed to connect live session: <cause>" for the first dial.
@@ -228,9 +308,19 @@ async fn session_task(
     // False only for the very first dial: a first-ever connect failure is fatal, a failed redial
     // is charged to the budget.
     let mut is_reconnect = false;
+    // A function response awaiting delivery to the model, queued on the
+    // session's input channel so the sender task is the connection's only writer (a write
+    // from this loop could overtake user input queued there). While one is pending, the
+    // events that arrive are held in order; errors are handled at once. A planned redial
+    // carries both over to the next connection; a reactive reconnect drops them.
+    let mut pending_send: Option<LiveRequest> = None;
+    let mut held: VecDeque<Box<Event>> = VecDeque::new();
+    // Set by a planned (GoAway) redial: the next dial skips the budget and the backoff once.
+    let mut planned_redial = false;
 
     loop {
-        if is_reconnect {
+        let planned_now = std::mem::take(&mut planned_redial);
+        if is_reconnect && !planned_now {
             reconnect_attempts += 1;
             if last_conn_was_brief {
                 short_lived += 1;
@@ -262,10 +352,12 @@ async fn session_task(
             let sleep = policy.jittered(current_backoff);
             current_backoff = policy.next_backoff(current_backoff);
             tracing::warn!(
+                target: "adk",
                 attempt = reconnect_attempts,
                 max_attempts = policy.max_attempts,
                 short_lived,
                 delay = ?sleep,
+                cause = %last_err.as_ref().map(ToString::to_string).unwrap_or_default(),
                 "live session: reconnect attempt"
             );
             if !wait_before_reconnect(&ctx_token, &sess, sleep).await {
@@ -278,7 +370,8 @@ async fn session_task(
         }
 
         let handle = ctx.live_session_resumption_handle();
-        if !handle.is_empty() {
+        let with_handle = !handle.is_empty();
+        if with_handle {
             let sr = connect_cfg
                 .session_resumption
                 .get_or_insert_with(SessionResumptionConfig::default);
@@ -317,6 +410,14 @@ async fn session_task(
             }
         };
         let connected_at = Instant::now();
+        if is_reconnect {
+            tracing::info!(
+                target: "adk",
+                planned = planned_now,
+                with_handle,
+                "live session: resumed"
+            );
+        }
 
         // Send the preprocessed contents as history, if any.
         if !req.contents.is_empty()
@@ -330,14 +431,8 @@ async fn session_task(
             return;
         }
 
-        // A function response awaiting delivery to the model, queued on the
-        // session's input channel so the sender task is the connection's only writer (a write
-        // from this loop could overtake user input queued there). While one is pending, the
-        // events that arrive are held in order; errors are handled at once.
-        let mut pending_send: Option<LiveRequest> = None;
-        let mut held: VecDeque<Box<Event>> = VecDeque::new();
-
         let (tx, mut rx) = mpsc::channel::<ConnMsg>(1);
+        let ctl = SenderCtl::new();
         let mut tasks = JoinSet::new();
         tasks.spawn(reader(
             conn.clone(),
@@ -350,12 +445,43 @@ async fn session_task(
         tasks.spawn(sender(
             conn.clone(),
             conn_token.clone(),
+            ctl.clone(),
             tx,
             ctx.clone(),
             sess.clone(),
         ));
 
+        // Whether a model turn is open: model content arrived since the last turn_complete or
+        // interrupted.
+        let mut turn_open = false;
+        // The deadline of a planned redial, set by a GoAway.
+        let mut planned: Option<Instant> = None;
+
         let outcome = 'consume: loop {
+            if let Some(deadline) = planned {
+                // rx.is_empty(): a response the reader already queued is handled first.
+                let safe = !turn_open
+                    && pending_send.is_none()
+                    && held.is_empty()
+                    && !ctl.is_writing()
+                    && rx.is_empty();
+                let reason = if safe {
+                    Some(PlannedReason::SafePoint)
+                } else if Instant::now() >= deadline {
+                    Some(PlannedReason::Deadline)
+                } else {
+                    None
+                };
+                if let Some(reason) = reason {
+                    tracing::info!(
+                        target: "adk",
+                        reason = reason.as_str(),
+                        "live session: planned redial"
+                    );
+                    ctl.drain_and_wait().await;
+                    break 'consume Outcome::Planned;
+                }
+            }
             let held_ev = if pending_send.is_none() {
                 held.pop_front()
             } else {
@@ -372,6 +498,9 @@ async fn session_task(
                         continue 'consume;
                     }
                     m = rx.recv() => m,
+                    // The deadline and the safe point are checked at the top of the loop.
+                    _ = sleep_until_planned(planned) => continue 'consume,
+                    _ = ctl.idle.notified(), if planned.is_some() => continue 'consume,
                     _ = sess.done().cancelled() => break 'consume Outcome::Stop,
                     _ = ctx_token.cancelled() => {
                         sess.fail(AgentError::Cancelled).await;
@@ -398,6 +527,11 @@ async fn session_task(
                     let interrupted = ev.response.interrupted;
                     let turn_complete = ev.response.turn_complete;
                     let call_ev = has_calls.then(|| ev.clone());
+                    if turn_complete || interrupted {
+                        turn_open = false;
+                    } else if has_content {
+                        turn_open = true;
+                    }
                     if !sess.push_event(ev).await {
                         break 'consume Outcome::Stop;
                     }
@@ -482,6 +616,24 @@ async fn session_task(
                         }
                     }
                 }
+                Some(ConnMsg::GoAway(time_left, at)) => {
+                    let has_handle = !ctx.live_session_resumption_handle().is_empty();
+                    tracing::info!(
+                        target: "adk",
+                        time_left = ?time_left,
+                        has_handle,
+                        "live session: go_away received"
+                    );
+                    // Without a handle (or with reconnects off) the connection is used until it
+                    // drops; a later GoAway can only move the deadline earlier.
+                    if reconnect_enabled && has_handle {
+                        let deadline = at + time_left.saturating_sub(GO_AWAY_MARGIN);
+                        planned = Some(planned.map_or(deadline, |d| d.min(deadline)));
+                    }
+                    // Give the reader a turn to queue a response it already has, so the safe-point
+                    // check (rx.is_empty) sees it rather than cutting it off.
+                    tokio::task::yield_now().await;
+                }
                 Some(ConnMsg::Error(err, at)) => {
                     if err.is_resumable() && !reconnect_enabled {
                         sess.fail(live_reconnect_disabled_error(err)).await;
@@ -517,7 +669,15 @@ async fn session_task(
 
         match outcome {
             Outcome::Stop => return,
-            Outcome::Reconnect => is_reconnect = true,
+            Outcome::Reconnect => {
+                pending_send = None;
+                held.clear();
+                is_reconnect = true;
+            }
+            Outcome::Planned => {
+                planned_redial = true;
+                is_reconnect = true;
+            }
         }
     }
 }
@@ -528,6 +688,15 @@ async fn session_task(
 async fn queue_pending(sess: &LiveSessionImpl, req: Option<LiveRequest>) -> bool {
     match req {
         Some(req) => sess.queue_input(req).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Sleeps until the planned-redial deadline; never completes without one, so a select branch
+/// over it stays idle.
+async fn sleep_until_planned(deadline: Option<Instant>) {
+    match deadline {
+        Some(d) => tokio::time::sleep_until(d).await,
         None => std::future::pending().await,
     }
 }
@@ -571,7 +740,7 @@ async fn reader(
             _ = token.cancelled() => return,
             r = conn.recv() => r,
         };
-        let resp = match res {
+        let mut resp = match res {
             Ok(Some(r)) => r,
             // The stream ended without a close frame: end of stream.
             Ok(None) => {
@@ -586,6 +755,16 @@ async fn reader(
         if !resp.session_resumption_handle.is_empty() {
             tracing::debug!(handle = %resp.session_resumption_handle, "received session resumption handle");
             ctx.set_live_session_resumption_handle(&resp.session_resumption_handle);
+        }
+        // A GoAway goes to the consumer, which plans the redial; it never reaches an event, and a
+        // response that carried only it is empty below. Sent after the handle above is stored,
+        // so a handle in the same response counts.
+        if let Some(time_left) = resp.go_away.take() {
+            let at = Instant::now();
+            tokio::select! {
+                _ = token.cancelled() => return,
+                r = tx.send(ConnMsg::GoAway(time_left, at)) => if r.is_err() { return; },
+            }
         }
         if save_live_blob && let Some(content) = &resp.content {
             for part in &content.parts {
@@ -616,15 +795,31 @@ async fn reader(
 /// token was cancelled mid-send) still has it delivered by whichever connection's sender takes it,
 /// unless the input side closed (a terminal error or the hand-over) or the session was closed
 /// first: then it is never taken. A taken request is lost only if its write fails.
+///
+/// A planned redial cancels `ctl.drain`: an idle sender returns at once without taking a
+/// request; a write in progress finishes first (only `token` interrupts it). `ctl.writing` is
+/// raised while a taken request is written.
 async fn sender(
     conn: Arc<dyn LiveConnection>,
     token: CancellationToken,
+    ctl: SenderCtl,
     tx: mpsc::Sender<ConnMsg>,
     ctx: InvocationContext,
     sess: Arc<LiveSessionImpl>,
 ) {
     let _guard = sess.probe().task_guard();
-    while let Some(req) = sess.next_input(&token).await {
+    let _exited = ctl.exited.clone().drop_guard();
+    loop {
+        // Biased: once drained, the sender takes no further request.
+        let next = tokio::select! {
+            biased;
+            _ = ctl.drain.cancelled() => return,
+            r = sess.next_input(&token) => r,
+        };
+        let Some(req) = next else {
+            return;
+        };
+        let _writing = Writing::start(&ctl);
         if let Some(content) = req.content {
             let sent = tokio::select! {
                 _ = token.cancelled() => return,
