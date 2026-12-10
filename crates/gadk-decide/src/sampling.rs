@@ -107,6 +107,7 @@ struct Settings {
     max_calls: usize,
     max_concurrency: usize,
     timeout: Option<Duration>,
+    max_retries: Option<u32>,
 }
 
 impl Default for Settings {
@@ -122,6 +123,7 @@ impl Default for Settings {
             max_calls: DEFAULT_MAX_CALLS,
             max_concurrency: DEFAULT_MAX_CONCURRENCY,
             timeout: None,
+            max_retries: None,
         }
     }
 }
@@ -154,6 +156,11 @@ impl Settings {
         }
         if self.timeout == Some(Duration::ZERO) {
             return bad("timeout must be greater than 0, got 0ns".to_string());
+        }
+        if let Some(n) = self.max_retries
+            && n > 10
+        {
+            return bad(format!("max_retries must be 0 to 10, got {n}"));
         }
         let c = self.calibration;
         for (kind, t) in [("noul", c.noul), ("choice", c.choice), ("score", c.score)] {
@@ -257,11 +264,27 @@ impl SamplingBackendBuilder {
         self
     }
 
+    /// Retries per model call after the first attempt, 0–10, applied to the primary and every
+    /// backup (default: each model keeps its own policy, 2 retries for a new `GeminiModel`).
+    /// Retries of one model come before failing over to the next, and both count against
+    /// [`timeout`](Self::timeout); `max_retries(0)` with backups moves to the next model at
+    /// once.
+    pub fn max_retries(mut self, n: u32) -> Self {
+        self.settings.max_retries = Some(n);
+        self
+    }
+
     /// The backend, or [`DecideError::Invalid`] naming the first setting out of range.
     pub fn build(self) -> Result<SamplingBackend, DecideError> {
         self.settings.check()?;
-        let mut models = vec![self.model];
-        models.extend(self.backups);
+        let retries = self.settings.max_retries;
+        let models = std::iter::once(self.model)
+            .chain(self.backups)
+            .map(|m| match retries {
+                Some(n) => m.with_max_retries(n),
+                None => m,
+            })
+            .collect();
         Ok(SamplingBackend::from_parts(models, self.settings))
     }
 }
@@ -607,6 +630,7 @@ mod builder {
         assert_eq!(a.settings.max_concurrency, DEFAULT_MAX_CONCURRENCY);
         assert_eq!(a.settings.thinking_budget, None);
         assert_eq!(a.settings.timeout, None);
+        assert_eq!(a.settings.max_retries, None);
     }
 
     #[tokio::test]
@@ -667,6 +691,10 @@ mod builder {
             build_err(|b| b.timeout(Duration::ZERO)).await,
             "timeout must be greater than 0, got 0ns"
         );
+        assert_eq!(
+            build_err(|b| b.max_retries(11)).await,
+            "max_retries must be 0 to 10, got 11"
+        );
     }
 
     #[tokio::test]
@@ -682,11 +710,13 @@ mod builder {
             .max_calls(1)
             .max_concurrency(1)
             .timeout(Duration::from_millis(1))
+            .max_retries(10)
             .build()
             .unwrap();
         assert_eq!(backend.settings.variations, 32);
         assert_eq!(backend.settings.timeout, Some(Duration::from_millis(1)));
         assert_eq!(backend.settings.calibration.noul, Some(1.5));
+        assert_eq!(backend.settings.max_retries, Some(10));
     }
 
     #[test]

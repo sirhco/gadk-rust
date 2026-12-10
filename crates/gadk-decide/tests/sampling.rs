@@ -766,6 +766,37 @@ async fn timeout_covers_failover() {
     assert_eq!(outcome.usage.calls, 0);
 }
 
+#[tokio::test(start_paused = true)]
+async fn max_retries_zero_sends_one_request_per_model() {
+    let client = ScriptedClient::always(api_error(429, "RESOURCE_EXHAUSTED"));
+    // Both models keep the default policy (2 retries) until the builder overrides it.
+    let backend = SamplingBackend::builder(model_at(&client, "us", None).await)
+        .variations(4)
+        .fallback(model_at(&client, "global", None).await)
+        .max_retries(0)
+        .build()
+        .unwrap();
+    match backend.decide(&ticket()).await {
+        Err(DecideError::Model(ModelError::Api { code: 429, .. })) => {}
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(count(&client, false), 4);
+    assert_eq!(count(&client, true), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn backup_keeps_its_own_retry_policy() {
+    let client = ScriptedClient::always(api_error(429, "RESOURCE_EXHAUSTED"));
+    let backend = SamplingBackend::builder(model_at(&client, "us", Some(0)).await)
+        .variations(4)
+        .fallback(model_at(&client, "global", Some(1)).await)
+        .build()
+        .unwrap();
+    assert!(backend.decide(&ticket()).await.is_err());
+    assert_eq!(count(&client, false), 4);
+    assert_eq!(count(&client, true), 8);
+}
+
 #[test]
 fn usage_models_serde() {
     let empty = serde_json::to_value(Usage::default()).unwrap();
