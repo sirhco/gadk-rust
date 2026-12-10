@@ -439,6 +439,7 @@ async fn experiment_in_batch_mode_grades_from_one_job() {
             (judge.kind.as_str(), judge.score, judge.rationale.as_str()),
             ("llm_judge", Some(5), "ok")
         );
+        assert_eq!(judge.judge_model.as_deref(), Some("m-judge@us"));
     }
 }
 

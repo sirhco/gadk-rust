@@ -29,6 +29,7 @@ use gadk_model::Llm;
 
 use crate::batch::{BatchPredictor, RecordingJudge, judge_in_batch};
 use crate::error::MonitorError;
+use crate::judge::model_label;
 use crate::report::{MonitorReport, MonitoredRun, Window};
 use crate::source::mapping::TOOL_RESULT_NOTE;
 use crate::source::{ProductionRun, TranscriptQuery, TranscriptSource};
@@ -146,6 +147,7 @@ impl Monitor {
     /// result (`no batch result for this request`). When `spec` has no `llm_judge`, `reference`,
     /// `grounded` or `safe` scorer, this is `run_with_backend(spec, source, None)` and no job is
     /// created; the name is also `None` when no run needed the judge.
+    /// The replayed scores report the spec's judge as their model: `"{model}@{location}"`.
     ///
     /// # Errors
     ///
@@ -169,6 +171,10 @@ impl Monitor {
         )
         .await?;
         let (replay, job) = judge_in_batch(predictor, &recorder).await?;
+        let replay = match &spec.judge {
+            Some(judge) => replay.with_model(model_label(&judge.model, &judge.location)),
+            None => replay,
+        };
         let runs = score_runs(
             Some(Arc::new(replay)),
             &spec.scorers,
@@ -771,10 +777,30 @@ scorers:
             )
             .await
             .unwrap();
-        assert_eq!(
-            serde_json::to_value(&batch).unwrap(),
-            serde_json::to_value(&live).unwrap()
+        // The live run is graded by a backend that reports no model; the batch replay reports
+        // the spec's judge, m at the default location us. Otherwise the reports are equal.
+        let scores = |r: &MonitorReport| -> Vec<ScoreResult> {
+            r.runs.iter().flat_map(|run| run.scores.clone()).collect()
+        };
+        let judged: Vec<ScoreResult> = scores(&batch)
+            .into_iter()
+            .filter(|s| s.score.is_some())
+            .collect();
+        assert!(!judged.is_empty());
+        assert!(
+            judged
+                .iter()
+                .all(|s| s.judge_model.as_deref() == Some("m@us")),
+            "{judged:?}"
         );
+        assert!(scores(&live).iter().all(|s| s.judge_model.is_none()));
+        let mut batch_json = serde_json::to_value(&batch).unwrap();
+        for run in batch_json["runs"].as_array_mut().unwrap() {
+            for s in run["scores"].as_array_mut().unwrap() {
+                s.as_object_mut().unwrap().remove("judge_model");
+            }
+        }
+        assert_eq!(batch_json, serde_json::to_value(&live).unwrap());
         assert_eq!(job.as_deref(), Some(FAKE_JOB));
         let calls = predictor.calls();
         assert_eq!(calls.len(), 1);

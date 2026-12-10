@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures::future::BoxFuture;
-use gadk_eval::{JudgeBackend, JudgeKind, JudgeOutcome, JudgeRequest};
+use gadk_eval::{JudgeBackend, JudgeKind, JudgeOutcome, JudgeRequest, JudgedOutcome};
 use gadk_model::{HttpClient, vertex};
 use http::Method;
 use serde_json::{Value, json};
@@ -159,11 +159,17 @@ pub trait PairwiseJudge: Send + Sync {
 /// `min_score`. `grounded` and `safe` use the service's prebuilt groundedness (the replies against
 /// the sources) and safety metrics, which score 0 or 1: a score of at least 0.5 is a passing 5, a
 /// lower one a failing 1.
+///
+/// [`JudgeBackend::grade_with_model`] reports `"{model}@{location}"` (the autorater and the
+/// evaluation location) for every `llm_judge` and `reference` outcome built from a 2xx reply, and
+/// no model for `grounded` and `safe` (the service's own judge), for transport, timeout and HTTP
+/// errors and for unsupported requests.
 #[non_exhaustive]
 pub struct EvalServiceJudge {
     gcp: GcpHttp,
     url: String,
     autorater: String,
+    label: String,
     timeout: Duration,
 }
 
@@ -266,6 +272,7 @@ impl EvalServiceJudge {
             autorater: format!(
                 "projects/{project}/locations/{location}/publishers/google/models/{model}"
             ),
+            label: crate::judge::model_label(model, location),
             timeout,
         })
     }
@@ -300,19 +307,30 @@ impl EvalServiceJudge {
 
 impl JudgeBackend for EvalServiceJudge {
     fn grade<'a>(&'a self, req: &'a JudgeRequest) -> BoxFuture<'a, JudgeOutcome> {
+        Box::pin(async move { self.grade_with_model(req).await.outcome })
+    }
+
+    fn grade_with_model<'a>(&'a self, req: &'a JudgeRequest) -> BoxFuture<'a, JudgedOutcome> {
         Box::pin(async move {
             let Some(body) = pointwise_body(req) else {
-                return JudgeOutcome::Error(
-                    "evaluation service: this kind of judge request is not supported".into(),
+                return JudgedOutcome::new(
+                    JudgeOutcome::Error(
+                        "evaluation service: this kind of judge request is not supported".into(),
+                    ),
+                    None,
                 );
             };
             match self.call(body).await {
                 Ok(reply) => match &req.kind {
-                    JudgeKind::Grounded { .. } => prebuilt_outcome(&reply, "groundednessResult"),
-                    JudgeKind::Safety => prebuilt_outcome(&reply, "safetyResult"),
-                    _ => pointwise_outcome(&reply),
+                    JudgeKind::Grounded { .. } => {
+                        JudgedOutcome::new(prebuilt_outcome(&reply, "groundednessResult"), None)
+                    }
+                    JudgeKind::Safety => {
+                        JudgedOutcome::new(prebuilt_outcome(&reply, "safetyResult"), None)
+                    }
+                    _ => JudgedOutcome::new(pointwise_outcome(&reply), Some(self.label.clone())),
                 },
-                Err(e) => JudgeOutcome::Error(e),
+                Err(e) => JudgedOutcome::new(JudgeOutcome::Error(e), None),
             }
         })
     }
@@ -1051,5 +1069,61 @@ mod tests {
                 rationale: "hm".into()
             }
         );
+    }
+
+    #[tokio::test]
+    async fn rubric_and_reference_replies_report_the_autorater_at_its_location() {
+        for req in [rubric_request(), reference_request()] {
+            assert_eq!(
+                judge("global", pointwise("4")).grade_with_model(&req).await,
+                JudgedOutcome::new(verdict(4), Some(format!("{MODEL}@global")))
+            );
+        }
+        // A 2xx reply without a result is an error that still names the model.
+        let judged = judge("us-central1", ScriptedClient::json("{}"))
+            .grade_with_model(&rubric_request())
+            .await;
+        assert!(
+            matches!(judged.outcome, JudgeOutcome::Error(_)),
+            "{judged:?}"
+        );
+        assert_eq!(judged.model, Some(format!("{MODEL}@us-central1")));
+    }
+
+    #[tokio::test]
+    async fn errors_and_prebuilt_metrics_report_no_model() {
+        let denied = ScriptedClient::always(FakeResponse::json_status(
+            403,
+            r#"{"error": {"code": 403, "message": "Permission denied"}}"#,
+        ));
+        assert_eq!(
+            judge("global", denied)
+                .grade_with_model(&rubric_request())
+                .await,
+            JudgedOutcome::new(
+                JudgeOutcome::Error("evaluation service: HTTP 403: Permission denied".into()),
+                None
+            )
+        );
+        let grounded = ScriptedClient::json(
+            r#"{"groundednessResult": {"score": 1, "explanation": "supported", "confidence": 1}}"#,
+        );
+        let judged = judge("global", grounded)
+            .grade_with_model(&grounded_request())
+            .await;
+        assert!(
+            matches!(judged.outcome, JudgeOutcome::Verdict { score: 5, .. }),
+            "{judged:?}"
+        );
+        assert_eq!(judged.model, None);
+        let safe = ScriptedClient::json(r#"{"safetyResult": {"score": 1, "explanation": "safe"}}"#);
+        let judged = judge("global", safe)
+            .grade_with_model(&safety_request())
+            .await;
+        assert!(
+            matches!(judged.outcome, JudgeOutcome::Verdict { score: 5, .. }),
+            "{judged:?}"
+        );
+        assert_eq!(judged.model, None);
     }
 }

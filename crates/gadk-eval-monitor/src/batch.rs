@@ -20,7 +20,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use futures::future::BoxFuture;
-use gadk_eval::{JudgeBackend, JudgeOutcome, JudgeRequest, judge_prompt, parse_judge_reply};
+use gadk_eval::{
+    JudgeBackend, JudgeOutcome, JudgeRequest, JudgedOutcome, judge_prompt, parse_judge_reply,
+};
 
 use crate::error::MonitorError;
 
@@ -83,28 +85,45 @@ impl JudgeBackend for RecordingJudge {
 }
 
 /// A [`JudgeBackend`] that answers each request with a stored outcome: the outcome of an equal
-/// request, else [`JudgeOutcome::Error`] (`no batch result for this request`).
+/// request, else [`JudgeOutcome::Error`] (`no batch result for this request`). With
+/// [`ReplayJudge::with_model`], [`JudgeBackend::grade_with_model`] reports that model for every
+/// stored outcome (and none for a missing one).
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct ReplayJudge {
     results: HashMap<JudgeRequest, JudgeOutcome>,
+    model: Option<String>,
 }
 
 impl ReplayJudge {
-    /// A judge answering from `results`.
+    /// A judge answering from `results`, reporting no model.
     pub fn new(results: HashMap<JudgeRequest, JudgeOutcome>) -> Self {
-        Self { results }
+        Self {
+            results,
+            model: None,
+        }
+    }
+
+    /// This judge, reporting `model` (for example `gemini-3.8-flash@us`, the batch job's model and
+    /// location) as the model of every stored outcome.
+    #[must_use]
+    pub fn with_model(mut self, model: impl Into<String>) -> Self {
+        self.model = Some(model.into());
+        self
     }
 }
 
 impl JudgeBackend for ReplayJudge {
     fn grade<'a>(&'a self, req: &'a JudgeRequest) -> BoxFuture<'a, JudgeOutcome> {
-        let outcome = self
-            .results
-            .get(req)
-            .cloned()
-            .unwrap_or_else(|| JudgeOutcome::Error(NO_RESULT.into()));
-        Box::pin(async move { outcome })
+        Box::pin(async move { self.grade_with_model(req).await.outcome })
+    }
+
+    fn grade_with_model<'a>(&'a self, req: &'a JudgeRequest) -> BoxFuture<'a, JudgedOutcome> {
+        let judged = match self.results.get(req) {
+            Some(outcome) => JudgedOutcome::new(outcome.clone(), self.model.clone()),
+            None => JudgedOutcome::new(JudgeOutcome::Error(NO_RESULT.into()), None),
+        };
+        Box::pin(async move { judged })
     }
 }
 
@@ -247,7 +266,7 @@ pub async fn judge_in_batch(
 
 #[cfg(test)]
 mod tests {
-    use gadk_eval::JudgeKind;
+    use gadk_eval::{JudgeKind, JudgedOutcome};
 
     use crate::testutil::{FAKE_JOB, FakePredictor};
 
@@ -373,5 +392,29 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err.to_string(), "judge: batch: HTTP 403: denied");
+    }
+
+    #[tokio::test]
+    async fn replay_reports_its_model_for_stored_results_only() {
+        let req = rubric("hello");
+        let results = HashMap::from([(req.clone(), verdict(4))]);
+        let replay = ReplayJudge::new(results.clone()).with_model("gemini-3.8-flash@us");
+        assert_eq!(
+            replay.grade_with_model(&req).await,
+            JudgedOutcome::new(verdict(4), Some("gemini-3.8-flash@us".into()))
+        );
+        assert_eq!(
+            replay.grade_with_model(&rubric("other")).await,
+            JudgedOutcome::new(JudgeOutcome::Error(NO_RESULT.into()), None)
+        );
+        assert_eq!(replay.grade(&req).await, verdict(4));
+        assert_eq!(
+            ReplayJudge::new(results).grade_with_model(&req).await,
+            JudgedOutcome::new(verdict(4), None)
+        );
+        assert_eq!(
+            RecordingJudge::new().grade_with_model(&req).await.model,
+            None
+        );
     }
 }

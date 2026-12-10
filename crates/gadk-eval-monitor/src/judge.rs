@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The judge model: Gemini on Vertex AI, with Application Default Credentials, optionally
-//! behind a [`FallbackLlm`] over backup models.
+//! The judge model: Gemini on Vertex AI, with Application Default Credentials, behind a
+//! [`FallbackLlm`] over its backup models that labels every reply `model@location`.
 
 use std::sync::Arc;
 
@@ -23,9 +23,17 @@ use gadk_model::{Backend, FallbackLlm, HttpClient, Llm};
 use crate::error::MonitorError;
 use crate::spec::JudgeSpec;
 
-/// The Gemini model `spec.model` on Vertex AI in `spec.project` / `spec.location`. With
-/// `spec.fallback` it is a [`FallbackLlm`] that tries each backup (in `spec.project`, at the
-/// backup's location) in order; with `spec.max_retries` every model retries that many times.
+/// The label of `model` at `location` in judge reports: `"{model}@{location}"`.
+pub(crate) fn model_label(model: &str, location: &str) -> String {
+    format!("{model}@{location}")
+}
+
+/// The Gemini model `spec.model` on Vertex AI in `spec.project` / `spec.location`, always behind
+/// a [`FallbackLlm`] (also without backups) that tries each of `spec.fallback` (in `spec.project`,
+/// at the backup's location) in order; with `spec.max_retries` every model retries that many
+/// times. Its [`Llm::name`] is `spec.model`. Every reply carries the label of the model that wrote
+/// it, `"{model}@{location}"`, under [`gadk_model::MODEL_LABEL_KEY`], so a
+/// [`gadk_eval::GeminiJudge`] over it reports that label as each score's `judge_model`.
 ///
 /// # Errors
 ///
@@ -35,21 +43,34 @@ pub async fn vertex_judge(spec: &JudgeSpec) -> Result<Arc<dyn Llm>, MonitorError
     build(spec, None).await
 }
 
+/// The Gemini model `spec.model` on Vertex AI in `spec.project` / `spec.location`, without
+/// backups or labels: the experiment's agent models, whose replies carry no judge label.
+pub(crate) async fn vertex_model(spec: &JudgeSpec) -> Result<Arc<dyn Llm>, MonitorError> {
+    model_with(spec, None).await
+}
+
+/// [`vertex_model`] with an explicit HTTP client (which also skips the ADC lookup).
+async fn model_with(
+    spec: &JudgeSpec,
+    http: Option<Arc<dyn HttpClient>>,
+) -> Result<Arc<dyn Llm>, MonitorError> {
+    gemini(spec, &spec.model, &spec.location, http).await
+}
+
 /// [`vertex_judge`] with an explicit HTTP client (which also skips the ADC lookup).
 async fn build(
     spec: &JudgeSpec,
     http: Option<Arc<dyn HttpClient>>,
 ) -> Result<Arc<dyn Llm>, MonitorError> {
-    let primary = gemini(spec, &spec.model, &spec.location, http.clone()).await?;
-    if spec.fallback.is_empty() {
-        return Ok(primary);
-    }
-    let mut chain = FallbackLlm::new(primary);
+    let mut chain =
+        FallbackLlm::new(gemini(spec, &spec.model, &spec.location, http.clone()).await?);
+    let mut labels = vec![model_label(&spec.model, &spec.location)];
     for backup in &spec.fallback {
         chain =
             chain.with_fallback(gemini(spec, &backup.model, &backup.location, http.clone()).await?);
+        labels.push(model_label(&backup.model, &backup.location));
     }
-    Ok(Arc::new(chain))
+    Ok(Arc::new(chain.with_labels(labels)))
 }
 
 /// `model` on Vertex AI in `spec.project` / `location`, with `spec.max_retries` when set; the
@@ -85,7 +106,8 @@ mod tests {
     use futures::StreamExt;
     use gadk_genai::Content;
     use gadk_model::rest::test_util::{FakeResponse, ScriptedClient};
-    use gadk_model::{LlmRequest, LlmResponse, ModelError};
+    use gadk_model::{LlmRequest, LlmResponse, MODEL_LABEL_KEY, ModelError};
+    use serde_json::Value;
 
     use super::*;
     use crate::spec::JudgeBackup;
@@ -180,5 +202,60 @@ mod tests {
         let out = run(judge.as_ref()).await;
         assert!(out.iter().any(Result::is_err), "{out:?}");
         assert_eq!(http.hits(), 4);
+    }
+
+    fn label(r: &Result<LlmResponse, ModelError>) -> Option<&Value> {
+        r.as_ref().unwrap().custom_metadata.get(MODEL_LABEL_KEY)
+    }
+
+    #[tokio::test]
+    async fn a_judge_without_backups_labels_its_replies_model_at_location() {
+        let spec = JudgeSpec::new("gemini-3.8-flash", "my-proj", "us");
+        let judge = build(&spec, Some(ScriptedClient::json(OK))).await.unwrap();
+        assert_eq!(judge.name(), "gemini-3.8-flash");
+        let out = run(judge.as_ref()).await;
+        assert!(!out.is_empty());
+        for r in &out {
+            assert_eq!(label(r), Some(&Value::String("gemini-3.8-flash@us".into())));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_backup_reply_is_labelled_with_the_backup_and_its_location() {
+        let spec = JudgeSpec::new("gemini-3.8-flash", "my-proj", "us")
+            .with_fallback(JudgeBackup::new("gemini-3.5-flash-lite", "global"))
+            .with_max_retries(0);
+        let judge = build(&spec, Some(quota_on("gemini-3.8-flash")))
+            .await
+            .unwrap();
+        let out = run(judge.as_ref()).await;
+        assert!(!out.is_empty());
+        for r in &out {
+            assert_eq!(
+                label(r),
+                Some(&Value::String("gemini-3.5-flash-lite@global".into()))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn agent_models_carry_no_label() {
+        // vertex_model is model_with(spec, None); with a scripted client, the same model.
+        let spec = JudgeSpec::new("gemini-3.8-flash", "my-proj", "us");
+        let model = model_with(&spec, Some(ScriptedClient::json(OK)))
+            .await
+            .unwrap();
+        assert_eq!(model.name(), "gemini-3.8-flash");
+        let out = run(model.as_ref()).await;
+        assert!(!out.is_empty());
+        assert!(out.iter().all(|r| label(r).is_none()), "{out:?}");
+    }
+
+    #[test]
+    fn model_label_is_model_at_location() {
+        assert_eq!(
+            model_label("gemini-3.8-flash", "global"),
+            "gemini-3.8-flash@global"
+        );
     }
 }
