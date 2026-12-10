@@ -215,4 +215,9 @@ pub struct LlmResponse {
     /// Average log probability of the first candidate.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub avg_logprobs: f64,
+    /// Time left before the server closes a live connection, from the Live API's `goAway`
+    /// message (zero when the server sent none). A transient live signal: never serialized,
+    /// never stored.
+    #[serde(skip)]
+    pub go_away: Option<Duration>,
 }

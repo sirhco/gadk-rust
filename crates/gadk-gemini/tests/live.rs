@@ -581,15 +581,29 @@ async fn live_recv_and_send_run_concurrently(#[case] backend: Backend) {
 #[case::gemini_api(Backend::GeminiApi)]
 #[case::vertex_ai(Backend::VertexAi)]
 #[tokio::test]
-async fn live_recv_go_away_yields_empty_response(#[case] backend: Backend) {
+async fn live_recv_go_away_sets_time_left(#[case] backend: Backend) {
     let server = WsServer::start(vec![
         json!({"goAway": {"timeLeft": "5s"}}),
+        json!({"goAway": {}}),
         json!({"serverContent": {"modelTurn": {"role": "model", "parts": [{"text": "after"}]}}}),
     ])
     .await;
     let conn = connect(&server, backend).await;
     assert_eq!(recv(&conn).await, LlmResponse::default());
-    assert_eq!(recv(&conn).await, LlmResponse::default());
+    assert_eq!(
+        recv(&conn).await,
+        LlmResponse {
+            go_away: Some(std::time::Duration::from_secs(5)),
+            ..Default::default()
+        }
+    );
+    assert_eq!(
+        recv(&conn).await,
+        LlmResponse {
+            go_away: Some(std::time::Duration::ZERO),
+            ..Default::default()
+        }
+    );
     assert_eq!(
         recv(&conn).await,
         LlmResponse {
