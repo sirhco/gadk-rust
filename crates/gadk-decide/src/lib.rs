@@ -339,6 +339,7 @@ mod error;
 pub mod guard;
 mod prompt;
 mod rng;
+pub mod route;
 mod sampling;
 #[cfg(test)]
 mod testing;
@@ -349,6 +350,9 @@ mod vote;
 pub use backend::DecisionBackend;
 pub use error::DecideError;
 pub use guard::{Check, DEFAULT_GUARD_MESSAGE, DecisionGuard, DecisionGuardBuilder, Verdict};
+pub use route::{
+    DEFAULT_MIN_CONFIDENCE, DEFAULT_ROUTE_QUESTION, DecisionRouter, DecisionRouterBuilder,
+};
 pub use sampling::{
     Calibration, DEFAULT_MAX_CALLS, DEFAULT_MAX_CONCURRENCY, DEFAULT_MIN_VALID_FRACTION,
     DEFAULT_SAMPLES, DEFAULT_SEED, DEFAULT_TEMPERATURE, DEFAULT_VARIATIONS, SamplingBackend,
