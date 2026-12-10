@@ -114,6 +114,77 @@ one call failed). A blocked input returns a response with `prompt_feedback` and 
 - A call holds its concurrency permit while it fails over, so `max_concurrency` bounds the
   calls in flight across all models together.
 
+## Guardrails and routing
+
+`DecisionGuard` checks text with typed decisions. Build it with `DecisionGuard::builder(backend)`,
+add checks by ID, and attach one of its callbacks to an agent:
+
+- `input_callback()` checks the user's message before the agent runs.
+- `output_callback()` checks the agent's final text replies. A reply that mixes text with a tool
+  call is not checked; pair it with a tool guard.
+- `tool_callback()` checks a tool call's name and arguments.
+
+A check trips on these rules:
+
+- `Check::noul(question, threshold)` trips when `P(true)` is at least the threshold.
+- `Check::score_below(question, level)` trips when the expected score is below the level.
+- `Check::score_above(question, level)` trips when the expected score is above the level.
+
+When a check trips, or the decision fails, the guard replaces the item with its message
+(`.message(text)`, default `DEFAULT_GUARD_MESSAGE`). The guard is fail-closed by default:
+a failed decision replaces the item. `.fail_open()` lets items through when the decision fails.
+An input the backend refused is replaced even when the guard is fail-open.
+
+A replaced reply carries `custom_metadata["gadk_guard"]`, one of:
+
+- `{"tripped": [{"check": "refund", "value": 0.82}]}`
+- `{"blocked": "<reason>"}`
+- `{"error": "<message>"}`
+
+`guard.evaluate(text).await` returns the `Verdict` (`Pass`, `Tripped`, `Blocked` or `Error`)
+for text outside an agent; `verdict.blocks(fail_open)` says whether the item is replaced.
+
+With SSE streaming, partial chunks reach the client before the output guard sees the final
+reply, so guarded agents should not stream.
+
+```rust,no_run
+# use gadk_decide::{Check, DecisionGuard, Question, SamplingBackend};
+# fn demo(backend: SamplingBackend) -> Result<(), gadk_decide::DecideError> {
+let guard = DecisionGuard::builder(backend)
+    .check("refund", Check::noul(Question::noul("Does this promise a refund?"), 0.3))
+    .message("A person will review this and reply.")
+    .build()?;
+let after_model = guard.output_callback(); // put in LlmAgentConfig::after_model_callbacks
+# let _ = after_model; Ok(()) }
+```
+
+`DecisionRouter` builds an agent that asks one choice question over the user's message, with
+its route agents as the options (by name and description), and runs the picked agent. It runs the
+fallback agent when the confidence is below `min_confidence` (default 0.7) or the decision
+fails; with no fallback, a low confidence or a failed decision is an error. It reads only the
+current message, not the conversation history.
+
+```rust,no_run
+# use std::sync::Arc;
+# use gadk_agent::Agent;
+# use gadk_decide::{DecisionRouter, SamplingBackend};
+# fn demo(
+#     backend: SamplingBackend,
+#     billing: Arc<dyn Agent>,
+#     technical: Arc<dyn Agent>,
+#     human_review: Arc<dyn Agent>,
+# ) -> Result<(), gadk_decide::DecideError> {
+let router = DecisionRouter::builder("support_router", backend)
+    .description("routes support tickets")
+    .route(billing)
+    .route(technical)
+    .fallback(human_review)
+    .build()?;
+# let _ = router; Ok(()) }
+```
+
+Each guarded item or routed message costs one decision (variations × checks calls).
+
 ## Usage examples
 
 ### A yes/no question
@@ -369,10 +440,12 @@ async fn demo(backend: &SamplingBackend) -> Result<(), Box<dyn std::error::Error
 ```
 
 
-Two runnable examples in the `gadk` crate put these together:
+Three runnable examples in the `gadk` crate put these together:
 
 - `decide_triage` routes a support ticket to a team, or to a person when unsure:
   `cargo run -p gadk --example decide_triage --features decide,gemini`.
-- `decide_guardrail` checks an agent's drafted reply to a customer and prints "send" or
-  "hold for review" with reasons:
+- `decide_router` routes a ticket to a billing or technical agent, or to a person when the pick
+  is not confident enough: `cargo run -p gadk --example decide_router --features decide,gemini`.
+- `decide_guardrail` attaches an output guard to an agent: a reply that trips a check is held
+  for review:
   `cargo run -p gadk --example decide_guardrail --features decide,gemini`.

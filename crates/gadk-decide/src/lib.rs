@@ -39,6 +39,34 @@
 //! # Ok(()) }
 //! ```
 //!
+//! ## Guardrails and routing
+//!
+//! [`DecisionGuard`] checks text with typed decisions and gives agent callbacks:
+//! [`input_callback`](DecisionGuard::input_callback) (the user's message, before the agent
+//! runs), [`output_callback`](DecisionGuard::output_callback) (final text replies) and
+//! [`tool_callback`](DecisionGuard::tool_callback) (tool name and arguments). When a
+//! [`Check`] trips, or the decision fails, the item is replaced with the guard's message; a
+//! replaced reply carries `custom_metadata["gadk_guard"]`. `fail_open()` lets items through
+//! when the decision fails. With SSE streaming, partial chunks reach the client before the
+//! output guard sees the final reply, so guarded agents should not stream. A reply that
+//! mixes text with a tool call is not checked; pair the output guard with a tool guard.
+//!
+//! ```no_run
+//! # use gadk_decide::{Check, DecisionGuard, Question, SamplingBackend};
+//! # fn demo(backend: SamplingBackend) -> Result<(), gadk_decide::DecideError> {
+//! let guard = DecisionGuard::builder(backend)
+//!     .check("refund", Check::noul(Question::noul("Does this promise a refund?"), 0.3))
+//!     .message("A person will review this and reply.")
+//!     .build()?;
+//! let after_model = guard.output_callback(); // put in LlmAgentConfig::after_model_callbacks
+//! # let _ = after_model; Ok(()) }
+//! ```
+//!
+//! [`DecisionRouter`] builds an agent that asks one choice question over the user's message
+//! (options: its route agents, by name and description) and runs the picked agent, or the
+//! fallback when the confidence is below `min_confidence` (default 0.7) or the decision fails.
+//! Each guarded item or routed message costs one decision (variations × checks calls).
+//!
 //! # Examples
 //!
 //! Each example below starts from a backend built like the one above.

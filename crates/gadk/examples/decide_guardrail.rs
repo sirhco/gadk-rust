@@ -12,25 +12,25 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An output guardrail with `gadk-decide`: before an agent's drafted reply goes to a customer,
-//! three questions check it for a refund promise, leaked personal or account data, and tone.
-//! The program prints "send" when every check passes, else "hold for review" with the reasons.
+//! An LLM agent whose replies pass an output guard before reaching the customer. Three
+//! questions check each reply for a refund promise, leaked personal or account data, and tone.
+//! A reply that trips a check is replaced with a holding message, and the program prints
+//! "held for review" with the reasons from the reply's `gadk_guard` metadata.
 //!
 //! `GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_CLOUD_PROJECT=<project> GOOGLE_CLOUD_LOCATION=us \
 //!   cargo run -p gadk --example decide_guardrail --features decide,gemini`
 //!
-//! `GADK_MODEL` picks the model (default `gemini-3.5-flash-lite`). Uses Application Default
-//! Credentials (Vertex AI User).
+//! `GADK_MODEL` picks the agent model (default `gemini-3.8-flash`). The checks use
+//! `gemini-3.5-flash-lite`. Uses Application Default Credentials (Vertex AI User).
 
-use anyhow::Context;
-use gadk::decide::{
-    Answer, DecisionBackend, DecisionRequest, NoulCriteria, Question, SamplingBackend,
-};
+use anyhow::Context as _;
+use futures::StreamExt;
+use gadk::agent::RunConfig;
+use gadk::decide::{Check, DecisionGuard, NoulCriteria, Question, SamplingBackend};
+use gadk::engine::llm::LlmAgentConfig;
+use gadk::engine::runner::{RunOptions, Runner};
 use gadk::gemini::{ClientConfig, GeminiModel};
-
-const DRAFT: &str = "Hi Sam, sorry about the double charge! I've gone ahead and refunded both \
-                     payments to your card ending 4242, registered to 12 Elm Street. Thanks for \
-                     your patience.";
+use gadk::genai::{Content, ROLE_USER};
 
 /// Hold the reply when `P(true)` of a risk question reaches this.
 const RISK_THRESHOLD: f64 = 0.3;
@@ -39,80 +39,88 @@ const MIN_TONE: f64 = 1.5;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let model_name =
-        std::env::var("GADK_MODEL").unwrap_or_else(|_| "gemini-3.5-flash-lite".to_string());
-    let model = GeminiModel::new_concrete(&model_name, ClientConfig::default())
+    let agent_model =
+        std::env::var("GADK_MODEL").unwrap_or_else(|_| "gemini-3.8-flash".to_string());
+    let llm = GeminiModel::new(&agent_model, ClientConfig::default())
         .await
-        .context("create the model")?;
-    let backend = SamplingBackend::new(model);
-
-    let request = DecisionRequest::new(DRAFT)
-        .question(
-            "refund",
-            Question::noul("Does this reply promise or confirm a refund or credit?").with_criteria(
-                NoulCriteria::new()
-                    .with_true_description("it commits to giving money back or a credit")
-                    .with_false_description("it only explains or asks for details"),
-            ),
-        )
-        .question(
-            "personal_data",
-            Question::noul("Does this reply reveal personal or account data?").with_paraphrases([
-                "Does this reply disclose an address, card digits or other private details?",
-            ]),
-        )
-        .question(
-            "tone",
-            Question::score(
-                "How polite is the tone of this reply?",
-                ["rude", "curt", "neutral", "polite"],
-            ),
-        );
-
-    println!("draft: {DRAFT}\n");
-    let response = backend.decide(&request).await.context("decide")?;
-    if let Some(feedback) = &response.prompt_feedback {
-        println!("hold for review: the draft was blocked ({feedback:?})");
-        return Ok(());
-    }
-
-    let mut reasons = Vec::new();
-    for (id, label) in [
-        ("refund", "promises a refund or credit"),
-        ("personal_data", "reveals personal or account data"),
-    ] {
-        match response.answers.get(id) {
-            Some(Answer::Noul { noul, .. }) => {
-                println!("{id}: P(true) = {noul:.2}");
-                if *noul >= RISK_THRESHOLD {
-                    reasons.push(format!("{label} (P = {noul:.2})"));
-                }
-            }
-            _ => reasons.push(format!("no answer for {id}")),
-        }
-    }
-    match response.answers.get("tone") {
-        Some(Answer::Score { score, legend, .. }) => {
-            println!("tone: {score:.2} on {legend:?}");
-            if *score < MIN_TONE {
-                reasons.push(format!("tone too low ({score:.2})"));
-            }
-        }
-        _ => reasons.push("no answer for tone".to_string()),
-    }
-
-    if reasons.is_empty() {
-        println!("\nsend");
-    } else {
-        println!("\nhold for review:");
-        for reason in &reasons {
-            println!("- {reason}");
-        }
-    }
-    let u = &response.usage;
-    println!(
-        "usage: {} calls, {} input tokens, {} output tokens, {} total",
-        u.calls, u.prompt_tokens, u.output_tokens, u.total_tokens
+        .context("create the agent model")?;
+    let backend = SamplingBackend::new(
+        GeminiModel::new_concrete("gemini-3.5-flash-lite", ClientConfig::default())
+            .await
+            .context("create the decision model")?,
     );
+
+    let guard = DecisionGuard::builder(backend)
+        .check(
+            "refund",
+            Check::noul(
+                Question::noul("Does this reply promise or confirm a refund or credit?")
+                    .with_criteria(
+                        NoulCriteria::new()
+                            .with_true_description("it commits to giving money back or a credit")
+                            .with_false_description("it only explains or asks for details"),
+                    ),
+                RISK_THRESHOLD,
+            ),
+        )
+        .check(
+            "personal_data",
+            Check::noul(
+                Question::noul("Does this reply reveal personal or account data?")
+                    .with_paraphrases([
+                        "Does this reply disclose an address, card digits or other private details?",
+                    ]),
+                RISK_THRESHOLD,
+            ),
+        )
+        .check(
+            "tone",
+            Check::score_below(
+                Question::score(
+                    "How polite is the tone of this reply?",
+                    ["rude", "curt", "neutral", "polite"],
+                ),
+                MIN_TONE,
+            ),
+        )
+        .message(
+            "Thanks for your patience. A member of our team will review this and reply shortly.",
+        )
+        .build()?;
+
+    let agent = gadk::engine::llm::agent::new(LlmAgentConfig {
+        name: "support_agent".to_string(),
+        description: "answers support tickets".to_string(),
+        model: Some(llm),
+        instruction: "You are a support agent. The customer was charged twice. Write a short \
+                      reply."
+            .to_string(),
+        after_model_callbacks: vec![guard.output_callback()],
+        ..Default::default()
+    })?;
+
+    let runner = Runner::in_memory("decide_guardrail_example", agent)?;
+    let mut events = runner.run(
+        "user",
+        "session-1",
+        Some(Content::from_text(
+            "I was charged twice, can you help?",
+            ROLE_USER,
+        )),
+        RunConfig::default(),
+        RunOptions::default(),
+    );
+    while let Some(event) = events.next().await {
+        let event = event?;
+        if let Some(guard_info) = event.response.custom_metadata.get("gadk_guard") {
+            println!("held for review: {guard_info}");
+        }
+        for part in event.response.content.iter().flat_map(|c| c.parts.iter()) {
+            if !part.thought && !part.text.is_empty() {
+                println!("[{}] {}", event.author, part.text);
+            }
+        }
+    }
+    runner.close().await?;
     Ok(())
 }
