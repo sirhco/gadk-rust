@@ -326,3 +326,44 @@ async fn decision_error_without_fallback_yields_one_err() {
             .map_or(true, |e| e.author != "billing" && e.author != "technical")
     }));
 }
+
+#[tokio::test]
+async fn each_turn_goes_back_through_the_router() {
+    // Turn 1 picks the LlmAgent route; turn 2 picks the plain route. If turn 2 went straight to
+    // the LlmAgent that answered turn 1, the mock model would be called a second time.
+    let model = MockModel::new(vec![Ok(text("technical model answer"))]);
+    let technical = gadk_engine::llm::agent::new(LlmAgentConfig {
+        name: "technical".into(),
+        description: "bugs and outages".into(),
+        model: Some(model.clone()),
+        ..Default::default()
+    })
+    .unwrap();
+    let backend = Scripted::new(vec![
+        Ok(choice("technical", 0.9)),
+        Ok(choice("billing", 0.9)),
+    ]);
+    let router = DecisionRouter::builder("router", backend.clone())
+        .route(replying("billing", "charges and refunds", "billing here"))
+        .route(technical)
+        .fallback(replying("human_review", "a person", "a person will reply"))
+        .build()
+        .unwrap();
+    let runner = TestAgentRunner::new(router).await;
+
+    let first = collect_events(runner.run("the app crashes")).await.unwrap();
+    assert_eq!(texts(&first), ["technical model answer"]);
+    assert!(first.iter().all(|e| e.author == "technical"));
+
+    let second = collect_events(runner.run("I was charged twice"))
+        .await
+        .unwrap();
+    assert_eq!(texts(&second), ["billing here"]);
+    assert_eq!(second[0].author, "billing");
+
+    assert_eq!(model.requests().len(), 1, "the model answers turn 1 only");
+    assert!(
+        backend.0.lock().unwrap().is_empty(),
+        "both turns are decided by the router"
+    );
+}

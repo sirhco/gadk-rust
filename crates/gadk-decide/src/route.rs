@@ -37,6 +37,11 @@ const ROUTE_ID: &str = "route";
 ///
 /// The router reads only the current user message, so short follow-ups ("yes, do it") route
 /// poorly; put it where each message is self-contained.
+///
+/// Place the router at the top level, as the runner's root agent. Nested in a workflow agent,
+/// a resumed function response (a long-running tool's result or a tool confirmation) reaches
+/// the router as a user message with no text, so the fallback agent runs instead of the route
+/// that made the call.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct DecisionRouter;
@@ -220,7 +225,8 @@ pub(crate) async fn pick(
     let Some(index) = routes.iter().position(|r| r == choice) else {
         return fallback(format!("the answer {choice:?} names no route"));
     };
-    if confidence < min_confidence {
+    // A non-finite confidence (NaN or infinite) falls back too.
+    if !confidence.is_finite() || confidence < min_confidence {
         return Pick::Fallback {
             reason: format!("confidence {confidence:.2} is below {min_confidence}"),
             confidence: Some(confidence),
@@ -530,5 +536,17 @@ mod tests {
                 confidence: None
             }
         );
+    }
+
+    #[tokio::test]
+    async fn nan_confidence_falls_back() {
+        let p = run_pick(vec![Ok(choice("billing", f64::NAN))], Some("x")).await;
+        match p {
+            Pick::Fallback {
+                confidence: Some(c),
+                ..
+            } => assert!(c.is_nan()),
+            other => panic!("expected a fallback, got {other:?}"),
+        }
     }
 }

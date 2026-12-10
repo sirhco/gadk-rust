@@ -164,6 +164,11 @@ fallback agent when the confidence is below `min_confidence` (default 0.7) or th
 fails; with no fallback, a low confidence or a failed decision is an error. It reads only the
 current message, not the conversation history.
 
+Place the router at the top level, as the runner's root agent. Nested in a workflow agent, a
+resumed function response (a long-running tool's result or a tool confirmation) reaches the
+router as a message with no text, so the fallback agent runs instead of the route that made the
+call.
+
 ```rust,no_run
 # use std::sync::Arc;
 # use gadk_agent::Agent;

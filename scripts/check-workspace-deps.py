@@ -105,8 +105,8 @@
   `gadk-platform`, `gadk-prompts` (prompt versions as agent instructions) and
   `gadk-prompts-cli` (prompt store URLs); only `gadk-analytics` (the price tables of its costs) and
   `gadk-console` (its Evals pages) depend on it.
-- experiments: no crate dev-depends on `gadk-engine` without being in ENGINE_DEPENDENTS
-  (ENGINE_DEV_DEPENDENTS is empty since `gadk-eval-monitor` depends on the engine).
+- experiments: no crate dev-depends on `gadk-engine` without being in ENGINE_DEPENDENTS or
+  ENGINE_DEV_DEPENDENTS (only `gadk-decide`, whose agent tests run on the engine).
 - cloudtrace: `gadk-cloudtrace` (the Cloud Trace v1 read client) depends on exactly `gadk-model`
   (HTTP seam, `gcp-auth`); `gadk-console` (its trace reads) and `gadk-eval-monitor` (the Cloud
   Trace transcript source) depend on it.
@@ -131,6 +131,10 @@
 - openapi: `gadk-openapi` (the OpenAPI toolset) depends on exactly `gadk-agent`, `gadk-auth` and
   `gadk-genai`; it is a gadk-auth dependent (its tools send requests through `gadk_auth::client`),
   and only the façade depends on it (feature `openapi`, optional).
+- decide: `gadk-decide` (decisions, guardrails and the router) depends on exactly `gadk-genai`,
+  `gadk-model`, `gadk-gemini` and `gadk-agent` (its guard callbacks and router agent); it may
+  dev-depend on `gadk-engine` (its agent tests), and only the façade depends on it, optionally
+  (feature `decide`).
 """
 import pathlib, sys, tomllib
 
@@ -191,7 +195,7 @@ ALLOWED = {
     "gadk-eval-monitor": {"gadk-agent", "gadk-cloudtrace", "gadk-engine", "gadk-eval",
                           "gadk-gemini", "gadk-model", "gadk-platform", "gadk-prompts",
                           "gadk-prompts-cli"},
-    "gadk-decide": {"gadk-genai", "gadk-model", "gadk-gemini"},
+    "gadk-decide": {"gadk-genai", "gadk-model", "gadk-gemini", "gadk-agent"},
     "gadk": {"gadk-genai", "gadk-platform", "gadk-model", "gadk-session", "gadk-gemini",
              "gadk-agent", "gadk-engine", "gadk-tools", "gadk-auth", "gadk-mcp", "gadk-artifact",
              "gadk-memory", "gadk-anthropic", "gadk-openai", "gadk-session-database",
@@ -216,7 +220,7 @@ ENGINE_DEPENDENTS = ("gadk", "gadk-tools", "gadk-server", "gadk-a2a", "gadk-laun
                      "gadk-agentregistry", "gadk-telemetry", "gadk-configurable",
                      "gadk-agentanalytics", "gadk-prompts", "gadk-eval", "gadk-bigquery",
                      "gadk-eval-monitor")  # the only crates that may depend on gadk-engine
-ENGINE_DEV_DEPENDENTS = ()  # crates that may dev-depend (never depend) on gadk-engine: none
+ENGINE_DEV_DEPENDENTS = ("gadk-decide",)  # crates that may dev-depend (never depend) on gadk-engine
 TOOLS_DEPENDENT = "gadk"  # the only crate that may depend on gadk-tools
 OPENAI_DEPENDENT = "gadk"  # the only crate that may depend on gadk-openai (3b)
 LICENSE_OVERRIDES = {

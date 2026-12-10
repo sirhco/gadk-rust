@@ -575,9 +575,10 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-eval-monitor -> gadk-agent is missing" in e for e in errs), errs)
 
-    def test_no_crate_is_an_engine_dev_dependent_only(self):
-        # gadk-eval-monitor's engine and prompts edges are normal dependencies now.
-        self.assertEqual(cwd.ENGINE_DEV_DEPENDENTS, ())
+    def test_only_decide_is_an_engine_dev_dependent_only(self):
+        # gadk-eval-monitor's engine and prompts edges are normal dependencies now; gadk-decide's
+        # agent tests run on the engine.
+        self.assertEqual(cwd.ENGINE_DEV_DEPENDENTS, ("gadk-decide",))
         normal, dev = (self.repo / "crates/gadk-eval-monitor/Cargo.toml").read_text().split("[dev-dependencies]\n", 1)
         for dep in ("gadk-engine", "gadk-prompts", "gadk-prompts-cli"):
             self.assertIn(f"{dep} = {{ workspace = true }}\n", normal)
@@ -665,8 +666,8 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk -> gadk-memory-bigquery must be optional = true" in e for e in errs), errs)
 
-    def test_decide_edges_are_exactly_genai_model_gemini(self):
-        self.assertEqual(cwd.ALLOWED["gadk-decide"], {"gadk-genai", "gadk-model", "gadk-gemini"})
+    def test_decide_edges_are_exactly_genai_model_gemini_agent(self):
+        self.assertEqual(cwd.ALLOWED["gadk-decide"], {"gadk-genai", "gadk-model", "gadk-gemini", "gadk-agent"})
         self.edit("gadk-decide", "gadk-gemini = { workspace = true }\n", "")
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-decide -> gadk-gemini is missing" in e for e in errs), errs)
@@ -678,6 +679,11 @@ class EdgeTest(unittest.TestCase):
                   "gadk-decide = { workspace = true }")
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk -> gadk-decide must be optional = true" in e for e in errs), errs)
+
+    def test_decide_may_only_dev_depend_on_engine(self):
+        self.edit("gadk-decide", "[dependencies]\n", "[dependencies]\ngadk-engine = { workspace = true }\n")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk-decide -> gadk-engine is not allowed" in e for e in errs), errs)
 
 
 if __name__ == "__main__":

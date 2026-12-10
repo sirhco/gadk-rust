@@ -89,9 +89,10 @@ impl Check {
         }
     }
 
-    /// `Some((tripped, value))`, or `None` when `answer` is not of this check's kind.
+    /// `Some((tripped, value))`, or `None` when `answer` is not of this check's kind or its
+    /// value is not finite.
     fn trips(&self, answer: &Answer) -> Option<(bool, f64)> {
-        match (self, answer) {
+        let tripped = match (self, answer) {
             (Self::Noul { threshold, .. }, Answer::Noul { noul, .. }) => {
                 Some((*noul >= *threshold, *noul))
             }
@@ -102,7 +103,8 @@ impl Check {
                 Some((*score > *max, *score))
             }
             _ => None,
-        }
+        };
+        tripped.filter(|(_, value)| value.is_finite())
     }
 
     fn check_settings(&self, id: &str) -> Result<(), DecideError> {
@@ -311,7 +313,7 @@ impl DecisionGuard {
         &self.inner.message
     }
 
-    /// A before-agent callback that checks the user's message once per invocation. A blocked
+    /// A before-agent callback that checks the user's message each time the agent runs. A blocked
     /// message is answered with the guard's message and the agent does not run. A message with
     /// no text is not checked.
     pub fn input_callback(&self) -> BeforeAgentCallback {
@@ -393,7 +395,7 @@ impl DecisionGuard {
                 target: "adk",
                 hook,
                 reason = %reason,
-                "adk: decision guard input was blocked"
+                "adk: decision guard's decision input was blocked"
             ),
             Verdict::Error(error) => tracing::warn!(
                 target: "adk",
@@ -737,6 +739,18 @@ mod tests {
             g.evaluate("t").await,
             Verdict::Error("unexpected answer for risky".into())
         );
+    }
+
+    #[tokio::test]
+    async fn nan_answer_counts_as_error() {
+        let b = Scripted::new(vec![Ok(response(vec![(
+            "risky",
+            Answer::noul(f64::NAN, 0.5),
+        )]))]);
+        let g = guard(&b, vec![("risky", Check::noul(risky(), 0.5))]);
+        let v = g.evaluate("t").await;
+        assert_eq!(v, Verdict::Error("unexpected answer for risky".into()));
+        assert!(v.blocks(false));
     }
 
     #[tokio::test]

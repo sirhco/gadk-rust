@@ -15,7 +15,12 @@
 //! Routes a support ticket to a billing or technical agent with a decision, or to a person when
 //! the pick is not confident enough.
 //!
-//! `cargo run -p gadk --example decide_router --features decide,gemini`
+//! `GOOGLE_GENAI_USE_VERTEXAI=true GOOGLE_CLOUD_PROJECT=<project> GOOGLE_CLOUD_LOCATION=us \
+//!   cargo run -p gadk --example decide_router --features decide,gemini`
+//!
+//! `GADK_MODEL` picks the agents' model (default `gemini-3.8-flash`). `GADK_DECIDE_MODEL`
+//! picks the routing decision's model (default `gemini-3.5-flash-lite`). Uses Application Default
+//! Credentials (Vertex AI User).
 
 use std::sync::Arc;
 
