@@ -7,6 +7,13 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-model`: `FallbackLlm::with_labels` names the models of a chain; every item a labelled
+  model yields (the primary's too) carries its label under `MODEL_LABEL_KEY`
+  (`gadk_model_label`) in `custom_metadata`, keeping a value already there. Without labels
+  nothing changes.
+
 ## [0.5.56] - 2026-12-10
 
 ### Added

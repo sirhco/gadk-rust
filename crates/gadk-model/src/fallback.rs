@@ -21,7 +21,10 @@
 //! request. Once a model has yielded its first `Ok` item, that model owns the call: later
 //! errors are passed through and no other model is tried. Items from a backup model carry
 //! [`FALLBACK_MODEL_KEY`] in [`LlmResponse::custom_metadata`]; a value already there (set by a
-//! nested `FallbackLlm` whose own backup answered) is kept. When a model's first item is an
+//! nested `FallbackLlm` whose own backup answered) is kept. With
+//! [`FallbackLlm::with_labels`], every item a labelled model yields (the primary's too) also
+//! carries its label under [`MODEL_LABEL_KEY`], again keeping a value already there. When a
+//! model's first item is an
 //! error the check does not accept, or the last model fails, only that error is returned and
 //! the call ends. An optional [`FallbackLlm::with_first_chunk_timeout`] moves on from a model
 //! that sends nothing in time.
@@ -98,6 +101,12 @@ use crate::llm::{Backend, Llm, LlmRequest, LlmResponse};
 /// a [`FallbackLlm`] whose own backup answered, the key names the innermost model that answered.
 pub const FALLBACK_MODEL_KEY: &str = "gadk_fallback_model";
 
+/// The [`LlmResponse::custom_metadata`] key set on every item a labelled model produced (see
+/// [`FallbackLlm::with_labels`]); its value is that model's label as a JSON string, for example
+/// `"gemini-3.8-flash@global"`. An existing value is kept, so in a nested chain the innermost
+/// labelled model that answered names the item.
+pub const MODEL_LABEL_KEY: &str = "gadk_model_label";
+
 type ShouldFailOver = Arc<dyn Fn(&ModelError) -> bool + Send + Sync>;
 
 /// The default failover check: `true` for [`ModelError::Api`] with code 408, 429, 500, 502,
@@ -123,6 +132,7 @@ pub struct FallbackLlm {
     models: Vec<Arc<dyn Llm>>,
     should_fail_over: ShouldFailOver,
     first_chunk_timeout: Option<Duration>,
+    labels: Vec<String>,
 }
 
 impl FallbackLlm {
@@ -133,6 +143,7 @@ impl FallbackLlm {
             models: vec![primary],
             should_fail_over: Arc::new(default_should_fail_over),
             first_chunk_timeout: None,
+            labels: Vec::new(),
         }
     }
 
@@ -166,6 +177,17 @@ impl FallbackLlm {
         self
     }
 
+    /// Names the models: label `i` belongs to model `i` (the primary is 0, backups follow in
+    /// [`with_fallback`](Self::with_fallback) order). Every item a labelled model yields carries
+    /// its label under [`MODEL_LABEL_KEY`] in [`LlmResponse::custom_metadata`] (an existing value
+    /// is kept). Labels past the last model are ignored; a model without a label gets no mark.
+    /// Without labels (the default) items are not changed, apart from [`FALLBACK_MODEL_KEY`].
+    #[must_use]
+    pub fn with_labels(mut self, labels: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.labels = labels.into_iter().map(Into::into).collect();
+        self
+    }
+
     /// The models in the order they are tried; the first is the primary.
     pub fn models(&self) -> &[Arc<dyn Llm>] {
         &self.models
@@ -184,6 +206,7 @@ impl fmt::Debug for FallbackLlm {
             .field("models", &names)
             .field("should_fail_over", &"<fn>")
             .field("first_chunk_timeout", &self.first_chunk_timeout)
+            .field("labels", &self.labels)
             .finish()
     }
 }
@@ -210,6 +233,7 @@ async fn first_item(
 /// Walks the models and returns the stream the caller sees.
 async fn select(
     models: Vec<Arc<dyn Llm>>,
+    labels: Vec<String>,
     mut req: LlmRequest,
     stream: bool,
     should_fail_over: ShouldFailOver,
@@ -230,17 +254,25 @@ async fn select(
         match first_item(model.as_ref(), &mut s, limit).await {
             Some(Ok(first)) => {
                 let head = stream::iter([Ok(first)]);
-                if i == 0 {
+                let backup = (i > 0).then(|| model.name().to_owned());
+                let label = labels.get(i).cloned();
+                if backup.is_none() && label.is_none() {
                     return head.chain(s).boxed();
                 }
-                let name = model.name().to_owned();
                 return head
                     .chain(s)
                     .map(move |item| {
                         item.map(|mut r| {
-                            r.custom_metadata
-                                .entry(FALLBACK_MODEL_KEY.to_owned())
-                                .or_insert_with(|| Value::String(name.clone()));
+                            if let Some(name) = &backup {
+                                r.custom_metadata
+                                    .entry(FALLBACK_MODEL_KEY.to_owned())
+                                    .or_insert_with(|| Value::String(name.clone()));
+                            }
+                            if let Some(label) = &label {
+                                r.custom_metadata
+                                    .entry(MODEL_LABEL_KEY.to_owned())
+                                    .or_insert_with(|| Value::String(label.clone()));
+                            }
                             r
                         })
                     })
@@ -284,6 +316,7 @@ impl Llm for FallbackLlm {
         stream::once(
             select(
                 self.models.clone(),
+                self.labels.clone(),
                 req,
                 stream,
                 self.should_fail_over.clone(),
