@@ -27,6 +27,11 @@ the public API.
   `reference`. The `monitor` and `experiment` summaries end with `judge models: <model> <count>, …`,
   and `--write-scores` rows carry `attributes.judge_model` (`JudgeRow::judge_model`,
   `JudgeRow::with_judge_model`).
+- `gadk-analytics`: `ScoreRow::judge_model` (and `ScoreRow::with_judge_model`) reads a `FEEDBACK`
+  row's `attributes.judge_model`, empty when none.
+- `gadk-console`: the trace scores API returns `judge_model` (an optional string in the OpenAPI
+  document, `Option<String>` in `gadk-console-client`), and the review-mode Judge table has a Model
+  column.
 
 ### Changed
 

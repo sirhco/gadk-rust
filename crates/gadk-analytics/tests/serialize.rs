@@ -275,6 +275,7 @@ fn the_score_types_serialize_timestamps_as_rfc3339() {
             "rows": [{
                 "timestamp": "2026-11-20T12:00:00Z", "source": "console", "author": "chris",
                 "name": "quality", "data_type": "bool", "value": "true", "comment": "",
+                "judge_model": "",
             }],
             "truncated": false,
         })

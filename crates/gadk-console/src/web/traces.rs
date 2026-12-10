@@ -1219,6 +1219,18 @@ mod tests {
         ("comment", "STRING"),
     ];
 
+    /// [`SCORE_FIELDS`] with the judge model column.
+    const MODEL_SCORE_FIELDS: [(&str, &str); 8] = [
+        ("timestamp", "TIMESTAMP"),
+        ("source", "STRING"),
+        ("author", "STRING"),
+        ("name", "STRING"),
+        ("data_type", "STRING"),
+        ("value", "STRING"),
+        ("comment", "STRING"),
+        ("judge_model", "STRING"),
+    ];
+
     /// `with_get(Ok(d))` plus the BigQuery usage source over `fake`.
     fn bq_get(d: TraceDetail, fake: &Arc<FakeHttp>) -> AppState {
         let (_, mut st) = with_get(Ok(d));
@@ -1678,7 +1690,7 @@ mod tests {
         ]
     }
 
-    const JUDGE_SECTION: &str = r#"<h3>Judge</h3><table><thead><tr><th>Name</th><th>Score</th><th>Verdict</th><th>Rationale</th></tr></thead><tbody><tr><td>m/llm_judge</td><td class="num">4</td><td>pass</td><td>polite &lt;and&gt; accurate</td></tr><tr><td>m/reference</td><td class="num">2</td><td>fail</td><td>wrong order id</td></tr></tbody></table>"#;
+    const JUDGE_SECTION: &str = r#"<h3>Judge</h3><table><thead><tr><th>Name</th><th>Score</th><th>Model</th><th>Verdict</th><th>Rationale</th></tr></thead><tbody><tr><td>m/llm_judge</td><td class="num">4</td><td>-</td><td>pass</td><td>polite &lt;and&gt; accurate</td></tr><tr><td>m/reference</td><td class="num">2</td><td>-</td><td>fail</td><td>wrong order id</td></tr></tbody></table>"#;
 
     #[tokio::test]
     async fn review_mode_shows_the_newest_judge_score_per_name_before_the_forms() {
@@ -2803,6 +2815,35 @@ mod tests {
         assert!(
             text.contains("Be right."),
             "the judge rubric is the dataset's: {text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_judge_section_shows_the_judge_model() {
+        let mut row = score_cells(
+            60,
+            [
+                json!("judge"),
+                json!("m"),
+                json!("m/llm_judge"),
+                json!("number"),
+                json!("4"),
+                json!("pass: ok"),
+            ],
+        );
+        row.push(json!("gemini-3.8-flash@global"));
+        let fake = FakeHttp::new(vec![reply(&MODEL_SCORE_FIELDS, vec![row], false)]);
+        let (status, _, page) = get(
+            bq_get(invocation_detail(), &fake),
+            &format!("/traces/{ID}?score=quality&at={AT}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert!(
+            scores_section(&page).contains(
+                r#"<tr><td>m/llm_judge</td><td class="num">4</td><td>gemini-3.8-flash@global</td><td>pass</td><td>ok</td></tr>"#
+            ),
+            "{page}"
         );
     }
 }

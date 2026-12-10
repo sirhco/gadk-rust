@@ -270,10 +270,13 @@ pub struct ScoreRow {
     pub value: String,
     /// The comment (empty when none).
     pub comment: String,
+    /// The judge model (`model@location`) of a judge score, from `attributes.judge_model` (empty
+    /// when the row has none).
+    pub judge_model: String,
 }
 
 impl ScoreRow {
-    /// A score row with every field given.
+    /// A score row with every field given and no judge model.
     pub fn new(
         timestamp: DateTime<Utc>,
         source: String,
@@ -291,7 +294,15 @@ impl ScoreRow {
             data_type,
             value,
             comment,
+            judge_model: String::new(),
         }
+    }
+
+    /// This row with [`judge_model`](Self::judge_model) set to `model`.
+    #[must_use]
+    pub fn with_judge_model(mut self, model: impl Into<String>) -> Self {
+        self.judge_model = model.into();
+        self
     }
 }
 
@@ -344,6 +355,7 @@ fn score_row(row: &Map<String, Value>) -> Result<ScoreRow, SourceError> {
         data_type: text(row, "data_type").unwrap_or_default(),
         value: text(row, "value").unwrap_or_default(),
         comment: text(row, "comment").unwrap_or_default(),
+        judge_model: text(row, "judge_model").unwrap_or_default(),
     })
 }
 
@@ -471,7 +483,8 @@ fn trace_scores_sql(table: &str) -> String {
         r"SELECT timestamp, JSON_VALUE(attributes, '$.source') AS source,
   JSON_VALUE(attributes, '$.author') AS author, JSON_VALUE(content, '$.name') AS name,
   JSON_VALUE(content, '$.data_type') AS data_type, JSON_VALUE(content, '$.value') AS value,
-  JSON_VALUE(content, '$.comment') AS comment
+  JSON_VALUE(content, '$.comment') AS comment,
+  JSON_VALUE(attributes, '$.judge_model') AS judge_model
 FROM {table}
 WHERE event_type = 'FEEDBACK'
   AND timestamp >= TIMESTAMP_SUB(@start, INTERVAL 1 DAY)
@@ -505,6 +518,18 @@ mod tests {
         ("data_type", "STRING"),
         ("value", "STRING"),
         ("comment", "STRING"),
+    ];
+
+    /// [`SCORE_FIELDS`] with the judge model column.
+    const MODEL_SCORE_FIELDS: [(&str, &str); 8] = [
+        ("timestamp", "TIMESTAMP"),
+        ("source", "STRING"),
+        ("author", "STRING"),
+        ("name", "STRING"),
+        ("data_type", "STRING"),
+        ("value", "STRING"),
+        ("comment", "STRING"),
+        ("judge_model", "STRING"),
     ];
 
     const ROOT_FIELDS: [(&str, &str); 4] = [
@@ -581,6 +606,7 @@ mod tests {
                     data_type: "category".into(),
                     value: "helpful".into(),
                     comment: "clear answer".into(),
+                    judge_model: String::new(),
                 },
                 ScoreRow {
                     timestamp: at - chrono::TimeDelta::seconds(60),
@@ -590,6 +616,7 @@ mod tests {
                     data_type: "bool".into(),
                     value: "true".into(),
                     comment: String::new(),
+                    judge_model: String::new(),
                 },
             ]
         );
@@ -995,6 +1022,70 @@ FROM UNNEST(@contents) AS c"
         assert_eq!(
             param_value(&fake.body(0), "ids")["parameterValue"],
             json!({ "arrayValues": [] })
+        );
+    }
+    #[tokio::test]
+    async fn trace_scores_read_the_judge_model() {
+        let at = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
+        let fake = FakeHttp::new(vec![reply(
+            &MODEL_SCORE_FIELDS,
+            vec![
+                vec![
+                    json!(at.timestamp_micros().to_string()),
+                    json!("judge"),
+                    json!("m"),
+                    json!("m/llm_judge"),
+                    json!("number"),
+                    json!("4"),
+                    json!("pass: ok"),
+                    json!("gemini-3.8-flash@global"),
+                ],
+                vec![
+                    json!((at.timestamp_micros() - 60_000_000).to_string()),
+                    json!("console"),
+                    json!("chris"),
+                    json!("quality"),
+                    json!("number"),
+                    json!("5"),
+                    Value::Null,
+                    Value::Null,
+                ],
+            ],
+            false,
+        )]);
+        let scores = source(&fake)
+            .trace_scores(TRACE, &["e-1".to_owned()], at)
+            .await
+            .unwrap();
+        let models: Vec<&str> = scores.rows.iter().map(|r| r.judge_model.as_str()).collect();
+        assert_eq!(models, ["gemini-3.8-flash@global", ""]);
+        let body = fake.body(0);
+        let sql = body["query"].as_str().unwrap();
+        assert!(
+            sql.contains(
+                "JSON_VALUE(content, '$.comment') AS comment,\n  \
+                 JSON_VALUE(attributes, '$.judge_model') AS judge_model\nFROM "
+            ),
+            "{sql}"
+        );
+    }
+
+    #[test]
+    fn a_new_score_row_has_no_judge_model() {
+        let at = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
+        let row = ScoreRow::new(
+            at,
+            "judge".into(),
+            "m".into(),
+            "m/llm_judge".into(),
+            "number".into(),
+            "4".into(),
+            "pass: ok".into(),
+        );
+        assert_eq!(row.judge_model, "");
+        assert_eq!(
+            row.with_judge_model("gemini-3.8-flash@us").judge_model,
+            "gemini-3.8-flash@us"
         );
     }
 }

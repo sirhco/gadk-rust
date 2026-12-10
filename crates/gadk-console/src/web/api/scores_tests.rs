@@ -112,6 +112,7 @@ async fn scores_are_looked_up_by_the_spans_invocations_and_first_start() {
                         "data_type": "category",
                         "value": "helpful",
                         "comment": "",
+                        "judge_model": "",
                     },
                 ],
                 "truncated": false,

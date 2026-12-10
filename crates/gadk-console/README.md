@@ -328,7 +328,8 @@ answer 404 with a note.
   `Queue empty — all caught up`.
 - In review mode the Scores section shows a Judge section after the scores table and before the
   forms, so you can see why the judge passed or failed the run before scoring it: the newest
-  judge score per name with its score, `pass` or `fail` and the judge's rationale. It is left out
+  judge score per name with its score, the judge model that graded it (`model@location`, `-` when
+  the row has none), `pass` or `fail` and the judge's rationale. It is left out
   when the trace has no judge scores, and outside review mode. Judge rows past the newest 200
   scores the page loads are not shown.
 - The queue is the URL: nothing is stored, nothing is locked. Two reviewers on the same queue may
