@@ -47,3 +47,4 @@ gadk-genai = { workspace = true }
 gadk-httprr = { workspace = true }
 gadk-model = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }

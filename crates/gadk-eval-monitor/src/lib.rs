@@ -157,5 +157,5 @@ pub use schedule::{
 pub use source::bigquery::{BigQueryGuardSource, BigQueryTranscriptSource};
 pub use source::cloud_trace::CloudTraceTranscriptSource;
 pub use source::{ProductionRun, TranscriptQuery, TranscriptSource};
-pub use spec::{JudgeSpec, MonitorSpec, SourceSpec};
+pub use spec::{JudgeBackup, JudgeSpec, MonitorSpec, SourceSpec};
 pub use store::{ReportMeta, ReportStore};

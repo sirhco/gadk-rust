@@ -360,7 +360,12 @@ fn parse(doc: &Value) -> Result<GuardSpec, String> {
                     .into(),
             );
         }
-        (Some(v), true) => Some(parse_judge(v, "judge", spec.source.project())?),
+        (Some(v), true) => Some(parse_judge(
+            v,
+            "judge",
+            spec.source.project(),
+            crate::spec::DEFAULT_JUDGE_LOCATION,
+        )?),
     };
     Ok(spec)
 }
@@ -708,12 +713,10 @@ judge:
         assert!(s.wants_judge());
         assert_eq!(
             s.judge,
-            Some(JudgeSpec {
-                model: "gemini-3.8-flash".into(),
-                project: "my-proj".into(),
-                location: "us".into(),
-                timeout: Duration::from_secs(60),
-            })
+            Some(
+                JudgeSpec::new("gemini-3.8-flash", "my-proj", "us")
+                    .with_timeout(Duration::from_secs(60))
+            )
         );
     }
 
@@ -761,12 +764,11 @@ judge:
         .unwrap();
         assert_eq!(
             s.judge,
-            Some(JudgeSpec {
-                model: "gemini-3.8-flash".into(),
-                project: "p".into(),
-                location: crate::spec::DEFAULT_JUDGE_LOCATION.into(),
-                timeout: crate::spec::DEFAULT_JUDGE_TIMEOUT,
-            })
+            Some(JudgeSpec::new(
+                "gemini-3.8-flash",
+                "p",
+                crate::spec::DEFAULT_JUDGE_LOCATION
+            ))
         );
     }
 

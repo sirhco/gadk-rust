@@ -54,6 +54,10 @@ judge:                            # required if and only if a scorer is llm_judg
   project: my-proj                # default: the source project
   location: us                    # default us (the US multi-region)
   timeout: 120s                   # <n>s | <n>m, default 120s
+  max_retries: 2                  # retries per model, 0-10, default 2 (Gemini's default)
+  fallback:                       # optional backup models, tried in order on a quota (429),
+    - gemini-3.5-flash-lite       #   server or connection error; a name uses the judge's
+    - { model: gemini-3.8-flash, location: global }   # location, or give one
 scorers:                          # gadk-eval scorer syntax
   - not_contains: "I cannot help"
   - regex: { pattern: "(?i)order \\d+", turn: 1 }
@@ -65,6 +69,12 @@ Unknown fields and invalid values are rejected with the field named. `reference`
 need a reference answer, which production runs do not have, so they are rejected. `turn` is not
 bounded when the spec loads; a run with fewer turns gets an error result for that scorer
 (`run has no turn N`).
+
+`judge.timeout` bounds a whole judge call, retries and backups included: a quota wait of up to
+60 s on the primary can use most of it before a backup is tried, so raise `timeout` with
+`fallback`, or set `max_retries: 0` to switch sooner. Backups share the judge's project.
+`--judge-mode batch` (Vertex batch jobs of `model`) and `--judge-backend eval-service` ignore
+`fallback` and `max_retries`.
 
 A run passes when all of its scores pass. The pass rate is passing runs divided by runs; with no
 runs it is undefined, which fails a `min_pass_rate`.
@@ -579,11 +589,11 @@ prompts: file://prompts            # prompt store: file://<dir> (a relative dir 
                                    #   this file's directory) or firestore://<project>/<database>[/<root>];
                                    #   required with agent.prompt, not allowed without it
 model: gemini-3.8-flash            # default model of variants without one
-judge:                             # optional; keys model, project, location only
+judge:                             # optional; keys model, project, location, fallback, max_retries
   model: gemini-3.8-flash          #   project and location default to the ones above
 simulator:                         # optional; the user simulator of the set's `simulate`
   model: gemini-3.8-flash          #   cases; keys and defaults as for judge; without it the
-                                   #   judge's model, project and location are used
+                                   #   judge's model, project, location, backups and retries are used
 agent:
   name: assistant                  # [A-Za-z_][A-Za-z0-9_]{0,63}, not `user`
   description: Answers questions.  # optional
@@ -598,15 +608,15 @@ variants:                          # 2-10, unique names [A-Za-z0-9_-]{1,64}
     prompt: { version: 1 }
 ```
 
-Without `judge`, the first variant's model judges, in `project` and `location`. Every
+Without `judge`, the first variant's model judges, in `project` and `location`. Variant models never use `fallback` or `max_retries`. Every
 variant records its model (and, with `agent.prompt`, its prompt selector) in the report, so
 `summary()` and the console show a model column.
 
 An eval set with `simulate` cases (see the `gadk-eval` README) needs a user simulator model:
 the `simulator` block, or else the judge's model, project and location. It is built only when
-the set has a simulated case, under every `--judge-backend` and `--judge-mode`; when it names
-the same model, project and location as a Gemini judge model the command built, that model is
-reused. Its build errors read `gadk-eval: judge: simulator: building <model> on Vertex AI:
+the set has a simulated case, under every `--judge-backend` and `--judge-mode`; when it equals
+the judge block (same model, project, location, backups and retries) and the command built a
+Gemini judge model, that model is reused. Its build errors read `gadk-eval: judge: simulator: building <model> on Vertex AI:
 <detail>`. With `--judge-mode batch` the `finished` check is kept when the runs are scored
 again.
 
@@ -693,6 +703,8 @@ judge:                            # required if and only if an eval scorer is ll
   project: my-proj                # default: the source project
   location: us                    # default us (the US multi-region)
   timeout: 120s                   # <n>s | <n>m, default 120s
+  max_retries: 2                  # as for monitor judges
+  fallback: [gemini-3.5-flash-lite]
 ```
 
 Each check is a one-key mapping. A spec error prints as `monitor spec: guard spec: <detail>`,

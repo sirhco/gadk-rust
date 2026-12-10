@@ -59,8 +59,8 @@ use serde_json::{Map, Value};
 
 use crate::error::MonitorError;
 use crate::spec::{
-    DEFAULT_JUDGE_LOCATION, DEFAULT_JUDGE_TIMEOUT, JudgeSpec, check_keys, is_monitor_name,
-    is_project_id, parse_judge, required, string_field, yaml_value,
+    DEFAULT_JUDGE_LOCATION, JudgeSpec, check_keys, is_monitor_name, is_project_id, parse_judge,
+    required, string_field, yaml_value,
 };
 
 /// The default `runs`.
@@ -248,11 +248,12 @@ fn parse(doc: &Value) -> Result<ExperimentSpec, String> {
         _ => {}
     }
     let variants = parse_variants(top.get("variants"), model.as_deref(), prompt)?;
-    let judge = parse_model_spec(top, "judge", &project, &location)?.unwrap_or_else(|| JudgeSpec {
-        model: variants[0].model().unwrap_or_default().to_owned(),
-        project: project.clone(),
-        location: location.clone(),
-        timeout: DEFAULT_JUDGE_TIMEOUT,
+    let judge = parse_model_spec(top, "judge", &project, &location)?.unwrap_or_else(|| {
+        JudgeSpec::new(
+            variants[0].model().unwrap_or_default(),
+            project.clone(),
+            location.clone(),
+        )
     });
     let simulator =
         parse_model_spec(top, "simulator", &project, &location)?.unwrap_or_else(|| judge.clone());
@@ -270,8 +271,9 @@ fn parse(doc: &Value) -> Result<ExperimentSpec, String> {
     })
 }
 
-/// The optional `key` mapping (`judge` or `simulator`): keys `model`, `project` and `location`
-/// only, with `project` and `location` defaulting to the experiment's. `None` when absent.
+/// The optional `key` mapping (`judge` or `simulator`): keys `model`, `project`, `location`,
+/// `fallback` and `max_retries` only, with `project` and `location` (and each backup's location)
+/// defaulting to the experiment's. `None` when absent.
 fn parse_model_spec(
     top: &Map<String, Value>,
     key: &str,
@@ -284,12 +286,12 @@ fn parse_model_spec(
     let m = v
         .as_object()
         .ok_or_else(|| format!("`{key}` must be a mapping"))?;
-    check_keys(m, &format!("`{key}`: "), &["model", "project", "location"])?;
-    let mut spec = parse_judge(v, key, project)?;
-    if matches!(m.get("location"), None | Some(Value::Null)) {
-        spec.location = location.to_owned();
-    }
-    Ok(Some(spec))
+    check_keys(
+        m,
+        &format!("`{key}`: "),
+        &["model", "project", "location", "fallback", "max_retries"],
+    )?;
+    parse_judge(v, key, project, location).map(Some)
 }
 
 fn parse_agent(v: Option<&Value>) -> Result<ExperimentAgent, String> {
@@ -415,9 +417,8 @@ fn parse_selector(v: &Value, at: &str) -> Result<Selector, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
+    use crate::spec::{DEFAULT_JUDGE_TIMEOUT, JudgeBackup};
 
     const FULL: &str = r#"
 name: answer-style
@@ -487,12 +488,7 @@ variants:
         assert_eq!(s.prompts.as_deref(), Some("file://prompts"));
         assert_eq!(
             s.judge,
-            JudgeSpec {
-                model: "gemini-judge".into(),
-                project: "judge-proj".into(),
-                location: "us-central1".into(),
-                timeout: DEFAULT_JUDGE_TIMEOUT,
-            }
+            JudgeSpec::new("gemini-judge", "judge-proj", "us-central1")
         );
         assert_eq!(s.agent.name, "assistant");
         assert_eq!(s.agent.description, "Answers questions.");
@@ -540,15 +536,7 @@ variants:
         );
         // Without `judge`, the first variant's model judges, in the experiment's project and
         // location.
-        assert_eq!(
-            s.judge,
-            JudgeSpec {
-                model: "m1".into(),
-                project: "p".into(),
-                location: "us".into(),
-                timeout: Duration::from_secs(120),
-            }
-        );
+        assert_eq!(s.judge, JudgeSpec::new("m1", "p", "us"));
         let variants: Vec<(&str, Option<&str>, Option<&Selector>)> = s
             .variants
             .iter()
@@ -711,7 +699,7 @@ variants:
             ),
             (
                 with(TEXT, "judge", "{ model: j, timeout: 30s }"),
-                "`judge`: unknown key `timeout` (expected one of: model, project, location)",
+                "`judge`: unknown key `timeout` (expected one of: model, project, location, fallback, max_retries)",
             ),
             (with(TEXT, "judge", "gemini"), "`judge` must be a mapping"),
             (with(TEXT, "judge", "{ project: q }"), "`judge.model`"),
@@ -869,15 +857,7 @@ variants:
     fn parses_the_simulator_block() {
         let base = with(TEXT, "location", "europe-west4");
         let s = ExperimentSpec::from_yaml(&with(&base, "simulator", "{ model: sim }")).unwrap();
-        assert_eq!(
-            s.simulator,
-            JudgeSpec {
-                model: "sim".into(),
-                project: "p".into(),
-                location: "europe-west4".into(),
-                timeout: DEFAULT_JUDGE_TIMEOUT,
-            }
-        );
+        assert_eq!(s.simulator, JudgeSpec::new("sim", "p", "europe-west4"));
         let s = ExperimentSpec::from_yaml(&with(
             &base,
             "simulator",
@@ -901,7 +881,7 @@ variants:
         for (yaml, want) in [
             (
                 with(TEXT, "simulator", "{ model: s, timeout: 30s }"),
-                "experiment spec: `simulator`: unknown key `timeout` (expected one of: model, project, location)",
+                "experiment spec: `simulator`: unknown key `timeout` (expected one of: model, project, location, fallback, max_retries)",
             ),
             (
                 with(TEXT, "simulator", "gemini"),
@@ -922,5 +902,59 @@ variants:
         ] {
             assert_eq!(spec_err(&yaml), want, "{yaml}");
         }
+    }
+
+    #[test]
+    fn judge_and_simulator_take_fallback_and_max_retries() {
+        let base = with(TEXT, "location", "europe-west4");
+        let base = with(
+            &base,
+            "judge",
+            "{ model: j, max_retries: 1, fallback: [jb, { model: jg, location: global }] }",
+        );
+        let s = ExperimentSpec::from_yaml(&base).unwrap();
+        assert_eq!(
+            s.judge,
+            JudgeSpec::new("j", "p", "europe-west4")
+                .with_fallback(JudgeBackup::new("jb", "europe-west4"))
+                .with_fallback(JudgeBackup::new("jg", "global"))
+                .with_max_retries(1)
+        );
+        // Without a simulator block the simulator inherits the judge's backups and retries.
+        assert_eq!(s.simulator, s.judge);
+        // A simulator block keeps only its own settings.
+        let s = ExperimentSpec::from_yaml(&with(&base, "simulator", "{ model: j }")).unwrap();
+        assert_eq!(s.simulator, JudgeSpec::new("j", "p", "europe-west4"));
+        let s = ExperimentSpec::from_yaml(&with(
+            &base,
+            "simulator",
+            "{ model: sim, max_retries: 0, fallback: [sb] }",
+        ))
+        .unwrap();
+        assert_eq!(
+            s.simulator,
+            JudgeSpec::new("sim", "p", "europe-west4")
+                .with_fallback(JudgeBackup::new("sb", "europe-west4"))
+                .with_max_retries(0)
+        );
+    }
+
+    #[test]
+    fn the_default_judge_has_no_backups() {
+        let s = ExperimentSpec::from_yaml(TEXT).unwrap();
+        assert!(s.judge.fallback.is_empty());
+        assert_eq!(s.judge.max_retries, None);
+    }
+
+    #[test]
+    fn simulator_fallback_errors_name_the_simulator() {
+        assert_eq!(
+            spec_err(&with(TEXT, "simulator", "{ model: s, fallback: [] }")),
+            "experiment spec: `simulator.fallback` must be a non-empty list"
+        );
+        assert_eq!(
+            spec_err(&with(TEXT, "simulator", "{ model: s, max_retries: 11 }")),
+            "experiment spec: `simulator.max_retries` must be an integer from 0 to 10"
+        );
     }
 }
