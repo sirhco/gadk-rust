@@ -22,12 +22,13 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures::StreamExt;
 use gadk_agent::fiber::{self, LIVE_SESSION_CREATOR};
 use gadk_agent::{
-    AgentError, EventStream, InvocationContext, LiveRequest, LiveRunConfig, LiveSession, Tool,
+    AgentError, EventStream, InvocationContext, LiveReconnect, LiveRequest, LiveRunConfig,
+    LiveSession, Tool,
 };
 use gadk_genai::{LiveConnectConfig, SessionResumptionConfig};
 use gadk_model::{
@@ -37,11 +38,15 @@ use gadk_model::{
 use gadk_session::Event;
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::llm::flow::{Flow, find_long_running_function_call_ids};
 use crate::llm::functions::handle_function_calls_live;
-use crate::llm::live::reconnect::{live_reconnect_gave_up_error, wait_before_reconnect};
+use crate::llm::live::reconnect::{
+    LiveReconnectPolicy, live_reconnect_disabled_error, live_reconnect_gave_up_error,
+    wait_before_reconnect,
+};
 use crate::llm::live::session::{InputClosed, LiveSessionImpl};
 use crate::tool::utils::function_calls;
 
@@ -121,6 +126,14 @@ pub(crate) fn run_live(
     let Some(live_cfg) = ctx.run_config().live.clone() else {
         return Err(AgentError::other(ERR_LIVE_RUN_CONFIG_NOT_FOUND));
     };
+    // An invalid reconnect policy fails here, before any stream exists or any dial.
+    if let Some(policy) = &live_cfg.reconnect
+        && let Err(reason) = policy.validate()
+    {
+        return Err(AgentError::Config(format!(
+            "invalid live reconnect policy: {reason}"
+        )));
+    }
 
     let sess = LiveSessionImpl::new();
     let guard = sess.probe().task_guard();
@@ -193,7 +206,16 @@ async fn session_task(
         connect_cfg.proactivity = live_cfg.proactivity.clone();
     }
 
-    let policy = flow.live_reconnect.clone().unwrap_or_default();
+    let policy = live_cfg
+        .reconnect
+        .as_ref()
+        .map(LiveReconnectPolicy::from)
+        .unwrap_or_default();
+    // No policy on the run config keeps reconnects on, with the defaults.
+    let reconnect_enabled = live_cfg
+        .reconnect
+        .as_ref()
+        .is_none_or(LiveReconnect::is_enabled);
     let ctx_token = ctx.cancellation_token().clone();
     // reconnect_attempts counts consecutive reconnects since a connection last worked (content,
     // or outliving healthy_uptime) and drives the backoff; short_lived counts only connections
@@ -461,6 +483,10 @@ async fn session_task(
                     }
                 }
                 Some(ConnMsg::Error(err, at)) => {
+                    if err.is_resumable() && !reconnect_enabled {
+                        sess.fail(live_reconnect_disabled_error(err)).await;
+                        break 'consume Outcome::Stop;
+                    }
                     if err.is_resumable() {
                         tracing::warn!(error = %err, "live connection error, attempting to resume");
                         // Score the connection's life from where the error was produced, not
@@ -646,7 +672,8 @@ mod tests {
     use crate::llm::live::reconnect::is_live_reconnect_exhausted;
     use crate::llm::live::test_server::{
         DRAIN_TIMEOUT, FakeConn, FakeLiveServer, ScriptedLiveLlm, assert_no_run_live_leak,
-        live_config_processor, live_ctx, live_flow, probe_of, serve, test_live_reconnect_policy,
+        live_config_processor, live_ctx, live_ctx_with, live_flow, probe_of, reconnect_config,
+        serve, test_live_reconnect_policy,
     };
     use crate::testutil::live::{go_live_test_llm, tool_call};
 
@@ -777,7 +804,7 @@ mod tests {
         let model = server.model().await;
         server.close_listener().await; // the first dial is refused
         let (ctx, _cancel) = live_ctx();
-        let (sess, mut stream) = run_live(live_flow(model, None), ctx).unwrap();
+        let (sess, mut stream) = run_live(live_flow(model), ctx).unwrap();
 
         let err = tokio::time::timeout(DRAIN_TIMEOUT, sess.send(text_req("hello")))
             .await
@@ -804,11 +831,8 @@ mod tests {
     async fn giving_up_on_reconnects_releases_a_waiting_send() {
         // Hard close straight after setupComplete on every connection.
         let server = FakeLiveServer::start(serve(|_n: usize, _conn: FakeConn| async {})).await;
-        let flow = live_flow(
-            server.model().await,
-            Some(test_live_reconnect_policy(4, 20)),
-        );
-        let (ctx, _cancel) = live_ctx();
+        let flow = live_flow(server.model().await);
+        let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(4, 20)));
         let (sess, mut stream) = run_live(flow, ctx).unwrap();
         // The last allowed dial (1 + 4 reconnects). Its sender may still take a request (`Ok`);
         // once the budget is spent every send must fail.
@@ -843,8 +867,7 @@ mod tests {
     async fn cancelling_during_connect_releases_a_waiting_send() {
         let llm = ScriptedLiveLlm::never_connecting("test-live-model");
         let (ctx, cancel) = live_ctx();
-        let (sess, mut stream) =
-            run_live(live_flow(llm.clone() as Arc<dyn Llm>, None), ctx).unwrap();
+        let (sess, mut stream) = run_live(live_flow(llm.clone() as Arc<dyn Llm>), ctx).unwrap();
         // The session task is parked in the connect wait once the dial was made.
         tokio::time::timeout(DRAIN_TIMEOUT, async {
             while llm.connects() == 0 {
@@ -882,8 +905,7 @@ mod tests {
         let llm = go_live_test_llm(Vec::new());
         llm.hold_sends();
         let (ctx, _cancel) = live_ctx();
-        let (sess, mut stream) =
-            run_live(live_flow(llm.clone() as Arc<dyn Llm>, None), ctx).unwrap();
+        let (sess, mut stream) = run_live(live_flow(llm.clone() as Arc<dyn Llm>), ctx).unwrap();
         // "first" is taken by the sender task, which then waits inside the held write.
         tokio::time::timeout(DRAIN_TIMEOUT, sess.send(text_req("first")))
             .await

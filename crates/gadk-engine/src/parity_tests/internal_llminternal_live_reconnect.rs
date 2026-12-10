@@ -246,8 +246,8 @@ mod flow {
     };
     use crate::llm::live::test_server::{
         DRAIN_TIMEOUT, FakeConn, FakeLiveServer, SERVER_CONTENT_PONG, assert_no_run_live_leak,
-        await_drain, live_ctx, live_flow, probe_of, serve, start_drain, test_live_reconnect_policy,
-        wait_for_backoff,
+        await_drain, live_ctx_with, live_flow, probe_of, reconnect_config, serve, start_drain,
+        test_live_reconnect_policy, wait_for_backoff,
     };
 
     fn text(e: &Option<AgentError>) -> String {
@@ -258,11 +258,8 @@ mod flow {
     async fn test_run_live_bounds_a_dead_endpoint() {
         // Hard close straight after setupComplete.
         let server = FakeLiveServer::start(serve(|_n: usize, _conn: FakeConn| async {})).await;
-        let flow = live_flow(
-            server.model().await,
-            Some(test_live_reconnect_policy(4, 20)),
-        );
-        let (ctx, _cancel) = live_ctx();
+        let flow = live_flow(server.model().await);
+        let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(4, 20)));
         let (sess, stream) = run_live(flow, ctx).unwrap();
 
         let d = await_drain(start_drain(stream)).await;
@@ -289,8 +286,8 @@ mod flow {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }))
         .await;
-        let flow = live_flow(server.model().await, Some(test_live_reconnect_policy(4, 6)));
-        let (ctx, _cancel) = live_ctx();
+        let flow = live_flow(server.model().await);
+        let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(4, 6)));
         let (sess, stream) = run_live(flow, ctx).unwrap();
 
         let d = await_drain(start_drain(stream)).await;
@@ -325,11 +322,8 @@ mod flow {
             conn.block_until_client_closes().await;
         }))
         .await;
-        let flow = live_flow(
-            server.model().await,
-            Some(test_live_reconnect_policy(4, 20)),
-        );
-        let (ctx, _cancel) = live_ctx();
+        let flow = live_flow(server.model().await);
+        let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(4, 20)));
         let (sess, mut stream) = run_live(flow, ctx).unwrap();
 
         // Key on content, not on any event: the dropped connection still yields a content-less
@@ -372,11 +366,11 @@ mod flow {
         for (name, want_err) in [("close", false), ("cancel", true)] {
             let server = FakeLiveServer::start(serve(|_n: usize, _conn: FakeConn| async {})).await;
             // A backoff far longer than the test, so the flow is parked in the wait.
-            let mut p = test_live_reconnect_policy(100, 100);
-            p.initial_backoff = Duration::from_secs(3600);
-            p.max_backoff = Duration::from_secs(3600);
-            let flow = live_flow(server.model().await, Some(p));
-            let (ctx, cancel) = live_ctx();
+            let p = test_live_reconnect_policy(100, 100)
+                .with_initial_backoff(Duration::from_secs(3600))
+                .with_max_backoff(Duration::from_secs(3600));
+            let flow = live_flow(server.model().await);
+            let (ctx, cancel) = live_ctx_with(reconnect_config(p));
             let (sess, stream) = run_live(flow, ctx).unwrap();
             let probe = probe_of(&sess);
 
@@ -417,11 +411,8 @@ mod flow {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn test_run_live_charges_a_failed_redial_to_the_budget() {
         let server = FakeLiveServer::start(serve(|_n: usize, _conn: FakeConn| async {})).await;
-        let flow = live_flow(
-            server.model().await,
-            Some(test_live_reconnect_policy(3, 20)),
-        );
-        let (ctx, _cancel) = live_ctx();
+        let flow = live_flow(server.model().await);
+        let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(3, 20)));
         let (sess, stream) = run_live(flow, ctx).unwrap();
         let drained = start_drain(stream);
 
@@ -444,8 +435,8 @@ mod flow {
         // Returns once the aborted accept task has dropped the listener, before the first dial.
         server.close_listener().await;
 
-        let flow = live_flow(model, Some(test_live_reconnect_policy(5, 20)));
-        let (ctx, _cancel) = live_ctx();
+        let flow = live_flow(model);
+        let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(5, 20)));
         let (sess, stream) = run_live(flow, ctx).unwrap();
         let d = await_drain(start_drain(stream)).await;
         let _ = sess.close().await;
@@ -474,10 +465,9 @@ mod flow {
             tokio::time::sleep(CONN_LIFETIME).await;
         }))
         .await;
-        let mut p = test_live_reconnect_policy(100, 2);
-        p.healthy_uptime = CONN_LIFETIME / 4;
-        let flow = live_flow(server.model().await, Some(p.clone()));
-        let (ctx, _cancel) = live_ctx();
+        let p = test_live_reconnect_policy(100, 2).with_healthy_uptime(CONN_LIFETIME / 4);
+        let flow = live_flow(server.model().await);
+        let (ctx, _cancel) = live_ctx_with(reconnect_config(p.clone()));
         let (sess, stream) = run_live(flow, ctx).unwrap();
         let drained = start_drain(stream);
 
@@ -493,9 +483,9 @@ mod flow {
             text(&d.last_err)
         );
         assert!(
-            got > p.max_total + 1,
+            got > p.max_short_lived() + 1,
             "dialled {got} times, want more than {}: the ceiling stopped a healthy session",
-            p.max_total + 1
+            p.max_short_lived() + 1
         );
     }
 
@@ -509,10 +499,10 @@ mod flow {
                 tokio::time::sleep(conn_lifetime).await;
             }))
             .await;
-        let mut p = test_live_reconnect_policy(100, 2);
-        p.healthy_uptime = DEFAULT_LIVE_RECONNECT_HEALTHY_UPTIME / 100;
-        let flow = live_flow(server.model().await, Some(p.clone()));
-        let (ctx, _cancel) = live_ctx();
+        let p = test_live_reconnect_policy(100, 2)
+            .with_healthy_uptime(DEFAULT_LIVE_RECONNECT_HEALTHY_UPTIME / 100);
+        let flow = live_flow(server.model().await);
+        let (ctx, _cancel) = live_ctx_with(reconnect_config(p.clone()));
         let (sess, stream) = run_live(flow, ctx).unwrap();
         let drained = start_drain(stream);
 
@@ -528,9 +518,9 @@ mod flow {
             text(&d.last_err)
         );
         assert!(
-            got > p.max_total + 1,
+            got > p.max_short_lived() + 1,
             "dialled {got} times, want more than {}: the ceiling ended a session that was serving content",
-            p.max_total + 1
+            p.max_short_lived() + 1
         );
     }
 
@@ -545,10 +535,9 @@ mod flow {
             tokio::time::sleep(CONN_LIFETIME).await;
         }))
         .await;
-        let mut p = test_live_reconnect_policy(2, 1000);
-        p.healthy_uptime = CONN_LIFETIME / 4;
-        let flow = live_flow(server.model().await, Some(p.clone()));
-        let (ctx, _cancel) = live_ctx();
+        let p = test_live_reconnect_policy(2, 1000).with_healthy_uptime(CONN_LIFETIME / 4);
+        let flow = live_flow(server.model().await);
+        let (ctx, _cancel) = live_ctx_with(reconnect_config(p.clone()));
         let (sess, stream) = run_live(flow, ctx).unwrap();
         let drained = start_drain(stream);
 
@@ -563,9 +552,9 @@ mod flow {
             text(&d.last_err)
         );
         assert!(
-            got > p.max_attempts + 1,
+            got > p.max_attempts() + 1,
             "dialled {got} times, want more than {}: the consecutive budget killed a silent session",
-            p.max_attempts + 1
+            p.max_attempts() + 1
         );
     }
 
@@ -580,11 +569,10 @@ mod flow {
         }))
         .await;
         // maxAttempts well above maxTotal, so the ceiling is what fires.
-        let mut p = test_live_reconnect_policy(100, 3);
-        p.healthy_uptime = Duration::from_millis(20);
-        let slow = p.healthy_uptime * 10;
-        let flow = live_flow(server.model().await, Some(p));
-        let (ctx, _cancel) = live_ctx();
+        let p = test_live_reconnect_policy(100, 3).with_healthy_uptime(Duration::from_millis(20));
+        let slow = p.healthy_uptime() * 10;
+        let flow = live_flow(server.model().await);
+        let (ctx, _cancel) = live_ctx_with(reconnect_config(p));
         let (sess, mut stream) = run_live(flow, ctx).unwrap();
 
         let drain = tokio::spawn(async move {

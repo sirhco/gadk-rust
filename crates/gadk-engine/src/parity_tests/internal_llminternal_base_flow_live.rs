@@ -177,7 +177,7 @@ async fn test_run_live_no_goroutine_leak() {
     ];
     for (case, want_conns) in cases {
         let server = FakeLiveServer::start(leak_serve(case)).await;
-        let flow = live_flow(server.model().await, None);
+        let flow = live_flow(server.model().await);
         let (ctx, cancel) = live_ctx();
         let (sess, mut stream) = run_live(flow, ctx).unwrap();
         let probe = probe_of(&sess);
@@ -303,7 +303,7 @@ async fn test_run_live_close_stops_idle_session() {
         }
     }))
     .await;
-    let flow = live_flow(server.model().await, None);
+    let flow = live_flow(server.model().await);
     // The invocation is deliberately left alive: this test is about close() on its own.
     let (ctx, _cancel) = live_ctx();
     let (sess, mut stream) = run_live(flow, ctx).unwrap();
@@ -420,7 +420,7 @@ async fn test_run_live_skips_empty_responses() {
                 conn.block_until_client_closes().await;
             }))
             .await;
-        let flow = live_flow(server.model().await, None);
+        let flow = live_flow(server.model().await);
         let (ctx, _cancel) = live_ctx();
         let (sess, mut stream) = run_live(flow, ctx).unwrap();
         let got = tokio::time::timeout(Duration::from_secs(10), async {
@@ -786,7 +786,7 @@ async fn test_run_live_events_carry_usage_metadata() {
         conn.block_until_client_closes().await;
     }))
     .await;
-    let flow = live_flow(server.model().await, None);
+    let flow = live_flow(server.model().await);
     let (ctx, _cancel) = live_ctx();
     let (sess, mut stream) = run_live(flow, ctx).unwrap();
     loop {
@@ -844,7 +844,7 @@ async fn test_run_live_keeps_resumption_handle_out_of_caller_config() {
         }),
     )
     .await;
-    let flow = live_flow(server.model().await, None);
+    let flow = live_flow(server.model().await);
     let caller_config = gadk_agent::RunConfig {
         streaming_mode: gadk_agent::StreamingMode::Bidi,
         live: Some(gadk_agent::LiveRunConfig {

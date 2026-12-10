@@ -36,7 +36,6 @@ use serde_json::{Map, Value};
 use crate::{
     llm::{
         functions::{handle_function_calls, request_events},
-        live::reconnect::LiveReconnectPolicy,
         processors::{
             output_schema::{
                 create_final_model_response_event, retrieve_structured_model_response,
@@ -82,9 +81,6 @@ pub(crate) struct Flow {
     pub(crate) before_tool_callbacks: Vec<BeforeToolCallback>,
     pub(crate) after_tool_callbacks: Vec<AfterToolCallback>,
     pub(crate) on_tool_error_callbacks: Vec<OnToolErrorCallback>,
-    /// Bounds `run_live`'s reconnect attempts. `None` means the defaults;
-    /// only tests set it, to shrink the delays.
-    pub(crate) live_reconnect: Option<LiveReconnectPolicy>,
 }
 
 /// A safety net against a model that only
