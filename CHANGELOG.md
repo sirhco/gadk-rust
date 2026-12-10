@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.54] - 2026-12-09
+
 ### Added
 
 - `gadk-gemini`: `GeminiModel` (and `ApigeeModel`) retry HTTP 408, 409, 429, 5xx, connection
@@ -1590,7 +1592,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.53...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.54...HEAD
+[0.5.54]: https://github.com/sirhco/gadk-rust/compare/v0.5.53...v0.5.54
 [0.5.53]: https://github.com/sirhco/gadk-rust/compare/v0.5.52...v0.5.53
 [0.5.52]: https://github.com/sirhco/gadk-rust/compare/v0.5.51...v0.5.52
 [0.5.51]: https://github.com/sirhco/gadk-rust/compare/v0.5.50...v0.5.51
