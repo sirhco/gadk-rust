@@ -1024,6 +1024,7 @@ FROM UNNEST(@contents) AS c"
             json!({ "arrayValues": [] })
         );
     }
+
     #[tokio::test]
     async fn trace_scores_read_the_judge_model() {
         let at = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();

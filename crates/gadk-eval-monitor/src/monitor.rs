@@ -147,7 +147,9 @@ impl Monitor {
     /// result (`no batch result for this request`). When `spec` has no `llm_judge`, `reference`,
     /// `grounded` or `safe` scorer, this is `run_with_backend(spec, source, None)` and no job is
     /// created; the name is also `None` when no run needed the judge.
-    /// The replayed scores report the spec's judge as their model: `"{model}@{location}"`.
+    ///
+    /// The replayed scores report the spec's judge as their model: `"{model}@{location}"`. When
+    /// `spec.judge` is `None` they report no model; the predictor is assumed to run that judge.
     ///
     /// # Errors
     ///

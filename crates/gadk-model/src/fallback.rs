@@ -24,10 +24,9 @@
 //! nested `FallbackLlm` whose own backup answered) is kept. With
 //! [`FallbackLlm::with_labels`], every item a labelled model yields (the primary's too) also
 //! carries its label under [`MODEL_LABEL_KEY`], again keeping a value already there. When a
-//! model's first item is an
-//! error the check does not accept, or the last model fails, only that error is returned and
-//! the call ends. An optional [`FallbackLlm::with_first_chunk_timeout`] moves on from a model
-//! that sends nothing in time.
+//! model's first item is an error the check does not accept, or the last model fails, only that
+//! error is returned and the call ends. An optional [`FallbackLlm::with_first_chunk_timeout`]
+//! moves on from a model that sends nothing in time.
 //!
 //! ```
 //! use std::any::Any;
@@ -182,6 +181,7 @@ impl FallbackLlm {
     /// its label under [`MODEL_LABEL_KEY`] in [`LlmResponse::custom_metadata`] (an existing value
     /// is kept). Labels past the last model are ignored; a model without a label gets no mark.
     /// Without labels (the default) items are not changed, apart from [`FALLBACK_MODEL_KEY`].
+    /// A second call replaces the labels rather than appending to them.
     #[must_use]
     pub fn with_labels(mut self, labels: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.labels = labels.into_iter().map(Into::into).collect();

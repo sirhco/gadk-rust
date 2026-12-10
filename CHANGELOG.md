@@ -38,6 +38,8 @@ the public API.
 - `gadk-eval`: `ScoreResult` is `#[non_exhaustive]` and has the new field `judge_model`; build it
   with `ScoreResult::check`, `judged` or `error` and `with_judge_model` instead of a struct
   literal.
+- `gadk-eval-monitor`: `vertex_judge` now always returns a `FallbackLlm` (labelled
+  `model@location`), even without backups; its `name()` is still the judge model's.
 
 ## [0.5.56] - 2026-12-10
 

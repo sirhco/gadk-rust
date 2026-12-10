@@ -446,8 +446,9 @@ fn scores_section(
 }
 
 /// The Judge section of a trace in review mode: the loaded scores with source `judge`, the first
-/// (newest) per name, as name, score, judge model (`-` when the row has none), `pass` or `fail` and the rationale (the comment without its
-/// `pass: ` or `fail: ` prefix). Nothing without judge scores, or when the scores did not load.
+/// (newest) per name, as name, score, judge model (`-` when the row has none), `pass` or `fail`
+/// and the rationale (the comment without its `pass: ` or `fail: ` prefix). Nothing without judge
+/// scores, or when the scores did not load.
 /// Older rows past the Scores section's cap are not loaded, so they are not shown.
 fn judge_section(scores: &ScoresView) -> Markup {
     let ScoresView::Loaded(s) = scores else {
