@@ -7,13 +7,15 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.56] - 2026-12-10
+
 ### Added
 
 - `gadk-decide`: `SamplingBackendBuilder::fallback` adds backup models, tried in order for each
-  model call that fails with HTTP 408, 429, 500, 502, 503 or 504, a network error or an empty response;
-  `SamplingBackendBuilder::max_retries` (0-10) sets the retries of the primary and every backup.
-  `Usage::models` counts the calls each model answered (`name@location`). The README no longer
-  says the client does not retry.
+  model call that fails with HTTP 408, 429, 500, 502, 503 or 504, a network error or an empty
+  response; `SamplingBackendBuilder::max_retries` (0-10) sets the retries of the primary and every
+  backup. `Usage::models` counts the calls each model answered (`name@location`). The README no
+  longer says the client does not retry.
 
 ## [0.5.55] - 2026-12-10
 
@@ -1622,7 +1624,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.55...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.56...HEAD
+[0.5.56]: https://github.com/sirhco/gadk-rust/compare/v0.5.55...v0.5.56
 [0.5.55]: https://github.com/sirhco/gadk-rust/compare/v0.5.54...v0.5.55
 [0.5.54]: https://github.com/sirhco/gadk-rust/compare/v0.5.53...v0.5.54
 [0.5.53]: https://github.com/sirhco/gadk-rust/compare/v0.5.52...v0.5.53
