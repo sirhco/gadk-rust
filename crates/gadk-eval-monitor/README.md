@@ -681,6 +681,12 @@ rate, feedback scores, eval scorers, cost per call and p95 latency — and decid
 advance the rollout (the next ramp step, or promote R), abort it, or wait for more data. Run on a
 schedule with `--apply`, it turns a manual canary into a guarded, ramped one.
 
+The guard itself (specs, checks, verdicts, `GuardSource`, price tables) lives in
+[`gadk-guard`](../gadk-guard/README.md), which depends only on `gadk-prompts`, `gadk-eval` and
+`gadk-model`; this crate re-exports it at the same paths (`gadk_eval_monitor::Guard`,
+`gadk_eval_monitor::guard_spec::…`, …) and adds `BigQueryGuardSource` and the commands below. A
+guard spec without `source` runs only from code with your own `GuardSource`.
+
 ```sh
 # Dry run: print what it would do, write nothing.
 gadk-eval guard guards/support.yaml --prices prices.yaml
@@ -842,7 +848,7 @@ action: none
 | 1 | `abort` (applied or not) |
 | 3 | `wait` (including an `advance` held back by `min_step_age`) |
 | 4 | the label has no rollout: nothing to guard, no report stored |
-| 2 | the spec or price file is invalid, the spec sets `min_step_age` without `--out`, the prompt store fails or has no such prompt or label (the message names the prompt and label), the store changed since it was read, a query or the judge fails, the report cannot be stored, or a usage error. The report is printed before it is stored, so when storing fails after `--apply`, the decision printed is already written to the prompt store and stays written |
+| 2 | the spec or price file is invalid, the spec has no `source` (the command needs `source.bigquery`), the spec sets `min_step_age` without `--out`, the prompt store fails or has no such prompt or label (the message names the prompt and label), the store changed since it was read, a query or the judge fails, the report cannot be stored, or a usage error. The report is printed before it is stored, so when storing fails after `--apply`, the decision printed is already written to the prompt store and stays written |
 
 ### Running many guards
 
@@ -868,6 +874,8 @@ failure exits 2 with nothing run or written:
   (`guard spec <source>: invalid bucket`);
 - a spec is invalid (`guard spec <origin>: <detail>`, where `<origin>` is the file path or
   `gs://` URL);
+- a spec has no `source` (``guard spec <origin>: no `source`; the gadk-eval command needs
+  `source.bigquery` …``); run such a spec from code with your own `GuardSource`;
 - there are more than 200 specs;
 - two specs share a `name` (`guards: duplicate guard name <name> in <origin1> and <origin2>`);
 - a spec sets `min_step_age` without `--out`;

@@ -379,26 +379,22 @@ mod tests {
         applied: bool,
     ) -> GuardReport {
         let to = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
-        GuardReport {
-            spec: spec.into(),
-            generated_at: to,
-            window: Window {
-                from: to - TimeDelta::hours(1),
-                to,
-            },
-            source: "bigquery:p.d.t".into(),
-            prompt: "support".into(),
-            label: "production".into(),
-            baseline: 1,
-            rollout: 2,
-            percent,
-            checks: Vec::new(),
-            verdict,
-            action,
-            applied,
-            note: None,
-            stats: None,
-        }
+        serde_json::from_value(serde_json::json!({
+            "spec": spec,
+            "generated_at": to,
+            "window": Window { from: to - TimeDelta::hours(1), to },
+            "source": "bigquery:p.d.t",
+            "prompt": "support",
+            "label": "production",
+            "baseline": 1,
+            "rollout": 2,
+            "percent": percent,
+            "checks": [],
+            "verdict": verdict,
+            "action": action,
+            "applied": applied,
+        }))
+        .unwrap()
     }
 
     const SUMMARY: &str = "guards: 5 run — 2 advance, 1 abort, 1 wait, 0 no rollout, 1 errors";

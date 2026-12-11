@@ -493,6 +493,7 @@ pub(crate) fn feedback_params(q: &GuardQuery, name: &str, source: FeedbackSource
         FeedbackSource::App => vec!["app".into()],
         FeedbackSource::Console => vec!["console".into()],
         FeedbackSource::Any => vec!["app".into(), "console".into()],
+        _ => vec![source.as_str().into()],
     };
     let mut params = call_params(q);
     params.push(param("name", "STRING", name.to_owned()));

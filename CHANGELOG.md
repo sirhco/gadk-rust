@@ -7,6 +7,17 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-guard`: a new crate holding the rollout guard (`Guard`, `GuardSpec`, `GuardSource`,
+  `GuardReport`, `PriceTable` and the spec and run types they use), with normal gadk
+  dependencies on only `gadk-prompts`, `gadk-eval` and `gadk-model`.
+- `gadk-guard`: `SourceSpec::External` (`SourceSpec::external()`, described as `external`,
+  `project()` `""`). A guard spec without `source` (or `source: null`) parses to it and runs
+  with the `GuardSource` the caller passes to `Guard::run`; its `judge` block must set
+  `project`.
+- `gadk`: feature `guard` re-exports `gadk-guard` as `gadk::guard` (not in `default`).
+
 ### Fixed
 
 - `gadk-engine`: a GoAway-driven planned redial no longer cuts off a user turn (content, not
@@ -28,6 +39,13 @@ the public API.
 - `gadk-engine`: with reconnects disabled (`LiveReconnect::disabled()`), a resumable connection
   error now logs the warning `live session: reconnect disabled` (target `adk`, with its
   `cause`) before the session fails with `live session: reconnect disabled: <cause>`.
+- `gadk-eval-monitor`: the guard modules (`guard`, `guard_report`, `guard_source`,
+  `guard_spec`, `prices`), `MonitorError`, `SourceSpec`, `JudgeSpec`, `JudgeBackup`,
+  `DEFAULT_JUDGE_TIMEOUT`, `DEFAULT_JUDGE_LOCATION`, `ProductionRun`, `MonitoredRun`, `Window`
+  and `DEFAULT_CONCURRENCY` moved to `gadk-guard` and are re-exported at their old paths, as the
+  same types. No public path changed.
+- `gadk-eval-monitor`: `gadk-eval guard` and `guards` refuse a spec without `source` with
+  exit 2, before opening the prompt store; `guards` refuses it before running any guard.
 
 ## [0.5.59] - 2026-12-11
 

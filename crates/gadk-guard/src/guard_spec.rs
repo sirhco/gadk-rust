@@ -16,7 +16,7 @@
 //!
 //! ```yaml
 //! name: support-answer-guard        # [A-Za-z0-9_-]{1,64}; names the reports
-//! source:                           # BigQuery only
+//! source:                           # optional; the gadk-eval CLI needs bigquery
 //!   bigquery: { project: my-proj, dataset: agent_analytics, table: agent_events }
 //! store: firestore://my-proj/prompts  # the prompt store holding the rollout
 //! prompt: support/answer            # the prompt name
@@ -57,7 +57,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::error::MonitorError;
-use crate::spec::{
+use crate::source::{
     JudgeSpec, SourceSpec, check_keys, is_monitor_name, needs_judge, parse_bigquery, parse_judge,
     parse_scorer, parse_window, required, yaml_value,
 };
@@ -90,7 +90,9 @@ const CHECK_KINDS: [&str; 5] = [
 pub struct GuardSpec {
     /// The guard's name (`[A-Za-z0-9_-]{1,64}`); reports are named after it.
     pub name: String,
-    /// Where the calls and feedback come from (always [`SourceSpec::BigQuery`]).
+    /// Where the calls and feedback come from: [`SourceSpec::BigQuery`], or
+    /// [`SourceSpec::External`] when the spec has no `source` (the caller passes its own
+    /// [`GuardSource`](crate::GuardSource)).
     pub source: SourceSpec,
     /// The prompt-store URL (`file://<dir>` or `firestore://<project>/<database>[/<root>]`).
     pub store: String,
@@ -273,7 +275,12 @@ fn parse(doc: &Value) -> Result<GuardSpec, String> {
         is_monitor_name,
         "`name` must match [A-Za-z0-9_-]{1,64}",
     )?;
-    let source = parse_source(top.get("source"), "guards")?;
+    // No `source`: the caller passes its own GuardSource to `Guard::run`. The shared
+    // `parse_source` still refuses a missing source, because alert specs need one.
+    let source = match top.get("source") {
+        None | Some(Value::Null) => SourceSpec::External,
+        v => parse_source(v, "guards")?,
+    };
     let store = required(
         top,
         "store",
@@ -360,18 +367,27 @@ fn parse(doc: &Value) -> Result<GuardSpec, String> {
                     .into(),
             );
         }
-        (Some(v), true) => Some(parse_judge(
-            v,
-            "judge",
-            spec.source.project(),
-            crate::spec::DEFAULT_JUDGE_LOCATION,
-        )?),
+        (Some(v), true) => {
+            let no_project = v
+                .as_object()
+                .is_some_and(|m| m.get("project").is_none_or(Value::is_null));
+            if spec.source == SourceSpec::External && no_project {
+                return Err("`judge.project` is required when the spec has no `source`".into());
+            }
+            Some(parse_judge(
+                v,
+                "judge",
+                spec.source.project(),
+                crate::source::DEFAULT_JUDGE_LOCATION,
+            )?)
+        }
     };
     Ok(spec)
 }
 
+#[doc(hidden)]
 /// The duration `key` (`<n>m`, `<n>h` or `<n>d`, at most 30 days).
-pub(crate) fn duration(v: Option<&Value>, key: &str) -> Result<TimeDelta, String> {
+pub fn duration(v: Option<&Value>, key: &str) -> Result<TimeDelta, String> {
     let d = v
         .and_then(Value::as_str)
         .and_then(parse_window)
@@ -382,9 +398,10 @@ pub(crate) fn duration(v: Option<&Value>, key: &str) -> Result<TimeDelta, String
     Ok(d)
 }
 
+#[doc(hidden)]
 /// `{ bigquery: { project, dataset, table } }`; Cloud Trace sources are refused, naming
 /// `command` (`guards` or `alerts`).
-pub(crate) fn parse_source(v: Option<&Value>, command: &str) -> Result<SourceSpec, String> {
+pub fn parse_source(v: Option<&Value>, command: &str) -> Result<SourceSpec, String> {
     let m = v
         .and_then(Value::as_object)
         .ok_or("`source` must be a mapping with `bigquery`")?;
@@ -767,7 +784,7 @@ judge:
             Some(JudgeSpec::new(
                 "gemini-3.8-flash",
                 "p",
-                crate::spec::DEFAULT_JUDGE_LOCATION
+                crate::source::DEFAULT_JUDGE_LOCATION
             ))
         );
     }
@@ -1080,9 +1097,60 @@ judge:
     }
 
     #[test]
+    fn a_spec_without_a_source_is_external() {
+        let s = GuardSpec::from_yaml(&with("source: ")).unwrap();
+        assert_eq!(s.source, SourceSpec::External);
+        let s = GuardSpec::from_yaml(&with("source: null")).unwrap();
+        assert_eq!(s.source, SourceSpec::External);
+    }
+
+    #[test]
+    fn an_external_spec_needs_the_judge_project() {
+        let judged = "checks: [eval: { scorers: [llm_judge: be nice], max_decrease: 0.1 }]";
+        let yaml = with("source: ").replace(
+            "checks: [error_rate: { max_increase: 0.02 }]",
+            &format!("{judged}\njudge: {{ model: gemini-3.8-flash }}"),
+        );
+        assert_eq!(
+            printed(&yaml),
+            "monitor spec: guard spec: `judge.project` is required when the spec has no `source`"
+        );
+        let yaml = with("source: ").replace(
+            "checks: [error_rate: { max_increase: 0.02 }]",
+            &format!("{judged}\njudge: {{ model: gemini-3.8-flash, project: null }}"),
+        );
+        assert_eq!(
+            printed(&yaml),
+            "monitor spec: guard spec: `judge.project` is required when the spec has no `source`"
+        );
+        let yaml = with("source: ").replace(
+            "checks: [error_rate: { max_increase: 0.02 }]",
+            &format!("{judged}\njudge: {{ model: gemini-3.8-flash, project: judge-proj }}"),
+        );
+        let s = GuardSpec::from_yaml(&yaml).unwrap();
+        assert_eq!(
+            s.judge,
+            Some(JudgeSpec::new(
+                "gemini-3.8-flash",
+                "judge-proj",
+                crate::source::DEFAULT_JUDGE_LOCATION
+            ))
+        );
+    }
+
+    #[test]
+    fn a_bigquery_spec_still_takes_the_judge_project_from_the_source() {
+        let s = GuardSpec::from_yaml(&with(
+            "checks: [eval: { scorers: [llm_judge: be nice], max_decrease: 0.1 }]\n\
+             judge: { model: gemini-3.8-flash }",
+        ))
+        .unwrap();
+        assert_eq!(s.judge.unwrap().project, "p");
+    }
+
+    #[test]
     fn rejects_bad_sources() {
         for (source, detail) in [
-            ("", "`source` must be a mapping with `bigquery`"),
             ("{}", "`source` must be a mapping with `bigquery`"),
             (
                 "{ trace: {} }",
@@ -1337,7 +1405,8 @@ judge:
 
     #[test]
     fn the_example_spec_parses() {
-        let s = GuardSpec::from_yaml(include_str!("../examples/guard.yaml")).unwrap();
+        let s = GuardSpec::from_yaml(include_str!("../../gadk-eval-monitor/examples/guard.yaml"))
+            .unwrap();
         assert_eq!(s.name, "support-answer-guard");
         let kinds: Vec<&str> = s.checks.iter().map(Check::kind).collect();
         assert_eq!(
@@ -1361,7 +1430,8 @@ judge:
 
     #[test]
     fn the_example_spec_is_sequential() {
-        let s = GuardSpec::from_yaml(include_str!("../examples/guard.yaml")).unwrap();
+        let s = GuardSpec::from_yaml(include_str!("../../gadk-eval-monitor/examples/guard.yaml"))
+            .unwrap();
         assert!(s.sequential);
         assert_eq!(s.confidence, Some(0.95));
         assert_eq!(s.window, TimeDelta::days(30));

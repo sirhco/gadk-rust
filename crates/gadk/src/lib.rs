@@ -81,6 +81,11 @@ pub use gadk_eval as eval;
 #[cfg(feature = "gemini")]
 pub use gadk_gemini as gemini;
 pub use gadk_genai as genai;
+/// Rollout guards for prompt registries: compare a rollout with its label on calls, errors,
+/// feedback, cost, latency and eval scores from any `GuardSource`, then advance, abort or wait
+/// (feature `guard`, not on by default; re-export of `gadk-guard`).
+#[cfg(feature = "guard")]
+pub use gadk_guard as guard;
 /// The launcher: run an agent from the command line in console mode or behind a web server with the
 /// REST API, A2A, the ADK web UI and the Pub/Sub and Eventarc triggers, with the command lines,
 /// flags and output of ADK's launcher (feature `launcher`, not on by default; re-export of

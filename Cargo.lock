@@ -1281,6 +1281,7 @@ dependencies = [
  "gadk-eval",
  "gadk-gemini",
  "gadk-genai",
+ "gadk-guard",
  "gadk-httprr",
  "gadk-launcher",
  "gadk-mcp",
@@ -1799,6 +1800,7 @@ dependencies = [
  "gadk-eval",
  "gadk-gemini",
  "gadk-genai",
+ "gadk-guard",
  "gadk-httprr",
  "gadk-model",
  "gadk-platform",
@@ -1883,6 +1885,25 @@ dependencies = [
  "gadk-platform",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "gadk-guard"
+version = "0.5.59"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures",
+ "gadk-eval",
+ "gadk-genai",
+ "gadk-model",
+ "gadk-prompts",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]

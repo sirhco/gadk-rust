@@ -20,10 +20,10 @@ pub mod mapping;
 pub mod trace_mapping;
 
 use chrono::{DateTime, Utc};
-use gadk_eval::RunTranscript;
-use serde::{Deserialize, Serialize};
 
 use crate::error::MonitorError;
+
+pub use gadk_guard::run::ProductionRun;
 
 /// Which runs to list: those that started in `[from, to)`, optionally only those whose root agent
 /// is `agent`, at most `limit` of them.
@@ -39,59 +39,9 @@ pub struct TranscriptQuery {
     pub limit: usize,
 }
 
-/// One production run (an invocation) rebuilt as a transcript.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ProductionRun {
-    /// The invocation id.
-    pub invocation_id: String,
-    /// The session the invocation belongs to.
-    pub session_id: String,
-    /// The Cloud Trace trace id, when the run recorded one.
-    pub trace_id: Option<String>,
-    /// The root agent's name.
-    pub agent: String,
-    /// When the invocation started.
-    pub started_at: DateTime<Utc>,
-    /// The turns, tool calls and run error rebuilt from the logged events.
-    pub transcript: RunTranscript,
-    /// `false` when the logged content could not be fully rebuilt (see `notes`; notes about
-    /// `TOOL_COMPLETED` rows do not count); scorers that read text then report an error instead
-    /// of grading a partial transcript.
-    pub content_complete: bool,
-    /// `false` when a `TOOL_STARTING` row could not be rebuilt into a tool call (NULL, unexpected,
-    /// truncated or offloaded content, or logged before the first user message; see `notes`);
-    /// `tools` scorers then report an error instead of grading a partial call list.
-    pub tools_complete: bool,
-    /// Why the content is incomplete, one note per problem.
-    pub notes: Vec<String>,
-}
-
 /// A source of production runs.
 #[async_trait::async_trait]
 pub trait TranscriptSource: Send + Sync {
     /// The runs matching `q`, newest first (by `started_at`), at most `q.limit`.
     async fn list(&self, q: &TranscriptQuery) -> Result<Vec<ProductionRun>, MonitorError>;
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn production_run_round_trips_through_json() {
-        let run = ProductionRun {
-            invocation_id: "inv-1".into(),
-            session_id: "s-1".into(),
-            trace_id: None,
-            agent: "a".into(),
-            started_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
-            transcript: RunTranscript::default(),
-            content_complete: false,
-            tools_complete: true,
-            notes: vec!["no USER_MESSAGE_RECEIVED row".into()],
-        };
-        let back: ProductionRun =
-            serde_json::from_value(serde_json::to_value(&run).unwrap()).unwrap();
-        assert_eq!(back, run);
-    }
 }

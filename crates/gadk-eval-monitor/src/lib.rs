@@ -83,7 +83,6 @@
 mod alert;
 mod error;
 mod guard_sources;
-mod guard_stats;
 mod notify;
 #[cfg(test)]
 mod testutil;
@@ -98,21 +97,17 @@ pub mod experiment;
 pub mod experiment_spec;
 pub mod export;
 pub mod gcp;
-pub mod guard;
-pub mod guard_report;
-pub mod guard_source;
-pub mod guard_spec;
 pub mod judge;
 pub mod judge_rows;
 pub mod metrics;
 pub mod monitor;
 pub mod pairwise;
-pub mod prices;
 pub mod report;
 pub mod schedule;
 pub mod source;
 pub mod spec;
 pub mod store;
+pub use gadk_guard::{guard, guard_report, guard_source, guard_spec, prices};
 
 pub use alert_source::{AlertQuery, AlertSource, UsageGroup};
 pub use alert_spec::{AlertFilter, AlertMetric, AlertRule, AlertSpec};

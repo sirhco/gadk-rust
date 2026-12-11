@@ -33,10 +33,9 @@ use crate::guard_report::{
 use crate::guard_source::{GuardQuery, GuardSource};
 use crate::guard_spec::{Check, GuardSpec};
 use crate::guard_stats::bonferroni_z;
-use crate::monitor::{DEFAULT_CONCURRENCY, gemini_backend, score_runs};
 use crate::prices::PriceTable;
-use crate::report::Window;
-use crate::spec::DEFAULT_JUDGE_TIMEOUT;
+use crate::run::{DEFAULT_CONCURRENCY, Window, gemini_backend, score_runs};
+use crate::source::DEFAULT_JUDGE_TIMEOUT;
 
 use checks::{Sides, ZRule};
 
@@ -47,9 +46,9 @@ use checks::{Sides, ZRule};
 /// ```no_run
 /// # async fn demo(
 /// #     store: &dyn gadk_prompts::PromptStore,
-/// #     source: &dyn gadk_eval_monitor::GuardSource,
-/// # ) -> Result<(), gadk_eval_monitor::MonitorError> {
-/// use gadk_eval_monitor::{Guard, GuardSpec};
+/// #     source: &dyn gadk_guard::GuardSource,
+/// # ) -> Result<(), gadk_guard::MonitorError> {
+/// use gadk_guard::{Guard, GuardSpec};
 ///
 /// let spec = GuardSpec::load("guards/support.yaml")?;
 /// match Guard::new().run(&spec, store, source, None, None, None, false).await? {

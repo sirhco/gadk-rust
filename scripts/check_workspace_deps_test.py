@@ -478,17 +478,38 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-session -> gadk-memory creates a cycle" in e for e in errs), errs)
 
-    def test_eval_monitor_edges_are_exactly_agent_cloudtrace_decide_engine_eval_gemini_model_platform_prompts_prompts_cli(self):
+    def test_eval_monitor_edges_are_exactly_agent_cloudtrace_decide_engine_eval_gemini_guard_model_platform_prompts_prompts_cli(self):
         self.assertEqual(cwd.ALLOWED["gadk-eval-monitor"],
                          {"gadk-agent", "gadk-cloudtrace", "gadk-decide", "gadk-engine",
-                          "gadk-eval", "gadk-gemini", "gadk-model", "gadk-platform",
-                          "gadk-prompts", "gadk-prompts-cli"})
+                          "gadk-eval", "gadk-gemini", "gadk-guard", "gadk-model",
+                          "gadk-platform", "gadk-prompts", "gadk-prompts-cli"})
         # Only gadk-analytics (`cost_of` prices with its PriceTable) and the console (its Evals
         # pages) depend on it; the façade does not.
         self.assertEqual([c for c, deps in cwd.ALLOWED.items() if "gadk-eval-monitor" in deps],
                          ["gadk-analytics", "gadk-console"])
         # The `experiment` command builds LlmAgents, so it may depend on the engine.
         self.assertIn("gadk-eval-monitor", cwd.ENGINE_DEPENDENTS)
+
+    def test_guard_edges_are_exactly_eval_model_prompts(self):
+        self.assertEqual(cwd.ALLOWED["gadk-guard"], {"gadk-eval", "gadk-model", "gadk-prompts"})
+        self.assertNotIn("gadk-guard", cwd.ENGINE_DEPENDENTS)
+        self.edit("gadk-guard", "gadk-prompts = { workspace = true }\n", "")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk-guard -> gadk-prompts is missing" in e for e in errs), errs)
+
+    def test_guard_must_not_depend_on_gemini(self):
+        self.edit("gadk-guard", "[dependencies]\n", "[dependencies]\ngadk-gemini = { workspace = true }\n")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk-guard -> gadk-gemini is not allowed" in e for e in errs), errs)
+
+    def test_facade_depends_on_guard_optionally(self):
+        self.assertIn("gadk-guard", cwd.ALLOWED["gadk"])
+        self.assertIn(("gadk", "gadk-guard"), cwd.OPTIONAL)
+        self.assertEqual(sorted(c for c, deps in cwd.ALLOWED.items() if "gadk-guard" in deps),
+                         ["gadk", "gadk-eval-monitor"])
+        self.edit("gadk", "gadk-guard = { workspace = true, optional = true }", "gadk-guard = { workspace = true }")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk -> gadk-guard must be optional = true" in e for e in errs), errs)
 
     def test_console_may_depend_on_cloudtrace_eval_eval_monitor_and_bigquery(self):
         self.assertEqual(cwd.ALLOWED["gadk-console"],

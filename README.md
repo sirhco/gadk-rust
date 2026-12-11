@@ -91,6 +91,7 @@ The `gadk` crate re-exports the member crates as modules (`gadk::agent`, `gadk::
 | `openapi` | | OpenAPI toolset: one tool per operation of an OpenAPI 3.0 or 3.1 document (`gadk::openapi`) |
 | `agentanalytics` | | BigQuery Agent Analytics plugin (`gadk::agentanalytics`) |
 | `eval` | | Offline agent evaluation: eval sets, scorers, LLM judge (`gadk::eval`) |
+| `guard` | | Rollout guards over any `GuardSource` (`gadk::guard`, re-export of `gadk-guard`); not in `default` |
 | `prompts` | | Versioned prompt registry with labels (`gadk::prompts`) |
 | `prompts-firestore` | | The prompt registry's Firestore store (`gadk::prompts_firestore`) |
 
@@ -140,6 +141,7 @@ The `gadk` crate re-exports the member crates as modules (`gadk::agent`, `gadk::
 | [`gadk-console`](crates/gadk-console/README.md) | Local web console: traces from Cloud Trace (with their Cloud Logging entries) or BigQuery, the prompt registry, `gadk-eval-monitor` reports, usage and cost, scores and review, sessions and users, a read-only JSON API |
 | [`gadk-console-client`](crates/gadk-console-client/README.md) | Typed async client for the console's JSON API, generated from its OpenAPI document |
 | [`gadk-eval`](crates/gadk-eval/README.md) | Offline agent evaluation: YAML eval sets, simulated users, deterministic, tool-trajectory, LLM-judge, grounding and safety scorers, per-variant reports |
+| [`gadk-guard`](crates/gadk-guard/README.md) | Rollout guards for the prompt registry: compare a rollout with its label on calls, errors, feedback, cost, latency and eval scores from any `GuardSource`, then advance, abort or wait |
 | [`gadk-eval-monitor`](crates/gadk-eval-monitor/README.md) | Production eval monitors: grade logged runs from the BigQuery analytics table or Cloud Trace with gadk-eval scorers; the `gadk-eval` CLI |
 
 Binaries: `gadk` (the deploy CLI, [README](crates/gadk-cli/README.md)), `gadk-console` (the
