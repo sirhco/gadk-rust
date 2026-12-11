@@ -842,7 +842,7 @@ action: none
 | 1 | `abort` (applied or not) |
 | 3 | `wait` (including an `advance` held back by `min_step_age`) |
 | 4 | the label has no rollout: nothing to guard, no report stored |
-| 2 | the spec or price file is invalid, the spec sets `min_step_age` without `--out`, the prompt store fails or has no such prompt or label (the message names the prompt and label), the store changed since it was read, a query or the judge fails, the report cannot be stored, or a usage error. The report is printed before it is stored, so when storing fails after `--apply`, the decision printed is already written to the prompt store and stays written |
+| 2 | the spec or price file is invalid, the spec has no `source` (the command needs `source.bigquery`), the spec sets `min_step_age` without `--out`, the prompt store fails or has no such prompt or label (the message names the prompt and label), the store changed since it was read, a query or the judge fails, the report cannot be stored, or a usage error. The report is printed before it is stored, so when storing fails after `--apply`, the decision printed is already written to the prompt store and stays written |
 
 ### Running many guards
 

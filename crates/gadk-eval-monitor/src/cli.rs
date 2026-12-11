@@ -512,6 +512,11 @@ impl Backends for CloudBackends {
             SourceSpec::CloudTrace { project, .. } => {
                 Ok(Arc::new(CloudTraceTranscriptSource::new(project)?))
             }
+            SourceSpec::External => Err(MonitorError::Spec(
+                "the source is external: the gadk-eval command reads source.bigquery or \
+                 source.cloud_trace"
+                    .into(),
+            )),
             _ => Err(MonitorError::Spec(format!(
                 "unsupported source {}",
                 spec.describe()
@@ -579,6 +584,9 @@ impl Backends for CloudBackends {
             SourceSpec::CloudTrace { .. } => {
                 Err(MonitorError::Spec(WRITE_SCORES_NEEDS_BIGQUERY.into()))
             }
+            SourceSpec::External => Err(MonitorError::Spec(
+                "the source is external: --write-scores needs source.bigquery".into(),
+            )),
             _ => Err(MonitorError::Spec(format!(
                 "unsupported source {}",
                 spec.describe()
@@ -1632,6 +1640,15 @@ async fn run_one_guard(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> Result<GuardRun, MonitorError> {
+    // A spec without `source` needs a caller-supplied GuardSource, which the CLI cannot give;
+    // refused before the store opens, so a bad store URL cannot hide it.
+    if spec.source == SourceSpec::External {
+        return Err(MonitorError::Spec(
+            "guard spec: no `source`; the gadk-eval command needs `source.bigquery` (run a \
+             spec without a source from code with your own GuardSource)"
+                .into(),
+        ));
+    }
     let previous = match (&opts.out, spec.min_step_age) {
         (Some(out), Some(_)) => out.latest_applied_ramp(&spec.name).await?,
         _ => None,
@@ -2806,6 +2823,23 @@ mod tests {
         assert!(stdout.contains("monitor"), "{stdout}");
         assert_eq!(cli_run(&[], &fake).await.0, 2);
         assert_eq!(cli_run(&["bogus"], &fake).await.0, 2);
+    }
+
+    #[test]
+    fn cloud_backends_refuse_an_external_source() {
+        let err = CloudBackends.source(&SourceSpec::external()).err().unwrap();
+        assert!(
+            matches!(&err, MonitorError::Spec(m) if m.contains("external")),
+            "{err}"
+        );
+        let err = CloudBackends
+            .score_sink(&SourceSpec::external())
+            .err()
+            .unwrap();
+        assert!(
+            matches!(&err, MonitorError::Spec(m) if m.contains("external")),
+            "{err}"
+        );
     }
 
     #[test]
@@ -4731,6 +4765,72 @@ mod tests {
         }
 
         const ERROR_RATE: &str = "  - error_rate: { max_increase: 0.01 }\n";
+
+        /// What `guard` and `guards` print for a spec without `source`.
+        const NO_SOURCE: &str = "guard spec: no `source`; the gadk-eval command needs \
+                                 `source.bigquery` (run a spec without a source from code with \
+                                 your own GuardSource)";
+
+        /// Writes `file` in `dir`: guard `name` without `source`, in a store `open_store`
+        /// refuses (`s3://`), so only a check made before the store opens can report it.
+        fn sourceless_guard_file(dir: &Path, file: &str, name: &str) -> String {
+            let p = dir.join(file);
+            std::fs::write(
+                &p,
+                format!(
+                    "name: {name}\nstore: s3://bucket/prompts\nprompt: support\n\
+                     label: production\nwindow: 1h\nchecks:\n{ERROR_RATE}"
+                ),
+            )
+            .unwrap();
+            p.display().to_string()
+        }
+
+        #[tokio::test]
+        async fn guard_refuses_a_spec_without_a_source_before_opening_the_store() {
+            let dir = tempfile::tempdir().unwrap();
+            let spec = sourceless_guard_file(dir.path(), "g.yaml", "g");
+            let fake = healthy();
+            let (code, stdout, stderr) = cli_run(&["guard", &spec], &fake).await;
+            assert_eq!(code, 2, "{stdout}{stderr}");
+            assert!(
+                stderr.starts_with(&format!("gadk-eval: monitor spec: {NO_SOURCE}")),
+                "{stderr}"
+            );
+            assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+        }
+
+        #[tokio::test]
+        async fn guards_reports_a_spec_without_a_source_and_runs_the_rest() {
+            let dir = tempfile::tempdir().unwrap();
+            prompts(dir.path(), Some(10)).await;
+            let specs = dir.path().join("specs");
+            std::fs::create_dir(&specs).unwrap();
+            sourceless_guard_file(&specs, "a.yaml", "sourceless");
+            named_guard_file(
+                &specs,
+                "b.yaml",
+                "second",
+                &dir.path().join("prompts"),
+                ERROR_RATE,
+            );
+            let fake = healthy();
+            let (code, stdout, stderr) =
+                cli_run(&["guards", &specs.display().to_string()], &fake).await;
+            assert_eq!(code, 2, "{stdout}{stderr}");
+            assert!(
+                stdout.contains(&format!(
+                    "== sourceless ==\nerror: monitor spec: {NO_SOURCE}\n== second ==\nguard second: "
+                )),
+                "{stdout}"
+            );
+            assert!(
+                stdout.ends_with(
+                    "guards: 2 run — 1 advance, 0 abort, 0 wait, 0 no rollout, 1 errors\n"
+                ),
+                "{stdout}"
+            );
+        }
 
         #[tokio::test]
         async fn a_dry_run_advances_exits_0_and_writes_nothing() {
