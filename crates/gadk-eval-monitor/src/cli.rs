@@ -1744,6 +1744,13 @@ async fn guards(
         .cloned()
         .collect();
     let specs = load_specs(&sources, backends).await?;
+    if let Some(s) = specs.iter().find(|s| s.spec.source == SourceSpec::External) {
+        return Err(MonitorError::Spec(format!(
+            "guard spec {}: no `source`; the gadk-eval command needs `source.bigquery` (run a \
+             spec without a source from code with your own GuardSource)",
+            s.origin
+        )));
+    }
     let out_url = m.get_one::<String>("out");
     if out_url.is_none()
         && let Some(s) = specs.iter().find(|s| s.spec.min_step_age.is_some())
@@ -2829,7 +2836,8 @@ mod tests {
     fn cloud_backends_refuse_an_external_source() {
         let err = CloudBackends.source(&SourceSpec::external()).err().unwrap();
         assert!(
-            matches!(&err, MonitorError::Spec(m) if m.contains("external")),
+            matches!(&err, MonitorError::Spec(m) if m == "the source is external: the gadk-eval \
+                command reads source.bigquery or source.cloud_trace"),
             "{err}"
         );
         let err = CloudBackends
@@ -2837,7 +2845,8 @@ mod tests {
             .err()
             .unwrap();
         assert!(
-            matches!(&err, MonitorError::Spec(m) if m.contains("external")),
+            matches!(&err, MonitorError::Spec(m)
+                if m == "the source is external: --write-scores needs source.bigquery"),
             "{err}"
         );
     }
@@ -4801,12 +4810,12 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn guards_reports_a_spec_without_a_source_and_runs_the_rest() {
+        async fn guards_refuses_a_spec_without_a_source_before_running_any_guard() {
             let dir = tempfile::tempdir().unwrap();
-            prompts(dir.path(), Some(10)).await;
+            let store = prompts(dir.path(), Some(10)).await;
             let specs = dir.path().join("specs");
             std::fs::create_dir(&specs).unwrap();
-            sourceless_guard_file(&specs, "a.yaml", "sourceless");
+            let sourceless = sourceless_guard_file(&specs, "a.yaml", "sourceless");
             named_guard_file(
                 &specs,
                 "b.yaml",
@@ -4816,20 +4825,20 @@ mod tests {
             );
             let fake = healthy();
             let (code, stdout, stderr) =
-                cli_run(&["guards", &specs.display().to_string()], &fake).await;
+                cli_run(&["guards", &specs.display().to_string(), "--apply"], &fake).await;
             assert_eq!(code, 2, "{stdout}{stderr}");
             assert!(
-                stdout.contains(&format!(
-                    "== sourceless ==\nerror: monitor spec: {NO_SOURCE}\n== second ==\nguard second: "
+                stderr.contains(&format!(
+                    "gadk-eval: monitor spec: guard spec {sourceless}: no `source`; the gadk-eval \
+                     command needs `source.bigquery` (run a spec without a source from code with \
+                     your own GuardSource)"
                 )),
-                "{stdout}"
+                "{stderr}"
             );
-            assert!(
-                stdout.ends_with(
-                    "guards: 2 run — 1 advance, 0 abort, 0 wait, 0 no rollout, 1 errors\n"
-                ),
-                "{stdout}"
-            );
+            assert!(!stdout.contains("== second =="), "{stdout}");
+            assert!(!stdout.contains("guard second:"), "{stdout}");
+            assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+            assert_eq!(state(&store).await, (Some(1), Rollout::new(2, 10).ok()));
         }
 
         #[tokio::test]

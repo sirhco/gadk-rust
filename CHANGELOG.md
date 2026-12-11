@@ -49,7 +49,7 @@ the public API.
   and `DEFAULT_CONCURRENCY` moved to `gadk-guard` and are re-exported at their old paths, as the
   same types. No public path changed.
 - `gadk-eval-monitor`: `gadk-eval guard` and `guards` refuse a spec without `source` with
-  exit 2, before opening the prompt store.
+  exit 2, before opening the prompt store; `guards` refuses it before running any guard.
 
 ## [0.5.58] - 2026-12-10
 

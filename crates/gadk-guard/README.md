@@ -18,7 +18,8 @@ the prompt store with a compare-and-set.
 `gadk-guard` depends on `gadk-prompts`, `gadk-eval` and `gadk-model` only. It needs no BigQuery,
 Cloud Trace, Gemini client or Cloud Storage. `gadk-eval-monitor` re-exports everything here at
 its old paths and adds `BigQueryGuardSource` and the `gadk-eval guard` / `guards` commands. The
-`gadk` facade re-exports it as `gadk::guard` with feature `guard`.
+`gadk` facade re-exports it as `gadk::guard` with feature `guard`. Its `#[doc(hidden)]` items are
+for `gadk-eval-monitor` only, which pins this crate's exact version.
 
 ## Guarding with your own data
 

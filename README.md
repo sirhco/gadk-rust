@@ -91,6 +91,7 @@ The `gadk` crate re-exports the member crates as modules (`gadk::agent`, `gadk::
 | `openapi` | | OpenAPI toolset: one tool per operation of an OpenAPI 3.0 or 3.1 document (`gadk::openapi`) |
 | `agentanalytics` | | BigQuery Agent Analytics plugin (`gadk::agentanalytics`) |
 | `eval` | | Offline agent evaluation: eval sets, scorers, LLM judge (`gadk::eval`) |
+| `guard` | | Rollout guards over any `GuardSource` (`gadk::guard`, re-export of `gadk-guard`); not in `default` |
 | `prompts` | | Versioned prompt registry with labels (`gadk::prompts`) |
 | `prompts-firestore` | | The prompt registry's Firestore store (`gadk::prompts_firestore`) |
 

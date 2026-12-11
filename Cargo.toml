@@ -91,7 +91,8 @@ gadk-firestore = { path = "crates/gadk-firestore", version = "0.5.58" }
 gadk-prompts-firestore = { path = "crates/gadk-prompts-firestore", version = "0.5.58" }
 gadk-prompts-cli = { path = "crates/gadk-prompts-cli", version = "0.5.58" }
 gadk-eval = { path = "crates/gadk-eval", version = "0.5.58" }
-gadk-guard = { path = "crates/gadk-guard", version = "0.5.58" }
+# Exact: gadk-eval-monitor uses gadk-guard's #[doc(hidden)] helpers, so they publish together.
+gadk-guard = { path = "crates/gadk-guard", version = "=0.5.58" }
 gadk-eval-monitor = { path = "crates/gadk-eval-monitor", version = "0.5.58" }
 gadk-cloudtrace = { path = "crates/gadk-cloudtrace", version = "0.5.58" }
 gadk-bigquery = { path = "crates/gadk-bigquery", version = "0.5.58" }

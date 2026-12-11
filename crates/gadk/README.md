@@ -87,6 +87,7 @@ Always present: `agent`, `artifact`, `auth`, `compaction`, `engine`, `genai`, `m
 | `bigquery` | | BigQuery toolset: list datasets and tables, read metadata, run SQL (`gadk::bigquery`) |
 | `openapi` | | OpenAPI toolset: one tool per operation of an OpenAPI 3.0 or 3.1 document (`gadk::openapi`) |
 | `eval` | | Offline agent evaluation: eval sets, scorers, LLM judge (`gadk::eval`) |
+| `guard` | | Rollout guards over any `GuardSource` (`gadk::guard`, re-export of `gadk-guard`); not in `default` |
 
 For PostgreSQL sessions, also enable the `postgres` feature of `gadk-session-database` in your
 own manifest; `database` alone gives sqlite.

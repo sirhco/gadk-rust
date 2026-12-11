@@ -16,9 +16,8 @@
 //!
 //! ```yaml
 //! name: support-answer-guard        # [A-Za-z0-9_-]{1,64}; names the reports
-//! source:                           # BigQuery only
+//! source:                           # optional; the gadk-eval CLI needs bigquery
 //!   bigquery: { project: my-proj, dataset: agent_analytics, table: agent_events }
-//!   # omit `source` to pass your own GuardSource to Guard::run (the gadk-eval CLI needs bigquery)
 //! store: firestore://my-proj/prompts  # the prompt store holding the rollout
 //! prompt: support/answer            # the prompt name
 //! label: production                 # the label whose rollout is guarded

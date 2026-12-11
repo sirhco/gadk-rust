@@ -874,6 +874,8 @@ failure exits 2 with nothing run or written:
   (`guard spec <source>: invalid bucket`);
 - a spec is invalid (`guard spec <origin>: <detail>`, where `<origin>` is the file path or
   `gs://` URL);
+- a spec has no `source` (``guard spec <origin>: no `source`; the gadk-eval command needs
+  `source.bigquery` …``); run such a spec from code with your own `GuardSource`;
 - there are more than 200 specs;
 - two specs share a `name` (`guards: duplicate guard name <name> in <origin1> and <origin2>`);
 - a spec sets `min_step_age` without `--out`;
