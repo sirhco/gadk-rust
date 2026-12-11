@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.59] - 2026-12-11
+
 ### Added
 
 - `gadk-eval`: `DecideJudge` (new feature `decide`) grades the `llm_judge`, `reference`,
@@ -1720,7 +1722,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.58...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.59...HEAD
+[0.5.59]: https://github.com/sirhco/gadk-rust/compare/v0.5.58...v0.5.59
 [0.5.58]: https://github.com/sirhco/gadk-rust/compare/v0.5.57...v0.5.58
 [0.5.57]: https://github.com/sirhco/gadk-rust/compare/v0.5.56...v0.5.57
 [0.5.56]: https://github.com/sirhco/gadk-rust/compare/v0.5.55...v0.5.56
