@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.60] - 2026-12-11
+
 ### Added
 
 - `gadk-guard`: a new crate holding the rollout guard (`Guard`, `GuardSpec`, `GuardSource`,
@@ -1762,7 +1764,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.59...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.60...HEAD
+[0.5.60]: https://github.com/sirhco/gadk-rust/compare/v0.5.59...v0.5.60
 [0.5.59]: https://github.com/sirhco/gadk-rust/compare/v0.5.58...v0.5.59
 [0.5.58]: https://github.com/sirhco/gadk-rust/compare/v0.5.57...v0.5.58
 [0.5.57]: https://github.com/sirhco/gadk-rust/compare/v0.5.56...v0.5.57
