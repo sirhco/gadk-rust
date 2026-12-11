@@ -46,6 +46,9 @@ pub enum SourceSpec {
         /// The Google Cloud project the traces are in (`[A-Za-z0-9_-]+`).
         project: String,
     },
+    /// Calls and feedback come from a `GuardSource` the caller passes to `Guard::run`; set when
+    /// a guard spec has no `source`. Only guard specs parse to it.
+    External,
 }
 
 impl SourceSpec {
@@ -58,8 +61,13 @@ impl SourceSpec {
         }
     }
 
-    /// A short description for reports: `bigquery:<project>.<dataset>.<table>` or
-    /// `cloud_trace:<project>`.
+    /// The source of a guard spec without `source`: the caller's own `GuardSource`.
+    pub fn external() -> Self {
+        SourceSpec::External
+    }
+
+    /// A short description for reports: `bigquery:<project>.<dataset>.<table>`,
+    /// `cloud_trace:<project>` or `external`.
     pub fn describe(&self) -> String {
         match self {
             SourceSpec::BigQuery {
@@ -68,13 +76,16 @@ impl SourceSpec {
                 table,
             } => format!("bigquery:{project}.{dataset}.{table}"),
             SourceSpec::CloudTrace { project } => format!("cloud_trace:{project}"),
+            SourceSpec::External => "external".to_owned(),
         }
     }
 
-    /// The Google Cloud project of the source.
+    /// The Google Cloud project of the source; `""` for [`SourceSpec::External`], which has
+    /// none.
     pub fn project(&self) -> &str {
         match self {
             SourceSpec::BigQuery { project, .. } | SourceSpec::CloudTrace { project } => project,
+            SourceSpec::External => "",
         }
     }
 }
@@ -434,5 +445,18 @@ fn parse_timeout(s: &str) -> Option<Duration> {
         's' => Some(Duration::from_secs(n)),
         'm' => n.checked_mul(60).map(Duration::from_secs),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_describes_itself_and_has_no_project() {
+        let s = SourceSpec::external();
+        assert_eq!(s, SourceSpec::External);
+        assert_eq!(s.describe(), "external");
+        assert_eq!(s.project(), "");
     }
 }

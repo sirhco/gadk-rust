@@ -18,6 +18,7 @@
 //! name: support-answer-guard        # [A-Za-z0-9_-]{1,64}; names the reports
 //! source:                           # BigQuery only
 //!   bigquery: { project: my-proj, dataset: agent_analytics, table: agent_events }
+//!   # omit `source` to pass your own GuardSource to Guard::run (the gadk-eval CLI needs bigquery)
 //! store: firestore://my-proj/prompts  # the prompt store holding the rollout
 //! prompt: support/answer            # the prompt name
 //! label: production                 # the label whose rollout is guarded
@@ -90,7 +91,9 @@ const CHECK_KINDS: [&str; 5] = [
 pub struct GuardSpec {
     /// The guard's name (`[A-Za-z0-9_-]{1,64}`); reports are named after it.
     pub name: String,
-    /// Where the calls and feedback come from (always [`SourceSpec::BigQuery`]).
+    /// Where the calls and feedback come from: [`SourceSpec::BigQuery`], or
+    /// [`SourceSpec::External`] when the spec has no `source` (the caller passes its own
+    /// [`GuardSource`](crate::GuardSource)).
     pub source: SourceSpec,
     /// The prompt-store URL (`file://<dir>` or `firestore://<project>/<database>[/<root>]`).
     pub store: String,
@@ -273,7 +276,12 @@ fn parse(doc: &Value) -> Result<GuardSpec, String> {
         is_monitor_name,
         "`name` must match [A-Za-z0-9_-]{1,64}",
     )?;
-    let source = parse_source(top.get("source"), "guards")?;
+    // No `source`: the caller passes its own GuardSource to `Guard::run`. The shared
+    // `parse_source` still refuses a missing source, because alert specs need one.
+    let source = match top.get("source") {
+        None | Some(Value::Null) => SourceSpec::External,
+        v => parse_source(v, "guards")?,
+    };
     let store = required(
         top,
         "store",
@@ -360,12 +368,20 @@ fn parse(doc: &Value) -> Result<GuardSpec, String> {
                     .into(),
             );
         }
-        (Some(v), true) => Some(parse_judge(
-            v,
-            "judge",
-            spec.source.project(),
-            crate::source::DEFAULT_JUDGE_LOCATION,
-        )?),
+        (Some(v), true) => {
+            let no_project = v
+                .as_object()
+                .is_some_and(|m| m.get("project").is_none_or(Value::is_null));
+            if spec.source == SourceSpec::External && no_project {
+                return Err("`judge.project` is required when the spec has no `source`".into());
+            }
+            Some(parse_judge(
+                v,
+                "judge",
+                spec.source.project(),
+                crate::source::DEFAULT_JUDGE_LOCATION,
+            )?)
+        }
     };
     Ok(spec)
 }
@@ -1082,9 +1098,60 @@ judge:
     }
 
     #[test]
+    fn a_spec_without_a_source_is_external() {
+        let s = GuardSpec::from_yaml(&with("source: ")).unwrap();
+        assert_eq!(s.source, SourceSpec::External);
+        let s = GuardSpec::from_yaml(&with("source: null")).unwrap();
+        assert_eq!(s.source, SourceSpec::External);
+    }
+
+    #[test]
+    fn an_external_spec_needs_the_judge_project() {
+        let judged = "checks: [eval: { scorers: [llm_judge: be nice], max_decrease: 0.1 }]";
+        let yaml = with("source: ").replace(
+            "checks: [error_rate: { max_increase: 0.02 }]",
+            &format!("{judged}\njudge: {{ model: gemini-3.8-flash }}"),
+        );
+        assert_eq!(
+            printed(&yaml),
+            "monitor spec: guard spec: `judge.project` is required when the spec has no `source`"
+        );
+        let yaml = with("source: ").replace(
+            "checks: [error_rate: { max_increase: 0.02 }]",
+            &format!("{judged}\njudge: {{ model: gemini-3.8-flash, project: null }}"),
+        );
+        assert_eq!(
+            printed(&yaml),
+            "monitor spec: guard spec: `judge.project` is required when the spec has no `source`"
+        );
+        let yaml = with("source: ").replace(
+            "checks: [error_rate: { max_increase: 0.02 }]",
+            &format!("{judged}\njudge: {{ model: gemini-3.8-flash, project: judge-proj }}"),
+        );
+        let s = GuardSpec::from_yaml(&yaml).unwrap();
+        assert_eq!(
+            s.judge,
+            Some(JudgeSpec::new(
+                "gemini-3.8-flash",
+                "judge-proj",
+                crate::source::DEFAULT_JUDGE_LOCATION
+            ))
+        );
+    }
+
+    #[test]
+    fn a_bigquery_spec_still_takes_the_judge_project_from_the_source() {
+        let s = GuardSpec::from_yaml(&with(
+            "checks: [eval: { scorers: [llm_judge: be nice], max_decrease: 0.1 }]\n\
+             judge: { model: gemini-3.8-flash }",
+        ))
+        .unwrap();
+        assert_eq!(s.judge.unwrap().project, "p");
+    }
+
+    #[test]
     fn rejects_bad_sources() {
         for (source, detail) in [
-            ("", "`source` must be a mapping with `bigquery`"),
             ("{}", "`source` must be a mapping with `bigquery`"),
             (
                 "{ trace: {} }",

@@ -523,6 +523,17 @@ rules:
     }
 
     #[test]
+    fn a_missing_or_null_source_is_still_refused() {
+        for line in ["source: ", "source: null"] {
+            assert_eq!(
+                printed(&with(line)),
+                "monitor spec: alert spec: `source` must be a mapping with `bigquery`",
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
     fn rejects_bad_sources() {
         for (source, detail) in [
             ("", "`source` must be a mapping with `bigquery`"),
