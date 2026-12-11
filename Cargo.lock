@@ -1281,6 +1281,7 @@ dependencies = [
  "gadk-eval",
  "gadk-gemini",
  "gadk-genai",
+ "gadk-guard",
  "gadk-httprr",
  "gadk-launcher",
  "gadk-mcp",

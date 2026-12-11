@@ -502,6 +502,15 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-guard -> gadk-gemini is not allowed" in e for e in errs), errs)
 
+    def test_facade_depends_on_guard_optionally(self):
+        self.assertIn("gadk-guard", cwd.ALLOWED["gadk"])
+        self.assertIn(("gadk", "gadk-guard"), cwd.OPTIONAL)
+        self.assertEqual(sorted(c for c, deps in cwd.ALLOWED.items() if "gadk-guard" in deps),
+                         ["gadk", "gadk-eval-monitor"])
+        self.edit("gadk", "gadk-guard = { workspace = true, optional = true }", "gadk-guard = { workspace = true }")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk -> gadk-guard must be optional = true" in e for e in errs), errs)
+
     def test_console_may_depend_on_cloudtrace_eval_eval_monitor_and_bigquery(self):
         self.assertEqual(cwd.ALLOWED["gadk-console"],
                          {"gadk-cloudtrace", "gadk-model", "gadk-prompts", "gadk-prompts-cli",

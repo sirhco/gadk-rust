@@ -43,6 +43,8 @@ prompts = ["dep:gadk-prompts"]
 prompts-firestore = ["prompts", "dep:gadk-prompts-firestore"]
 # Offline agent evaluation: eval sets, scorers and an LLM judge (gadk-eval); not in `default`.
 eval = ["dep:gadk-eval"]
+# Rollout guards over any calls/feedback source (gadk-guard); not in `default`.
+guard = ["dep:gadk-guard"]
 # Sessions and memory in a Vertex AI Agent Engine (gadk-vertexai); not in `default`.
 vertexai = ["dep:gadk-vertexai"]
 # The ADK REST API server with inbound authn/authz (gadk-server); not in `default`.
@@ -89,6 +91,7 @@ gadk-artifact-gcs = { workspace = true, optional = true }
 gadk-memory = { workspace = true }
 gadk-memory-bigquery = { workspace = true, optional = true }
 gadk-decide = { workspace = true, optional = true }
+gadk-guard = { workspace = true, optional = true }
 gadk-agent = { workspace = true }
 gadk-engine = { workspace = true }
 gadk-tools = { workspace = true }
@@ -353,6 +356,10 @@ required-features = ["prompts-firestore"]
 [[test]]
 name = "eval_facade"
 required-features = ["eval"]
+
+[[test]]
+name = "guard_facade"
+required-features = ["guard"]
 
 [[test]]
 name = "session_rewind_live"
