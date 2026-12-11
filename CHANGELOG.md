@@ -32,6 +32,24 @@ the public API.
   the review-mode Judge table has a P(pass) column. `gadk-console-client`'s `ScoreRow` has
   `p_pass: Option<f64>`.
 - `gadk`: with `eval` on, the `decide` feature also exposes `gadk::eval::DecideJudge`.
+- `gadk-guard`: a new crate holding the rollout guard (`Guard`, `GuardSpec`, `GuardSource`,
+  `GuardReport`, `PriceTable` and the spec and run types they use), with normal gadk
+  dependencies on only `gadk-prompts`, `gadk-eval` and `gadk-model`.
+- `gadk-guard`: `SourceSpec::External` (`SourceSpec::external()`, described as `external`,
+  `project()` `""`). A guard spec without `source` (or `source: null`) parses to it and runs
+  with the `GuardSource` the caller passes to `Guard::run`; its `judge` block must set
+  `project`.
+- `gadk`: feature `guard` re-exports `gadk-guard` as `gadk::guard` (not in `default`).
+
+### Changed
+
+- `gadk-eval-monitor`: the guard modules (`guard`, `guard_report`, `guard_source`,
+  `guard_spec`, `prices`), `MonitorError`, `SourceSpec`, `JudgeSpec`, `JudgeBackup`,
+  `DEFAULT_JUDGE_TIMEOUT`, `DEFAULT_JUDGE_LOCATION`, `ProductionRun`, `MonitoredRun`, `Window`
+  and `DEFAULT_CONCURRENCY` moved to `gadk-guard` and are re-exported at their old paths, as the
+  same types. No public path changed.
+- `gadk-eval-monitor`: `gadk-eval guard` and `guards` refuse a spec without `source` with
+  exit 2, before opening the prompt store.
 
 ## [0.5.58] - 2026-12-10
 

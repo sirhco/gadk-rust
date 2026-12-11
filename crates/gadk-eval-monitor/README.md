@@ -681,6 +681,12 @@ rate, feedback scores, eval scorers, cost per call and p95 latency — and decid
 advance the rollout (the next ramp step, or promote R), abort it, or wait for more data. Run on a
 schedule with `--apply`, it turns a manual canary into a guarded, ramped one.
 
+The guard itself (specs, checks, verdicts, `GuardSource`, price tables) lives in
+[`gadk-guard`](../gadk-guard/README.md), which depends only on `gadk-prompts`, `gadk-eval` and
+`gadk-model`; this crate re-exports it at the same paths (`gadk_eval_monitor::Guard`,
+`gadk_eval_monitor::guard_spec::…`, …) and adds `BigQueryGuardSource` and the commands below. A
+guard spec without `source` runs only from code with your own `GuardSource`.
+
 ```sh
 # Dry run: print what it would do, write nothing.
 gadk-eval guard guards/support.yaml --prices prices.yaml
