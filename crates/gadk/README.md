@@ -74,7 +74,7 @@ Always present: `agent`, `artifact`, `auth`, `compaction`, `engine`, `genai`, `m
 | `gcs` | | Artifacts in Google Cloud Storage (`gadk::artifact_gcs`) |
 | `vertexai` | | Sessions and memory in Vertex AI Agent Engine, and a code-execution sandbox tool (`gadk::vertexai`) |
 | `memory-bigquery` | | Long-term memory in BigQuery, searched with embeddings and `VECTOR_SEARCH` (`gadk::memory_bigquery`) |
-| `decide` | | Typed decisions with probabilities: yes/no, choice and score questions answered by sampling Gemini (`gadk::decide`) |
+| `decide` | | Typed decisions with probabilities: yes/no, choice and score questions answered by sampling Gemini (`gadk::decide`); with `eval`, also the `gadk::eval::DecideJudge` judge backend |
 | `prompts` | | Versioned, labelled prompt registry (`gadk::prompts`) |
 | `prompts-firestore` | | The prompt registry's Firestore store (`gadk::prompts_firestore`); enables `prompts` |
 | `server` | | ADK REST API server with authn/authz (`gadk::server`) |

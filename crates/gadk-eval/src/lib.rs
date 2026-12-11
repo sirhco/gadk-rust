@@ -21,6 +21,9 @@
 //! (rubric, reference answer, grounding and safety scorers), returning an [`EvalReport`]. The
 //! judge is any gadk model asked with a fixed prompt ([`GeminiJudge`]) or any [`JudgeBackend`];
 //! [`Evaluator::run_measured`] also returns each run's duration and tokens ([`RunMetrics`]).
+//!
+//! With the `decide` feature, `DecideJudge` grades the judge scorers with typed decisions from
+//! `gadk-decide` and reports each score's pass probability ([`ScoreResult::p_pass`]).
 
 mod error;
 mod evaluator;
@@ -41,6 +44,8 @@ pub use metrics::{MeasuredReport, RunMetrics, TokenCounts};
 pub use report::{CaseRun, EvalReport, VariantReport, judge_model_counts, judge_models_line};
 pub use result::{Outcome, RunTranscript, ScoreResult, SimulationEnd, ToolCall, TurnRecord};
 pub use score::backend::{JudgeBackend, JudgeKind, JudgeOutcome, JudgeRequest, JudgedOutcome};
+#[cfg(feature = "decide")]
+pub use score::decide::{DecideJudge, DecideJudgeError};
 pub use score::judge::{
     GeminiJudge, judge_prompt, parse_judge_reply, render_conversation, render_sources,
 };

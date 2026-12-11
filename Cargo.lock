@@ -1765,6 +1765,7 @@ version = "0.5.58"
 dependencies = [
  "futures",
  "gadk-agent",
+ "gadk-decide",
  "gadk-engine",
  "gadk-gemini",
  "gadk-genai",

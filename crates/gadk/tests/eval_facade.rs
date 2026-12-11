@@ -25,3 +25,34 @@ fn facade_exposes_eval() {
     assert_eq!(set.cases[0].expect[0].kind(), "contains");
     assert_eq!(gadk::eval::Variant::new("v").name(), "v");
 }
+
+#[cfg(feature = "decide")]
+#[test]
+fn facade_exposes_the_decide_judge_with_eval_and_decide() {
+    use std::sync::Arc;
+
+    use futures::future::BoxFuture;
+    use gadk::decide::{DecideError, DecisionBackend, DecisionRequest, DecisionResponse};
+    use gadk::eval::{DecideJudge, JudgeBackend};
+
+    struct Unused;
+
+    impl DecisionBackend for Unused {
+        fn decide<'a>(
+            &'a self,
+            _req: &'a DecisionRequest,
+        ) -> BoxFuture<'a, Result<DecisionResponse, DecideError>> {
+            Box::pin(async { Err(DecideError::Invalid("unused".into())) })
+        }
+    }
+
+    let judge = DecideJudge::new(Arc::new(Unused)).with_model("gemini-3.8-flash@us");
+    let _: &dyn JudgeBackend = &judge;
+    assert_eq!(
+        DecideJudge::new(Arc::new(Unused))
+            .with_pass_threshold(0.0)
+            .unwrap_err()
+            .to_string(),
+        "pass threshold must be in (0, 1], got 0"
+    );
+}

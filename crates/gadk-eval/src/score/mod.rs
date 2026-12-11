@@ -17,6 +17,8 @@
 
 pub(crate) mod backend;
 pub(crate) mod check;
+#[cfg(feature = "decide")]
+pub(crate) mod decide;
 pub(crate) mod judge;
 pub(crate) mod tools;
 

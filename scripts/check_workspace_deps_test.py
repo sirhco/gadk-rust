@@ -672,13 +672,24 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-decide -> gadk-gemini is missing" in e for e in errs), errs)
 
-    def test_only_the_facade_depends_on_decide_and_optionally(self):
-        self.assertEqual([c for c, deps in cwd.ALLOWED.items() if "gadk-decide" in deps], ["gadk"])
+    def test_the_facade_and_eval_depend_on_decide_optionally(self):
+        self.assertEqual(sorted(c for c, deps in cwd.ALLOWED.items() if "gadk-decide" in deps),
+                         ["gadk", "gadk-eval"])
         self.assertIn(("gadk", "gadk-decide"), cwd.OPTIONAL)
         self.edit("gadk", "gadk-decide = { workspace = true, optional = true }",
                   "gadk-decide = { workspace = true }")
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk -> gadk-decide must be optional = true" in e for e in errs), errs)
+
+    def test_eval_edges_are_its_stack_plus_optional_decide(self):
+        self.assertEqual(cwd.ALLOWED["gadk-eval"],
+                         {"gadk-agent", "gadk-decide", "gadk-engine", "gadk-genai", "gadk-model",
+                          "gadk-platform", "gadk-prompts", "gadk-session"})
+        self.assertIn(("gadk-eval", "gadk-decide"), cwd.OPTIONAL)
+        self.edit("gadk-eval", "gadk-decide = { workspace = true, optional = true }",
+                  "gadk-decide = { workspace = true }")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk-eval -> gadk-decide must be optional = true" in e for e in errs), errs)
 
     def test_decide_may_only_dev_depend_on_engine(self):
         self.edit("gadk-decide", "[dependencies]\n", "[dependencies]\ngadk-engine = { workspace = true }\n")
