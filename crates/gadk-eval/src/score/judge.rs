@@ -874,6 +874,7 @@ mod tests {
                 "{want}: {judged:?}"
             );
             assert_eq!(judged.model.as_deref(), Some(want));
+            assert_eq!(judged.p_pass, None, "{want}");
         }
     }
 

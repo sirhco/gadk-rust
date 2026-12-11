@@ -301,6 +301,55 @@ mod tests {
         assert!(judge.seen.lock().unwrap().is_empty());
     }
 
+    /// Reports `0` with model `m@us` and P(pass) 0.9.
+    struct WithPPass(JudgeOutcome);
+
+    impl JudgeBackend for WithPPass {
+        fn grade<'a>(&'a self, _req: &'a JudgeRequest) -> BoxFuture<'a, JudgeOutcome> {
+            let outcome = self.0.clone();
+            Box::pin(async move { outcome })
+        }
+
+        fn grade_with_model<'a>(&'a self, _req: &'a JudgeRequest) -> BoxFuture<'a, JudgedOutcome> {
+            let outcome = self.0.clone();
+            Box::pin(async move {
+                JudgedOutcome::new(outcome, Some("m@us".into())).with_p_pass(Some(0.9))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_verdict_keeps_p_pass_and_an_error_drops_it() {
+        let scorers = [scorer(
+            serde_json::json!({"llm_judge": {"rubric": "r", "min_score": 3}}),
+        )];
+        let t = transcript();
+        let got = score_transcript_with(&WithPPass(verdict(true, 2)), &scorers, &t).await;
+        assert_eq!(
+            (got[0].outcome, got[0].p_pass, got[0].judge_model.as_deref()),
+            (Outcome::Fail, Some(0.9), Some("m@us"))
+        );
+        let got =
+            score_transcript_with(&WithPPass(JudgeOutcome::Error("x".into())), &scorers, &t).await;
+        assert_eq!(
+            (got[0].outcome, got[0].p_pass, got[0].judge_model.as_deref()),
+            (Outcome::Error, None, Some("m@us"))
+        );
+        // The default `grade_with_model` reports no P(pass).
+        let got = score_transcript_with(&Scripted::new(vec![verdict(true, 5)]), &scorers, &t).await;
+        assert_eq!(got[0].p_pass, None);
+    }
+
+    #[test]
+    fn a_judged_outcome_has_no_p_pass_until_set() {
+        let j = JudgedOutcome::new(verdict(true, 5), None);
+        assert_eq!(j.p_pass, None);
+        let set = j.clone().with_p_pass(Some(0.25));
+        assert_eq!(set.p_pass, Some(0.25));
+        assert_eq!(set, j.clone().with_p_pass(Some(0.25)));
+        assert_ne!(set, j);
+    }
+
     fn simulated_case(require_finished: bool) -> EvalCase {
         EvalCase {
             id: "s".into(),
