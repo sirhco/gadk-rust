@@ -273,10 +273,14 @@ pub struct ScoreRow {
     /// The judge model (`model@location`) of a judge score, from `attributes.judge_model` (empty
     /// when the row has none).
     pub judge_model: String,
+    /// P(pass) of a decide judge score, from `attributes.p_pass`; `None` when the row has none
+    /// or the value is not a finite number. Left out of JSON when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub p_pass: Option<f64>,
 }
 
 impl ScoreRow {
-    /// A score row with every field given and no judge model.
+    /// A score row with every field given and no judge model or P(pass).
     pub fn new(
         timestamp: DateTime<Utc>,
         source: String,
@@ -295,6 +299,7 @@ impl ScoreRow {
             value,
             comment,
             judge_model: String::new(),
+            p_pass: None,
         }
     }
 
@@ -302,6 +307,13 @@ impl ScoreRow {
     #[must_use]
     pub fn with_judge_model(mut self, model: impl Into<String>) -> Self {
         self.judge_model = model.into();
+        self
+    }
+
+    /// This row with [`p_pass`](Self::p_pass) set to the given probability.
+    #[must_use]
+    pub fn with_p_pass(mut self, p_pass: Option<f64>) -> Self {
+        self.p_pass = p_pass;
         self
     }
 }
@@ -356,6 +368,10 @@ fn score_row(row: &Map<String, Value>) -> Result<ScoreRow, SourceError> {
         value: text(row, "value").unwrap_or_default(),
         comment: text(row, "comment").unwrap_or_default(),
         judge_model: text(row, "judge_model").unwrap_or_default(),
+        p_pass: row
+            .get("p_pass")
+            .and_then(Value::as_f64)
+            .filter(|p| p.is_finite()),
     })
 }
 
@@ -484,7 +500,8 @@ fn trace_scores_sql(table: &str) -> String {
   JSON_VALUE(attributes, '$.author') AS author, JSON_VALUE(content, '$.name') AS name,
   JSON_VALUE(content, '$.data_type') AS data_type, JSON_VALUE(content, '$.value') AS value,
   JSON_VALUE(content, '$.comment') AS comment,
-  JSON_VALUE(attributes, '$.judge_model') AS judge_model
+  JSON_VALUE(attributes, '$.judge_model') AS judge_model,
+  SAFE_CAST(JSON_VALUE(attributes, '$.p_pass') AS FLOAT64) AS p_pass
 FROM {table}
 WHERE event_type = 'FEEDBACK'
   AND timestamp >= TIMESTAMP_SUB(@start, INTERVAL 1 DAY)
@@ -520,8 +537,8 @@ mod tests {
         ("comment", "STRING"),
     ];
 
-    /// [`SCORE_FIELDS`] with the judge model column.
-    const MODEL_SCORE_FIELDS: [(&str, &str); 8] = [
+    /// [`SCORE_FIELDS`] with the judge model and P(pass) columns.
+    const MODEL_SCORE_FIELDS: [(&str, &str); 9] = [
         ("timestamp", "TIMESTAMP"),
         ("source", "STRING"),
         ("author", "STRING"),
@@ -530,6 +547,7 @@ mod tests {
         ("value", "STRING"),
         ("comment", "STRING"),
         ("judge_model", "STRING"),
+        ("p_pass", "FLOAT64"),
     ];
 
     const ROOT_FIELDS: [(&str, &str); 4] = [
@@ -607,6 +625,7 @@ mod tests {
                     value: "helpful".into(),
                     comment: "clear answer".into(),
                     judge_model: String::new(),
+                    p_pass: None,
                 },
                 ScoreRow {
                     timestamp: at - chrono::TimeDelta::seconds(60),
@@ -617,6 +636,7 @@ mod tests {
                     value: "true".into(),
                     comment: String::new(),
                     judge_model: String::new(),
+                    p_pass: None,
                 },
             ]
         );
@@ -1065,7 +1085,8 @@ FROM UNNEST(@contents) AS c"
         assert!(
             sql.contains(
                 "JSON_VALUE(content, '$.comment') AS comment,\n  \
-                 JSON_VALUE(attributes, '$.judge_model') AS judge_model\nFROM "
+                 JSON_VALUE(attributes, '$.judge_model') AS judge_model,\n  \
+                 SAFE_CAST(JSON_VALUE(attributes, '$.p_pass') AS FLOAT64) AS p_pass\nFROM "
             ),
             "{sql}"
         );
@@ -1084,9 +1105,54 @@ FROM UNNEST(@contents) AS c"
             "pass: ok".into(),
         );
         assert_eq!(row.judge_model, "");
+        assert_eq!(row.p_pass, None);
+        assert_eq!(row.clone().with_p_pass(Some(0.82)).p_pass, Some(0.82));
         assert_eq!(
             row.with_judge_model("gemini-3.8-flash@us").judge_model,
             "gemini-3.8-flash@us"
+        );
+    }
+
+    #[tokio::test]
+    async fn trace_scores_read_p_pass_as_a_finite_number() {
+        let at = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
+        let cells = |p_pass: Value| {
+            vec![
+                json!(at.timestamp_micros().to_string()),
+                json!("judge"),
+                json!("m"),
+                json!("m/llm_judge"),
+                json!("number"),
+                json!("4"),
+                json!("pass: ok"),
+                json!("gemini-3.8-flash@us"),
+                p_pass,
+            ]
+        };
+        let fake = FakeHttp::new(vec![reply(
+            &MODEL_SCORE_FIELDS,
+            vec![
+                // BigQuery sends FLOAT64 cells as text; finite ones become JSON numbers.
+                cells(json!("0.82")),
+                cells(json!(0.5)),
+                cells(Value::Null),
+                cells(json!("NaN")),
+                cells(json!("Infinity")),
+                cells(json!("high")),
+            ],
+            false,
+        )]);
+        let scores = source(&fake).trace_scores(TRACE, &[], at).await.unwrap();
+        let got: Vec<Option<f64>> = scores.rows.iter().map(|r| r.p_pass).collect();
+        assert_eq!(got, [Some(0.82), Some(0.5), None, None, None, None]);
+        let body = fake.body(0);
+        let sql = body["query"].as_str().unwrap();
+        assert!(
+            sql.contains(
+                "JSON_VALUE(attributes, '$.judge_model') AS judge_model,\n  \
+                 SAFE_CAST(JSON_VALUE(attributes, '$.p_pass') AS FLOAT64) AS p_pass\nFROM "
+            ),
+            "{sql}"
         );
     }
 }

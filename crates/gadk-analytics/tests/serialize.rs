@@ -269,6 +269,8 @@ fn the_score_types_serialize_timestamps_as_rfc3339() {
         "true".into(),
         String::new(),
     );
+    let decided = serde_json::to_value(row.clone().with_p_pass(Some(0.82))).unwrap();
+    assert_eq!(decided["p_pass"], json!(0.82));
     assert_eq!(
         serde_json::to_value(TraceScores::new(vec![row], false)).unwrap(),
         json!({

@@ -176,6 +176,7 @@ fn the_output_constructors() {
 
     let _: fn(DateTime<Utc>, String, String, String, String, String, String) -> ScoreRow =
         ScoreRow::new;
+    let _: fn(ScoreRow, Option<f64>) -> ScoreRow = ScoreRow::with_p_pass;
     let _: fn(Vec<ScoreRow>, bool) -> TraceScores = TraceScores::new;
     let _: fn(Option<String>, Option<String>, String, Option<String>) -> TraceRoot = TraceRoot::new;
     let _: fn(String, NewValue, Option<String>) -> Result<NewScore, String> = NewScore::new;

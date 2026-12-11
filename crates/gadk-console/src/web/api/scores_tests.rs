@@ -42,6 +42,19 @@ const SCORE_FIELDS: [(&str, &str); 7] = [
     ("comment", "STRING"),
 ];
 
+/// [`SCORE_FIELDS`] with the judge model and P(pass) columns.
+const P_PASS_SCORE_FIELDS: [(&str, &str); 9] = [
+    ("timestamp", "TIMESTAMP"),
+    ("source", "STRING"),
+    ("author", "STRING"),
+    ("name", "STRING"),
+    ("data_type", "STRING"),
+    ("value", "STRING"),
+    ("comment", "STRING"),
+    ("judge_model", "STRING"),
+    ("p_pass", "FLOAT64"),
+];
+
 /// Three spans starting 600, 500 and 400 seconds before `fixed_now`, naming invocations `e-2`,
 /// `e-1` and `e-1`.
 fn detail() -> TraceDetail {
@@ -134,6 +147,41 @@ async fn scores_are_looked_up_by_the_spans_invocations_and_first_start() {
         param_value(&sent, "start")["parameterValue"]["value"],
         json!("2026-11-16 11:50:00.000000+00:00")
     );
+}
+
+#[tokio::test]
+async fn judge_scores_carry_p_pass_only_when_set() {
+    let at = fixed_now() - TimeDelta::seconds(120);
+    let cells = |p_pass: Value| {
+        vec![
+            json!(at.timestamp_micros().to_string()),
+            json!("judge"),
+            json!("m"),
+            json!("m/llm_judge"),
+            json!("number"),
+            json!("4"),
+            json!("pass: ok"),
+            json!("gemini-3.8-flash@us"),
+            p_pass,
+        ]
+    };
+    let fake = FakeHttp::new(vec![reply(
+        &P_PASS_SCORE_FIELDS,
+        vec![cells(json!("0.82")), cells(Value::Null)],
+        false,
+    )]);
+    // `api_get` also validates the body against the OpenAPI document.
+    let (status, _, body) = api_get(
+        with_trace(&fake, Ok(detail())),
+        &format!("/api/v1/traces/{ID}/scores"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rows = &body["data"]["rows"];
+    assert_eq!(rows[0]["p_pass"], json!(0.82));
+    assert_eq!(rows[0]["judge_model"], json!("gemini-3.8-flash@us"));
+    assert!(rows[1].get("p_pass").is_none(), "{body}");
+    assert_eq!(rows[1]["judge_model"], json!("gemini-3.8-flash@us"));
 }
 
 #[tokio::test]
