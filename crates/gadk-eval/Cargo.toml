@@ -11,8 +11,13 @@ keywords.workspace = true
 [lints]
 workspace = true
 
+[features]
+# `DecideJudge`: grades the judge scorers with typed decisions from gadk-decide.
+decide = ["dep:gadk-decide"]
+
 [dependencies]
 gadk-agent = { workspace = true }
+gadk-decide = { workspace = true, optional = true }
 gadk-engine = { workspace = true }
 gadk-genai = { workspace = true }
 gadk-model = { workspace = true }

@@ -489,6 +489,8 @@ pub struct ScoreRow {
     pub comment: String,
     /// The judge model (model@location) for judge scores; empty when none. Consoles before this release omit it.
     pub judge_model: Option<String>,
+    /// P(pass) of a decide judge score; absent when none. Consoles before this release omit it.
+    pub p_pass: Option<f64>,
 }
 
 /// The newest judge score of one name on a trace (a FEEDBACK row with source judge).

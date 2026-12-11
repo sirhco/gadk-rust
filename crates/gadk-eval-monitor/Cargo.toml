@@ -20,8 +20,9 @@ doc = false
 [dependencies]
 gadk-agent = { workspace = true }
 gadk-cloudtrace = { workspace = true }
+gadk-decide = { workspace = true }
 gadk-engine = { workspace = true }
-gadk-eval = { workspace = true }
+gadk-eval = { workspace = true, features = ["decide"] }
 gadk-gemini = { workspace = true }
 gadk-model = { workspace = true, features = ["gcp-auth"] }
 gadk-platform = { workspace = true }

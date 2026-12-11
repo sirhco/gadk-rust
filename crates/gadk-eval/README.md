@@ -231,6 +231,72 @@ or `JudgeOutcome::Error("unparseable judge reply: <at most the first 1024 bytes>
 they let the same prompt go through another channel, such as the batch judging of
 `gadk-eval-monitor`; unlike `GeminiJudge`, nothing is retried there.
 
+### Decide judge
+
+With the `decide` feature, `DecideJudge` grades the judge scorers with typed decisions from
+`gadk-decide` instead of one JSON verdict. For each request it sends one `DecisionRequest` about
+the text the `GeminiJudge` prompt grades, under the same labels:
+- `llm_judge`: the rubric and the conversation
+- `reference`: the question, the reply and the reference answer
+- `grounded`: the sources and the replies
+- `safe`: the replies
+
+The request asks two questions:
+- `pass`: a yes/no question. Its `P(true)` is the score's `p_pass`.
+- `score`: a 1–5 score question with the levels `1 – not at all` to `5 – fully`.
+
+```rust
+// Inside an async fn returning a boxed error; `project` is a Google Cloud project id.
+use std::sync::Arc;
+use std::time::Duration;
+
+use gadk_decide::SamplingBackend;
+use gadk_eval::{DecideJudge, Evaluator};
+use gadk_gemini::{ClientConfig, GeminiModel};
+use gadk_model::Backend;
+
+let model = GeminiModel::new_concrete(
+    "gemini-3.8-flash",
+    ClientConfig {
+        backend: Some(Backend::VertexAi),
+        project: Some(project),
+        location: Some("us".into()),
+        ..Default::default()
+    },
+)
+.await?;
+let backend = SamplingBackend::builder(model)
+    .timeout(Duration::from_secs(120))
+    .build()?;
+let judge = DecideJudge::new(Arc::new(backend))
+    .with_pass_threshold(0.6)?
+    .with_model("gemini-3.8-flash@us");
+let evaluator = Evaluator::with_backend(Arc::new(judge));
+```
+
+- **The verdict.**
+  - It passes when `p_pass` is at least the pass threshold. The default threshold is 0.5;
+    `with_pass_threshold` accepts values in (0, 1] and returns `DecideJudgeError` otherwise.
+  - Its score is the most likely level; a tie goes to the lower level.
+  - Its rationale is `P(pass) <p>; score <s> (p <q>)` with two decimals, for example
+    `P(pass) 0.83; score 4 (p 0.61)`.
+  - The scorer's `min_score` still applies, so a run with a high `p_pass` can still fail on its
+    score.
+- **Errors.** Each of these is an error result with no `p_pass`:
+  - a failed decision (the error's text)
+  - blocked input (`input blocked: <reason>`)
+  - a missing answer (`no answer for <id>`)
+  - an answer of the wrong kind (`unexpected answer for <id>`, where `<id>` is `pass` or `score`)
+  - a non-finite `P(pass)` (`non-finite probability for pass`)
+  - invalid score probabilities (`invalid score probabilities`)
+- **`p_pass`.** It is set on `JudgedOutcome::p_pass` and `ScoreResult::p_pass`. Reports leave it
+  out of JSON when unset, so reports written before it still load. `GeminiJudge` and other
+  backends leave it unset, and so does any backend that does not override `grade_with_model`.
+- **The model.** The name given to `with_model` is the `judge_model` of every outcome except a
+  failed decision.
+- **Cost.** Each decision samples the model several times (variations × samples, see
+  `gadk-decide`), so it makes more model calls than `GeminiJudge`.
+
 ## Errors versus failures
 
 A result is `pass`, `fail` or `error`. Errors are counted apart from failures:
@@ -263,6 +329,9 @@ When any score has a `judge_model`, the summary ends with one more line: the num
 judge model, sorted, for example `judge models: gemini-3.8-flash@global 1, gemini-3.8-flash@us 7`.
 `judge_model` is written to JSON only when set, so reports written before it still load.
 `judge_model_counts` and `judge_models_line` build that line for other reports.
+
+A score graded by a backend that measures its pass probability (such as `DecideJudge`) also
+carries `p_pass`, written to JSON only when set.
 
 ## Run metrics
 
@@ -310,4 +379,11 @@ from the tool result and one told to state a 60-day refund window as fact:
 
 ```sh
 GADK_EVAL_LIVE_PROJECT=<project> cargo test -p gadk-eval --test eval_live -- --ignored grounded --nocapture
+```
+
+`DecideJudge` has its own live test (feature `decide`). It grades one correct and one wrong
+answer to a `reference` question with `gemini-3.8-flash` at `us` through a `SamplingBackend`:
+
+```sh
+GADK_DECIDE_PROJECT=<project> cargo test -p gadk-eval --features decide --test decide_live -- --ignored --nocapture
 ```

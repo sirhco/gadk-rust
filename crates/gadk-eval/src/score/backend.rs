@@ -94,7 +94,10 @@ pub enum JudgeOutcome {
 }
 
 /// A [`JudgeOutcome`] with the model that produced it, from [`JudgeBackend::grade_with_model`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// It is [`Eq`] although [`p_pass`](Self::p_pass) is an `f64`: backends set it to a probability,
+/// never NaN.
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct JudgedOutcome {
     /// The grade.
@@ -102,12 +105,32 @@ pub struct JudgedOutcome {
     /// The judge model, for example `gemini-3.8-flash@us` or a model name; `None` when the
     /// backend does not know it or no model reply produced the outcome.
     pub model: Option<String>,
+    /// The probability that the graded item passes, for backends that measure it (such as
+    /// `DecideJudge`, feature `decide`). `None` for backends that do not, such as
+    /// [`crate::GeminiJudge`], and for errors. The scorer copies it to
+    /// [`ScoreResult::p_pass`] for a verdict.
+    pub p_pass: Option<f64>,
 }
 
+impl Eq for JudgedOutcome {}
+
 impl JudgedOutcome {
-    /// The outcome `outcome`, produced by `model`.
+    /// The outcome `outcome`, produced by `model`, with no [`p_pass`](Self::p_pass).
     pub fn new(outcome: JudgeOutcome, model: Option<String>) -> Self {
-        JudgedOutcome { outcome, model }
+        JudgedOutcome {
+            outcome,
+            model,
+            p_pass: None,
+        }
+    }
+
+    /// This outcome with [`p_pass`](Self::p_pass) set to `p_pass`.
+    ///
+    /// It is a probability; a non-finite value is stored as `None`.
+    #[must_use]
+    pub fn with_p_pass(mut self, p_pass: Option<f64>) -> Self {
+        self.p_pass = p_pass.filter(|p| p.is_finite());
+        self
     }
 }
 
@@ -163,16 +186,23 @@ pub trait JudgeBackend: Send + Sync {
 
 /// The scorer result for a judged outcome: a verdict passes when `pass` is set and
 /// `score >= min_score`; an error is an [`crate::Outcome::Error`] with its text. Either way its
-/// `judge_model` is the outcome's model.
+/// `judge_model` is the outcome's model. A verdict keeps the outcome's `p_pass`; an error has none.
 pub(crate) fn score_outcome(kind: &str, judged: JudgedOutcome, min_score: u8) -> ScoreResult {
-    let JudgedOutcome { outcome, model } = judged;
-    let result = match outcome {
+    let JudgedOutcome {
+        outcome,
+        model,
+        p_pass,
+    } = judged;
+    let (result, p_pass) = match outcome {
         JudgeOutcome::Verdict {
             pass,
             score,
             rationale,
-        } => ScoreResult::judged(kind, pass && score >= min_score, score, rationale),
-        JudgeOutcome::Error(e) => ScoreResult::error(kind, e),
+        } => (
+            ScoreResult::judged(kind, pass && score >= min_score, score, rationale),
+            p_pass,
+        ),
+        JudgeOutcome::Error(e) => (ScoreResult::error(kind, e), None),
     };
-    result.with_judge_model(model)
+    result.with_judge_model(model).with_p_pass(p_pass)
 }

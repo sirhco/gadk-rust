@@ -35,19 +35,23 @@
 //!     -- <monitor|guard|guards|alerts> <args>...
 //!
 //! <metrics flags>: [--write-metrics] [--metrics-project <id>]
-//! <judge flags>: [--judge-backend gemini|eval-service] [--eval-location <location>]
+//! <judge flags>: [--judge-backend gemini|eval-service|decide] [--eval-location <location>]
 //! <batch flags>: [--judge-mode live|batch] [--batch-staging gs://<bucket>/<prefix>]
 //!     [--batch-timeout <n>m|<n>h|<n>d]
 //! ```
 //!
-//! `--judge-backend` picks what grades `llm_judge`, `reference`, `grounded` and `safe` scorers:
-//! `gemini` (the default) asks the spec's judge model for a JSON verdict, and `eval-service` sends
-//! each grade to the Vertex AI Gen AI evaluation service in `--eval-location` (default `global`),
-//! with the spec's judge model as the service's judge model for `llm_judge` and `reference`
-//! ([`Backends::judge_backend`]); `grounded` and `safe` use the service's own judge. With
-//! `eval-service`, `--eval-location` must be `global` or a region such as `us-central1`; the
+//! `--judge-backend` picks what grades `llm_judge`, `reference`, `grounded` and `safe` scorers
+//! ([`Backends::judge_backend`]):
+//! - `gemini` (the default) asks the spec's judge model for a JSON verdict.
+//! - `eval-service` sends each grade to the Vertex AI Gen AI evaluation service in
+//!   `--eval-location` (default `global`). The spec's judge model is the service's judge model for
+//!   `llm_judge` and `reference`; `grounded` and `safe` use the service's own judge.
+//! - `decide` grades with typed decisions from `gadk-decide`: a [`gadk_eval::DecideJudge`] over a
+//!   `SamplingBackend` of the spec's judge model and its backups. Its scores also carry `p_pass`.
+//!
+//! With `eval-service`, `--eval-location` must be `global` or a region such as `us-central1`; the
 //! evaluation service is not served at the multi-regions `us` and `eu`, which are refused (exit 2)
-//! before anything runs.
+//! before anything runs. `--eval-location` is ignored with `gemini` and `decide`.
 //!
 //! `--judge-mode batch` (`monitor` and `experiment`; the default `live` ignores the other batch
 //! flags) grades every `llm_judge`, `reference`, `grounded` and `safe` scorer of the command in one
@@ -57,8 +61,8 @@
 //! replies, then reports as a live run does and prints `batch job: <name>` to stderr. With nothing
 //! to judge no job is created and nothing is printed. It exits 2 before anything runs without
 //! `--batch-staging`, with a staging value that is not `gs://<bucket>/<prefix>`, with a bad
-//! `--batch-timeout`, with `--judge-backend eval-service` or with `--pairwise`, and when the job
-//! fails or times out (no report is stored).
+//! `--batch-timeout`, with `--judge-backend eval-service` or `decide`, or with `--pairwise`, and
+//! when the job fails or times out (no report is stored).
 //!
 //! `--write-metrics` (`monitor`, `guard`, `guards` and `alerts`) writes each result to Cloud
 //! Monitoring as custom gauge metrics under `custom.googleapis.com/gadk/`
@@ -73,8 +77,8 @@
 //! `--write-metrics`, a `--metrics-project` that is not a project id exits 2 before anything
 //! runs; without it, `--metrics-project` is ignored.
 //!
-//! `experiment --pairwise` (only with `--judge-backend eval-service`; otherwise it exits 2
-//! before running anything) then compares each variant after the first with the first, run
+//! `experiment --pairwise` (only with `--judge-backend eval-service`; with `gemini` or `decide` it
+//! exits 2 before running anything) then compares each variant after the first with the first, run
 //! by run, through the service's pairwise metric ([`Backends::pairwise_judge`],
 //! [`run_pairwise`]), stores the results in the report and prints `pairwise vs <baseline>:`
 //! with each variant's wins, losses and ties. Pairwise results never change the exit code.
@@ -178,7 +182,7 @@ use crate::guard_report::GuardReport;
 use crate::guard_source::GuardSource;
 use crate::guard_sources::{load_alert_specs, load_prices, load_specs};
 use crate::guard_spec::GuardSpec;
-use crate::judge::{model_label, vertex_judge, vertex_model};
+use crate::judge::{decide_judge, model_label, vertex_judge, vertex_model};
 use crate::judge_rows::{ScoreSink, judge_rows, write_judge_rows};
 use crate::metrics::{
     AlertRuleValue, AlertRun, CloudMetricsWriter, MetricPoint, MetricsWriter, alert_points,
@@ -221,9 +225,13 @@ pub trait Backends: Send + Sync {
 
     /// The judge backend `choice` for `spec`. The default builds [`Backends::judge`]'s model
     /// as a [`GeminiJudge`](gadk_eval::GeminiJudge) bounded by `spec.timeout` for
-    /// [`JudgeBackendChoice::Gemini`], and refuses [`JudgeBackendChoice::EvalService`];
-    /// [`CloudBackends`] builds an [`EvalServiceJudge`] in `spec.project` / `eval_location` with
-    /// `spec.model` as the judge model.
+    /// [`JudgeBackendChoice::Gemini`], and refuses [`JudgeBackendChoice::EvalService`] and
+    /// [`JudgeBackendChoice::Decide`]. For `EvalService`, [`CloudBackends`] builds an
+    /// [`EvalServiceJudge`] in `spec.project` / `eval_location` with `spec.model` as the judge
+    /// model. For `Decide`, it builds a [`gadk_eval::DecideJudge`] over a
+    /// `gadk_decide::SamplingBackend` of `spec.model` at `spec.location`, with each backup at its
+    /// own location as a fallback, `spec.max_retries` and `spec.timeout`. That judge reports
+    /// `<model>@<location>` as its model.
     async fn judge_backend(
         &self,
         spec: &JudgeSpec,
@@ -236,6 +244,7 @@ pub trait Backends: Send + Sync {
             JudgeBackendChoice::EvalService => {
                 Err(MonitorError::Judge(EVAL_SERVICE_UNSUPPORTED.into()))
             }
+            JudgeBackendChoice::Decide => Err(MonitorError::Judge(DECIDE_UNSUPPORTED.into())),
         }
     }
 
@@ -387,14 +396,18 @@ pub enum JudgeBackendChoice {
     Gemini,
     /// The Vertex AI Gen AI evaluation service (`eval-service`).
     EvalService,
+    /// Typed decisions from `gadk-decide` over the spec's judge model and its backups
+    /// (`decide`): a [`gadk_eval::DecideJudge`], whose scores also carry `p_pass`.
+    Decide,
 }
 
 impl JudgeBackendChoice {
-    /// The choice named `name` on the command line: `gemini` or `eval-service`.
+    /// The choice named `name` on the command line: `gemini`, `eval-service` or `decide`.
     pub fn from_flag(name: &str) -> Option<Self> {
         match name {
             "gemini" => Some(Self::Gemini),
             "eval-service" => Some(Self::EvalService),
+            "decide" => Some(Self::Decide),
             _ => None,
         }
     }
@@ -403,6 +416,9 @@ impl JudgeBackendChoice {
 /// The error of the default [`Backends::judge_backend`] (for the evaluation service) and
 /// [`Backends::pairwise_judge`].
 const EVAL_SERVICE_UNSUPPORTED: &str = "the evaluation service is not supported by these backends";
+
+/// The error of the default [`Backends::judge_backend`] for the decide judge.
+const DECIDE_UNSUPPORTED: &str = "the decide judge is not supported by these backends";
 
 /// The error of `experiment --pairwise` without the evaluation service.
 const PAIRWISE_NEEDS_EVAL_SERVICE: &str = "--pairwise needs --judge-backend eval-service";
@@ -413,7 +429,7 @@ const BATCH_UNSUPPORTED: &str = "batch prediction is not supported by these back
 /// The error of `--judge-mode batch` without `--batch-staging`.
 const BATCH_NEEDS_STAGING: &str = "--judge-mode batch needs --batch-staging gs://<bucket>/<prefix>";
 
-/// The error of `--judge-mode batch` with `--judge-backend eval-service`.
+/// The error of `--judge-mode batch` with `--judge-backend eval-service` or `decide`.
 const BATCH_NEEDS_GEMINI: &str = "--judge-mode batch needs --judge-backend gemini";
 
 /// The error of `--judge-mode batch` with `--pairwise`.
@@ -517,6 +533,7 @@ impl Backends for CloudBackends {
                 &spec.model,
                 spec.timeout,
             )?)),
+            JudgeBackendChoice::Decide => Ok(Arc::new(decide_judge(spec, None).await?)),
         }
     }
 
@@ -656,7 +673,7 @@ fn judge_flags() -> [Arg; 2] {
     [
         Arg::new("judge-backend")
             .long("judge-backend")
-            .value_parser(["gemini", "eval-service"])
+            .value_parser(["gemini", "eval-service", "decide"])
             .default_value("gemini")
             .help("what grades llm_judge, reference, grounded and safe scorers"),
         Arg::new("eval-location")
@@ -751,7 +768,7 @@ impl BatchFlags {
     /// The batch flags of `m`, or `None` in `--judge-mode live` (the other batch flags are then
     /// ignored). In batch mode it refuses ([`MonitorError::Spec`]), in this order: a missing
     /// `--batch-staging`, a staging value that is not `gs://<bucket>/<prefix>`, a bad
-    /// `--batch-timeout`, `--judge-backend eval-service` (`judge`), and `pairwise`.
+    /// `--batch-timeout`, `--judge-backend eval-service` or `decide` (`judge`), and `pairwise`.
     fn read(
         m: &ArgMatches,
         judge: &JudgeFlags,
@@ -2323,7 +2340,7 @@ async fn run_spec(
         None => None,
     };
     // The Gemini judge is the run-timeout-bounded model of `Evaluator::new`, as before; the
-    // evaluation service needs no judge model.
+    // evaluation service and the decide judge need no judge model.
     let mut judge_model: Option<Arc<dyn Llm>> = None;
     let evaluator = match (&batch, judge_flags.backend) {
         (Some((_, recorder)), _) => Evaluator::with_backend(recorder.clone()),
@@ -2332,11 +2349,13 @@ async fn run_spec(
             judge_model = Some(model.clone());
             Evaluator::new(model)
         }
-        (None, JudgeBackendChoice::EvalService) => Evaluator::with_backend(
-            backends
-                .judge_backend(&spec.judge, judge_flags.backend, &judge_flags.location)
-                .await?,
-        ),
+        (None, JudgeBackendChoice::EvalService | JudgeBackendChoice::Decide) => {
+            Evaluator::with_backend(
+                backends
+                    .judge_backend(&spec.judge, judge_flags.backend, &judge_flags.location)
+                    .await?,
+            )
+        }
     };
     // Only a set with a simulated case needs (and builds) the user simulator.
     let evaluator = match simulator_model(spec, set, judge_model.as_ref(), backends).await? {
@@ -2449,6 +2468,7 @@ fn build_agent(
 #[cfg(test)]
 mod tests {
     mod batch_mode;
+    mod decide_backend;
     mod judge_fallback;
     mod metrics_mode;
     mod schedule_mode;
@@ -4121,6 +4141,31 @@ mod tests {
             // 2 variants x 1 case x 2 runs.
             assert_eq!(backends.backend.as_ref().unwrap().calls(), 4);
             assert!(stdout.contains("2/2 (100%)"), "{stdout}");
+        }
+
+        #[tokio::test]
+        async fn the_decide_judge_grades_without_a_judge_model() {
+            let dir = tempfile::tempdir().unwrap();
+            let spec = judged_experiment(dir.path());
+            let backends = Serviced {
+                backend: Some(crate::testutil::FakeBackend::new(4)),
+                ..Serviced::default()
+            };
+            let (code, stdout, stderr) = cli_run(
+                &["experiment", &spec, "--judge-backend", "decide"],
+                &backends,
+            )
+            .await;
+            assert_eq!(code, 0, "{stdout}{stderr}");
+            assert_eq!(
+                backends.lab.calls(),
+                [
+                    "judge_backend Decide m-judge p/global",
+                    "model p/us/m-flash"
+                ]
+            );
+            // 2 variants x 1 case x 2 runs.
+            assert_eq!(backends.backend.as_ref().unwrap().calls(), 4);
         }
 
         #[tokio::test]

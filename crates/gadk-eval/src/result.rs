@@ -119,7 +119,8 @@ pub enum Outcome {
 /// One scorer's result for one run.
 ///
 /// Build it with [`ScoreResult::check`], [`ScoreResult::judged`] or [`ScoreResult::error`], and
-/// set the judge model with [`ScoreResult::with_judge_model`].
+/// set the judge model with [`ScoreResult::with_judge_model`] and the pass probability with
+/// [`ScoreResult::with_p_pass`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ScoreResult {
@@ -137,6 +138,11 @@ pub struct ScoreResult {
     /// Left out of JSON when `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub judge_model: Option<String>,
+    /// The probability that the run passes, from a judge backend that measures it (such as
+    /// `DecideJudge`, feature `decide`). `None` for checks, for judge errors and for backends
+    /// that do not measure it. Left out of JSON when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub p_pass: Option<f64>,
 }
 
 impl ScoreResult {
@@ -148,6 +154,7 @@ impl ScoreResult {
             score: None,
             rationale: rationale.into(),
             judge_model: None,
+            p_pass: None,
         }
     }
 
@@ -167,6 +174,7 @@ impl ScoreResult {
             score: None,
             rationale: rationale.into(),
             judge_model: None,
+            p_pass: None,
         }
     }
 
@@ -174,6 +182,15 @@ impl ScoreResult {
     #[must_use]
     pub fn with_judge_model(mut self, model: Option<String>) -> Self {
         self.judge_model = model;
+        self
+    }
+
+    /// This result with [`p_pass`](Self::p_pass) set to the given probability.
+    ///
+    /// It is a probability; a non-finite value is stored as `None`.
+    #[must_use]
+    pub fn with_p_pass(mut self, p_pass: Option<f64>) -> Self {
+        self.p_pass = p_pass.filter(|p| p.is_finite());
         self
     }
 }
@@ -287,5 +304,33 @@ mod tests {
         assert_eq!(serde_json::from_value::<ScoreResult>(v).unwrap(), m);
         assert_eq!(ScoreResult::check("contains", true, "").judge_model, None);
         assert_eq!(ScoreResult::error("llm_judge", "x").judge_model, None);
+    }
+
+    #[test]
+    fn p_pass_is_left_out_when_none_and_round_trips() {
+        let r = ScoreResult::judged("llm_judge", true, 4, "ok");
+        assert_eq!(r.p_pass, None);
+        let v = serde_json::to_value(&r).unwrap();
+        assert!(v.get("p_pass").is_none(), "{v}");
+        let p = r.clone().with_p_pass(Some(0.875));
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["p_pass"], json!(0.875));
+        assert_eq!(serde_json::from_value::<ScoreResult>(v).unwrap(), p);
+        let old: ScoreResult = serde_json::from_str(
+            r#"{"kind":"llm_judge","outcome":"pass","score":4,"rationale":"ok"}"#,
+        )
+        .unwrap();
+        assert_eq!(old.p_pass, None);
+        assert_eq!(p.with_p_pass(None).p_pass, None);
+        assert_eq!(ScoreResult::check("contains", true, "").p_pass, None);
+        assert_eq!(ScoreResult::error("llm_judge", "x").p_pass, None);
+    }
+
+    #[test]
+    fn score_result_with_p_pass_drops_non_finite_values() {
+        let r = ScoreResult::check("llm_judge", true, "");
+        assert_eq!(r.clone().with_p_pass(Some(0.5)).p_pass, Some(0.5));
+        assert_eq!(r.clone().with_p_pass(Some(f64::NAN)).p_pass, None);
+        assert_eq!(r.with_p_pass(Some(f64::INFINITY)).p_pass, None);
     }
 }

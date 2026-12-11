@@ -446,9 +446,9 @@ fn scores_section(
 }
 
 /// The Judge section of a trace in review mode: the loaded scores with source `judge`, the first
-/// (newest) per name, as name, score, judge model (`-` when the row has none), `pass` or `fail`
-/// and the rationale (the comment without its `pass: ` or `fail: ` prefix). Nothing without judge
-/// scores, or when the scores did not load.
+/// (newest) per name, as name, score, P(pass) (two decimals, `-` when the row has none), judge
+/// model (`-` when the row has none), `pass` or `fail` and the rationale (the comment without its
+/// `pass: ` or `fail: ` prefix). Nothing without judge scores, or when the scores did not load.
 /// Older rows past the Scores section's cap are not loaded, so they are not shown.
 fn judge_section(scores: &ScoresView) -> Markup {
     let ScoresView::Loaded(s) = scores else {
@@ -468,7 +468,8 @@ fn judge_section(scores: &ScoresView) -> Markup {
         table {
             thead {
                 tr {
-                    th { "Name" } th { "Score" } th { "Model" } th { "Verdict" } th { "Rationale" }
+                    th { "Name" } th { "Score" } th { "P(pass)" } th { "Model" } th { "Verdict" }
+                    th { "Rationale" }
                 }
             }
             tbody {
@@ -477,6 +478,9 @@ fn judge_section(scores: &ScoresView) -> Markup {
                     tr {
                         td { (r.name) }
                         td class="num" { (r.value) }
+                        td class="num" {
+                            @if let Some(p) = r.p_pass { (format!("{p:.2}")) } @else { "-" }
+                        }
                         td {
                             @if r.judge_model.is_empty() { "-" } @else { (r.judge_model) }
                         }

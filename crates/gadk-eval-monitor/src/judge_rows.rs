@@ -55,10 +55,13 @@ pub struct JudgeRow {
     /// The judge model that graded the result ([`ScoreResult::judge_model`]), for example
     /// `gemini-3.8-flash@us`; `None` when the backend reported none.
     pub judge_model: Option<String>,
+    /// The probability that the result passed ([`ScoreResult::p_pass`]), from a judge backend
+    /// that measures it such as `gadk_eval::DecideJudge`; `None` otherwise.
+    pub p_pass: Option<f64>,
 }
 
 impl JudgeRow {
-    /// A row with every field given and no judge model.
+    /// A row with every field given and no judge model or P(pass).
     pub fn new(
         name: String,
         score: u8,
@@ -77,6 +80,7 @@ impl JudgeRow {
             session_id,
             invocation_id,
             judge_model: None,
+            p_pass: None,
         }
     }
 
@@ -84,6 +88,15 @@ impl JudgeRow {
     #[must_use]
     pub fn with_judge_model(mut self, model: Option<String>) -> Self {
         self.judge_model = model;
+        self
+    }
+
+    /// This row with [`p_pass`](Self::p_pass) set to the given probability.
+    ///
+    /// It is a probability; a non-finite value is stored as `None`.
+    #[must_use]
+    pub fn with_p_pass(mut self, p_pass: Option<f64>) -> Self {
+        self.p_pass = p_pass.filter(|p| p.is_finite());
         self
     }
 
@@ -100,7 +113,8 @@ impl JudgeRow {
     }
 
     /// The row's `attributes`: `{"source": "judge", "author": <author>, "adk":
-    /// {"invocation_id"}}`, plus `"judge_model": <model>` when the row has one.
+    /// {"invocation_id"}}`, plus `"judge_model": <model>` when the row has one and
+    /// `"p_pass": <number>` when it has a P(pass).
     pub fn attributes(&self, author: &str) -> Value {
         let mut attributes = json!({
             "source": "judge",
@@ -110,6 +124,9 @@ impl JudgeRow {
         if let Some(model) = &self.judge_model {
             attributes["judge_model"] = json!(model);
         }
+        if let Some(p_pass) = self.p_pass {
+            attributes["p_pass"] = json!(p_pass);
+        }
         attributes
     }
 }
@@ -118,7 +135,7 @@ impl JudgeRow {
 /// `grounded` or `safe` result that passed or failed with a score, in run and scorer order. Results
 /// are numbered per kind in the order of a run's scores (an error or unscored result keeps its
 /// number but yields no row), so the n-th scorer of a kind is `<spec name>/<kind>_<n>`.
-/// Each row keeps its result's judge model.
+/// Each row keeps its result's judge model and P(pass).
 pub fn judge_rows(report: &MonitorReport, spec_name: &str) -> Vec<JudgeRow> {
     let mut rows = Vec::new();
     for monitored in &report.runs {
@@ -144,7 +161,8 @@ pub fn judge_rows(report: &MonitorReport, spec_name: &str) -> Vec<JudgeRow> {
                     run.session_id.clone(),
                     run.invocation_id.clone(),
                 )
-                .with_judge_model(s.judge_model.clone()),
+                .with_judge_model(s.judge_model.clone())
+                .with_p_pass(s.p_pass),
             );
         }
     }
@@ -499,6 +517,45 @@ mod tests {
     }
 
     #[test]
+    fn rows_carry_p_pass_into_their_attributes_as_a_number() {
+        let r = report(vec![scored(
+            "inv-1",
+            None,
+            vec![
+                ScoreResult::judged("llm_judge", true, 4, "P(pass) 0.83; score 4 (p 0.61)")
+                    .with_judge_model(Some("gemini-3.8-flash@us".into()))
+                    .with_p_pass(Some(0.83)),
+                ScoreResult::judged("reference", true, 4, "close"),
+            ],
+        )]);
+        let rows = judge_rows(&r, "m");
+        assert_eq!(rows[0].p_pass, Some(0.83));
+        let attributes = rows[0].attributes("m");
+        assert_eq!(
+            attributes,
+            json!({"source": "judge", "author": "m", "adk": {"invocation_id": "inv-1"},
+                   "judge_model": "gemini-3.8-flash@us", "p_pass": 0.83})
+        );
+        assert!(attributes["p_pass"].is_f64());
+        assert_eq!(rows[1].p_pass, None);
+        assert_eq!(
+            rows[1].attributes("m"),
+            json!({"source": "judge", "author": "m", "adk": {"invocation_id": "inv-1"}})
+        );
+        let built = JudgeRow::new(
+            "m/llm_judge".into(),
+            5,
+            true,
+            "good".into(),
+            None,
+            "s".into(),
+            "inv-1".into(),
+        );
+        assert_eq!(built.p_pass, None);
+        assert_eq!(built.with_p_pass(Some(0.5)).p_pass, Some(0.5));
+    }
+
+    #[test]
     fn rows_carry_the_judge_model_into_their_attributes() {
         let r = report(vec![scored(
             "inv-1",
@@ -541,5 +598,13 @@ mod tests {
                 .as_deref(),
             Some("x@us")
         );
+    }
+
+    #[test]
+    fn judge_row_with_p_pass_drops_non_finite_values() {
+        let row = rows(1).remove(0);
+        assert_eq!(row.clone().with_p_pass(Some(0.5)).p_pass, Some(0.5));
+        assert_eq!(row.clone().with_p_pass(Some(f64::NAN)).p_pass, None);
+        assert_eq!(row.with_p_pass(Some(f64::NEG_INFINITY)).p_pass, None);
     }
 }

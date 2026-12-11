@@ -873,6 +873,10 @@
           "judge_model": {
             "type": "string",
             "description": "The judge model (model@location) for judge scores; empty when none. Consoles before this release omit it."
+          },
+          "p_pass": {
+            "type": "number",
+            "description": "P(pass) of a decide judge score; absent when none. Consoles before this release omit it."
           }
         }
       },
