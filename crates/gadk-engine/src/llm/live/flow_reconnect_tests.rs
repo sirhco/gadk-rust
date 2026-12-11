@@ -998,3 +998,45 @@ async fn a_planned_redial_after_a_long_connection_is_not_short_lived() {
     let got = drained.await.unwrap();
     assert!(got.err.is_none(), "{:?}", got.err);
 }
+
+/// R1 when the consumer lags: the start of the answer to A was already read from the connection
+/// (but not yet handled, because the caller is not draining the stream) when user turn B was
+/// sent. That turn answers A only, so its `interrupted` keeps the redial waiting for B's reply.
+#[tokio::test(start_paused = true)]
+async fn a_barge_in_while_the_consumer_lags_waits_for_the_newer_user_turn() {
+    crate::telemetry::span_digest::pin_tracing_interest();
+    let capture = Capture::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+    let llm = ScriptedLiveLlm::with_dials(MODEL, vec![barge_in_dial(), stays_up()]);
+    let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(5, 20)));
+    let (sess, stream) = run_live(live_flow(llm.clone() as Arc<dyn Llm>), ctx).unwrap();
+    // Nothing drains the stream yet: the consumer blocks pushing the resumption-handle event.
+    sess.send(text_req("A")).await.unwrap();
+    // Paused time advances only once every task is parked: by then the reader has read the
+    // start of the answer to A and queued it behind the blocked consumer.
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    sess.send(text_req("B")).await.unwrap();
+    let sent_b = Instant::now();
+    let drained = collect(stream);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(llm.connects(), 1, "redialled while B waited for its reply");
+    assert!(llm.push_steps(
+        0,
+        vec![ScriptStep::respond(model_turn("answer to B", true))]
+    ));
+    wait_for("the planned redial", || llm.connects() == 2).await;
+    let waited = llm.connect_times()[1] - sent_b;
+    assert!(
+        waited >= Duration::from_secs(3) && waited < Duration::from_secs(9),
+        "redialled {waited:?} after B, not when its reply completed"
+    );
+    let planned = capture.named("live session: planned redial");
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    assert_eq!(field(&planned[0], "reason"), "safe_point");
+    assert_eq!(sent_texts(&llm.connection_sent(0)), vec!["A", "B"]);
+    sess.close().await.unwrap();
+    let got = drained.await.unwrap();
+    assert_eq!(got.texts, vec!["answer to A", "answer to B"]);
+    assert!(got.err.is_none(), "{:?}", got.err);
+}
