@@ -1794,6 +1794,7 @@ dependencies = [
  "futures",
  "gadk-agent",
  "gadk-cloudtrace",
+ "gadk-decide",
  "gadk-engine",
  "gadk-eval",
  "gadk-gemini",

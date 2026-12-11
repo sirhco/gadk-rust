@@ -13,10 +13,13 @@
 // limitations under the License.
 
 //! The judge model: Gemini on Vertex AI, with Application Default Credentials, behind a
-//! [`FallbackLlm`] over its backup models that labels every reply `model@location`.
+//! [`FallbackLlm`] over its backup models that labels every reply `model@location`; and the
+//! decide judge, a [`DecideJudge`] over a [`SamplingBackend`] of the same models.
 
 use std::sync::Arc;
 
+use gadk_decide::SamplingBackend;
+use gadk_eval::DecideJudge;
 use gadk_gemini::{ClientConfig, GeminiModel};
 use gadk_model::{Backend, FallbackLlm, HttpClient, Llm};
 
@@ -81,7 +84,22 @@ async fn gemini(
     location: &str,
     http: Option<Arc<dyn HttpClient>>,
 ) -> Result<Arc<dyn Llm>, MonitorError> {
-    let m = GeminiModel::new_concrete(
+    let m = vertex_gemini(spec, model, location, http).await?;
+    Ok(Arc::new(match spec.max_retries {
+        Some(n) => m.with_max_retries(n),
+        None => m,
+    }))
+}
+
+/// `model` on Vertex AI in `spec.project` / `location`, with its own retry policy; the error
+/// names `model`.
+async fn vertex_gemini(
+    spec: &JudgeSpec,
+    model: &str,
+    location: &str,
+    http: Option<Arc<dyn HttpClient>>,
+) -> Result<GeminiModel, MonitorError> {
+    GeminiModel::new_concrete(
         model,
         ClientConfig {
             backend: Some(Backend::VertexAi),
@@ -92,18 +110,53 @@ async fn gemini(
         },
     )
     .await
-    .map_err(|e| MonitorError::Judge(format!("building {model} on Vertex AI: {e}")))?;
-    Ok(Arc::new(match spec.max_retries {
-        Some(n) => m.with_max_retries(n),
-        None => m,
-    }))
+    .map_err(|e| MonitorError::Judge(format!("building {model} on Vertex AI: {e}")))
+}
+
+/// The judge of `--judge-backend decide`. It is a [`DecideJudge`] over a [`SamplingBackend`] of
+/// `spec.model` on Vertex AI in `spec.project` / `spec.location`. Each of `spec.fallback` is a
+/// backup at its own location. `spec.max_retries` (when set) applies to every model, and
+/// `spec.timeout` bounds each decision. The judge reports `"{model}@{location}"` of the primary
+/// as its model. `http` replaces the HTTP client and skips the ADC lookup.
+///
+/// # Errors
+///
+/// [`MonitorError::Judge`] with `building decide judge: <error>`, when a model cannot be built
+/// or a sampling setting is out of range (for example a zero `timeout`).
+pub(crate) async fn decide_judge(
+    spec: &JudgeSpec,
+    http: Option<Arc<dyn HttpClient>>,
+) -> Result<DecideJudge, MonitorError> {
+    let failed = |e: MonitorError| match e {
+        MonitorError::Judge(m) => MonitorError::Judge(format!("building decide judge: {m}")),
+        other => other,
+    };
+    let primary = vertex_gemini(spec, &spec.model, &spec.location, http.clone())
+        .await
+        .map_err(failed)?;
+    let mut builder = SamplingBackend::builder(primary).timeout(spec.timeout);
+    for backup in &spec.fallback {
+        let model = vertex_gemini(spec, &backup.model, &backup.location, http.clone())
+            .await
+            .map_err(failed)?;
+        builder = builder.fallback(model);
+    }
+    if let Some(n) = spec.max_retries {
+        builder = builder.max_retries(n);
+    }
+    let backend = builder
+        .build()
+        .map_err(|e| MonitorError::Judge(format!("building decide judge: {e}")))?;
+    Ok(DecideJudge::new(Arc::new(backend)).with_model(model_label(&spec.model, &spec.location)))
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use futures::StreamExt;
+    use gadk_eval::{JudgeBackend, JudgeKind, JudgeOutcome, JudgeRequest};
     use gadk_genai::Content;
     use gadk_model::rest::test_util::{FakeResponse, ScriptedClient};
     use gadk_model::{LlmRequest, LlmResponse, MODEL_LABEL_KEY, ModelError};
@@ -256,6 +309,72 @@ mod tests {
         assert_eq!(
             model_label("gemini-3.8-flash", "global"),
             "gemini-3.8-flash@global"
+        );
+    }
+
+    /// A blocked-input reply: every decide call that reaches it reports `input blocked: safety`.
+    const BLOCKED: &str = r#"{"promptFeedback":{"blockReason":"SAFETY"},"usageMetadata":{"promptTokenCount":3,"totalTokenCount":3}}"#;
+
+    fn rubric() -> JudgeRequest {
+        JudgeRequest::new(
+            JudgeKind::Rubric {
+                rubric: "Polite".into(),
+            },
+            "User: hi\nAgent: hello\n\n",
+            "hello",
+        )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_decide_judge_samples_the_primary_and_its_backup_and_names_the_primary() {
+        // The primary answers 429 and every call fails over to the backup at `global`, which
+        // reports a blocked input.
+        let http = ScriptedClient::new(|req| {
+            if req.path_and_query().contains("/models/gemini-3.8-flash:") {
+                FakeResponse::json_status(429, QUOTA)
+            } else {
+                FakeResponse::json(BLOCKED)
+            }
+        });
+        let spec = JudgeSpec::new("gemini-3.8-flash", "my-proj", "us")
+            .with_fallback(JudgeBackup::new("gemini-3.5-flash-lite", "global"))
+            .with_max_retries(0);
+        let judge = decide_judge(&spec, Some(http.clone())).await.unwrap();
+        let got = judge.grade_with_model(&rubric()).await;
+        assert_eq!(
+            got.outcome,
+            JudgeOutcome::Error("input blocked: safety".into())
+        );
+        assert_eq!(got.model.as_deref(), Some("gemini-3.8-flash@us"));
+        assert_eq!(got.p_pass, None);
+        let paths: Vec<String> = http.requests().iter().map(|r| r.path_and_query()).collect();
+        let primary = paths
+            .iter()
+            .filter(|p| p.contains("/locations/us/") && p.contains("/models/gemini-3.8-flash:"))
+            .count();
+        let backup = paths
+            .iter()
+            .filter(|p| {
+                p.contains("/locations/global/")
+                    && p.contains("/projects/my-proj/")
+                    && p.contains("/models/gemini-3.5-flash-lite:")
+            })
+            .count();
+        assert!(backup > 0, "{paths:?}");
+        // max_retries 0: each call tries the primary once, then the backup once.
+        assert_eq!(primary, backup, "{paths:?}");
+    }
+
+    #[tokio::test]
+    async fn a_decide_judge_that_cannot_be_built_is_a_judge_error() {
+        let spec = JudgeSpec::new("gemini-3.8-flash", "my-proj", "us").with_timeout(Duration::ZERO);
+        let err = decide_judge(&spec, Some(ScriptedClient::json("{}")))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "judge: building decide judge: invalid decision request: timeout must be greater \
+             than 0, got 0ns"
         );
     }
 }

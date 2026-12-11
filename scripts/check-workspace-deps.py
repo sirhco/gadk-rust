@@ -100,7 +100,8 @@
   depends on it.
 - eval-monitor: `gadk-eval-monitor` (production eval monitors, experiments and the `gadk-eval`
   binary) depends on exactly `gadk-agent` (the agent type of `run_experiment`'s build closure),
-  `gadk-cloudtrace` (the Cloud Trace transcript source), `gadk-engine` (the `experiment`
+  `gadk-cloudtrace` (the Cloud Trace transcript source), `gadk-decide` (the sampling backend of
+  `--judge-backend decide`), `gadk-engine` (the `experiment`
   command's `LlmAgent`s; the thirteenth crate that may depend on `gadk-engine`), `gadk-eval`,
   `gadk-gemini` (the Vertex AI judge and agent models), `gadk-model` (HTTP seam, `gcp-auth`),
   `gadk-platform`, `gadk-prompts` (prompt versions as agent instructions) and
@@ -135,7 +136,8 @@
 - decide: `gadk-decide` (decisions, guardrails and the router) depends on exactly `gadk-genai`,
   `gadk-model`, `gadk-gemini` and `gadk-agent` (its guard callbacks and router agent); it may
   dev-depend on `gadk-engine` (its agent tests). The façade (feature `decide`) and `gadk-eval`
-  (feature `decide`, its `DecideJudge`) depend on it, optionally.
+  (feature `decide`, its `DecideJudge`) depend on it optionally, and `gadk-eval-monitor` (the
+  `--judge-backend decide` judge) depends on it.
 """
 import pathlib, sys, tomllib
 
@@ -193,9 +195,9 @@ ALLOWED = {
                      "gadk-eval", "gadk-eval-monitor", "gadk-bigquery", "gadk-analytics"},
     "gadk-eval": {"gadk-agent", "gadk-decide", "gadk-engine", "gadk-genai", "gadk-model",
                   "gadk-platform", "gadk-prompts", "gadk-session"},
-    "gadk-eval-monitor": {"gadk-agent", "gadk-cloudtrace", "gadk-engine", "gadk-eval",
-                          "gadk-gemini", "gadk-model", "gadk-platform", "gadk-prompts",
-                          "gadk-prompts-cli"},
+    "gadk-eval-monitor": {"gadk-agent", "gadk-cloudtrace", "gadk-decide", "gadk-engine",
+                          "gadk-eval", "gadk-gemini", "gadk-model", "gadk-platform",
+                          "gadk-prompts", "gadk-prompts-cli"},
     "gadk-decide": {"gadk-genai", "gadk-model", "gadk-gemini", "gadk-agent"},
     "gadk": {"gadk-genai", "gadk-platform", "gadk-model", "gadk-session", "gadk-gemini",
              "gadk-agent", "gadk-engine", "gadk-tools", "gadk-auth", "gadk-mcp", "gadk-artifact",

@@ -478,11 +478,11 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-session -> gadk-memory creates a cycle" in e for e in errs), errs)
 
-    def test_eval_monitor_edges_are_exactly_agent_cloudtrace_engine_eval_gemini_model_platform_prompts_prompts_cli(self):
+    def test_eval_monitor_edges_are_exactly_agent_cloudtrace_decide_engine_eval_gemini_model_platform_prompts_prompts_cli(self):
         self.assertEqual(cwd.ALLOWED["gadk-eval-monitor"],
-                         {"gadk-agent", "gadk-cloudtrace", "gadk-engine", "gadk-eval",
-                          "gadk-gemini", "gadk-model", "gadk-platform", "gadk-prompts",
-                          "gadk-prompts-cli"})
+                         {"gadk-agent", "gadk-cloudtrace", "gadk-decide", "gadk-engine",
+                          "gadk-eval", "gadk-gemini", "gadk-model", "gadk-platform",
+                          "gadk-prompts", "gadk-prompts-cli"})
         # Only gadk-analytics (`cost_of` prices with its PriceTable) and the console (its Evals
         # pages) depend on it; the façade does not.
         self.assertEqual([c for c, deps in cwd.ALLOWED.items() if "gadk-eval-monitor" in deps],
@@ -591,7 +591,7 @@ class EdgeTest(unittest.TestCase):
         self.assertTrue(any("gadk-eval-monitor -> gadk-prompts-cli is missing" in e for e in errs), errs)
 
     def test_eval_monitor_missing_eval_edge_is_rejected(self):
-        self.edit("gadk-eval-monitor", "gadk-eval = { workspace = true }\n", "")
+        self.edit("gadk-eval-monitor", 'gadk-eval = { workspace = true, features = ["decide"] }\n', "")
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-eval-monitor -> gadk-eval is missing" in e for e in errs), errs)
 
@@ -672,14 +672,20 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-decide -> gadk-gemini is missing" in e for e in errs), errs)
 
-    def test_the_facade_and_eval_depend_on_decide_optionally(self):
+    def test_the_facade_eval_and_eval_monitor_depend_on_decide(self):
         self.assertEqual(sorted(c for c, deps in cwd.ALLOWED.items() if "gadk-decide" in deps),
-                         ["gadk", "gadk-eval"])
+                         ["gadk", "gadk-eval", "gadk-eval-monitor"])
         self.assertIn(("gadk", "gadk-decide"), cwd.OPTIONAL)
+        self.assertNotIn(("gadk-eval-monitor", "gadk-decide"), cwd.OPTIONAL)
         self.edit("gadk", "gadk-decide = { workspace = true, optional = true }",
                   "gadk-decide = { workspace = true }")
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk -> gadk-decide must be optional = true" in e for e in errs), errs)
+
+    def test_eval_monitor_missing_decide_edge_is_rejected(self):
+        self.edit("gadk-eval-monitor", "gadk-decide = { workspace = true }\n", "")
+        errs = cwd.check(self.repo)
+        self.assertTrue(any("gadk-eval-monitor -> gadk-decide is missing" in e for e in errs), errs)
 
     def test_eval_edges_are_its_stack_plus_optional_decide(self):
         self.assertEqual(cwd.ALLOWED["gadk-eval"],
