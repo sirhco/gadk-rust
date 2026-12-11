@@ -1,0 +1,29 @@
+[package]
+name = "gadk-guard"
+description = "Rollout guards for gadk prompt registries: compare a prompt rollout with its label on calls, feedback, cost, latency and eval scores, then advance, abort or wait"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gadk-eval = { workspace = true }
+gadk-model = { workspace = true }
+gadk-prompts = { workspace = true }
+async-trait = { workspace = true }
+chrono = { workspace = true }
+futures = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde-saphyr = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+gadk-genai = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }

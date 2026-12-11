@@ -20,7 +20,7 @@
 //! [`GuardSource::version_calls`], [`GuardSource::version_feedback`] and
 //! [`GuardSource::version_runs`]. A `sequential` guard first asks a fourth,
 //! [`GuardSource::rollout_start`], for its sample's start.
-//! [`BigQueryGuardSource`](crate::BigQueryGuardSource) reads them from the agent-analytics
+//! `gadk_eval_monitor::BigQueryGuardSource` reads them from the agent-analytics
 //! table; tests use a fake.
 
 use chrono::{DateTime, Utc};
@@ -28,7 +28,7 @@ use chrono::{DateTime, Utc};
 use crate::error::MonitorError;
 use crate::guard_spec::FeedbackSource;
 use crate::prices::TokenUsage;
-use crate::source::ProductionRun;
+use crate::run::ProductionRun;
 
 /// The guard's calls: the `LLM_REQUEST` rows with prompt `prompt`, label `label` and version
 /// `baseline` or `rollout`, logged in `[from, to)`.

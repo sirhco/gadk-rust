@@ -18,44 +18,15 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use gadk_eval::{Outcome, ScoreResult, judge_model_counts, judge_models_line};
+use gadk_eval::{Outcome, judge_model_counts, judge_models_line};
 use serde::{Deserialize, Serialize};
 
 use crate::error::MonitorError;
-use crate::source::ProductionRun;
+
+pub use gadk_guard::run::{MonitoredRun, Window};
 
 /// The longest rationale quoted in the summary.
 const RATIONALE_MAX: usize = 200;
-
-/// The time window a report covers: runs started in `[from, to)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Window {
-    /// The start (inclusive).
-    pub from: DateTime<Utc>,
-    /// The end (exclusive).
-    pub to: DateTime<Utc>,
-}
-
-/// One graded run.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct MonitoredRun {
-    /// The run.
-    pub run: ProductionRun,
-    /// One result per scorer of the spec, in spec order.
-    pub scores: Vec<ScoreResult>,
-}
-
-impl MonitoredRun {
-    /// Whether every score passed.
-    pub fn passed(&self) -> bool {
-        self.scores.iter().all(|s| s.outcome == Outcome::Pass)
-    }
-
-    /// Whether any score is an error.
-    pub fn errored(&self) -> bool {
-        self.scores.iter().any(|s| s.outcome == Outcome::Error)
-    }
-}
 
 /// The result of one monitor run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -200,6 +171,8 @@ fn time(t: DateTime<Utc>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use gadk_eval::ScoreResult;
+
     use crate::testutil::{at, run};
 
     use super::*;

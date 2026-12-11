@@ -509,9 +509,13 @@ impl Backends for CloudBackends {
                 dataset,
                 table,
             } => Ok(bigquery_source(project, dataset, table)?),
-            SourceSpec::CloudTrace { project } => {
+            SourceSpec::CloudTrace { project, .. } => {
                 Ok(Arc::new(CloudTraceTranscriptSource::new(project)?))
             }
+            _ => Err(MonitorError::Spec(format!(
+                "unsupported source {}",
+                spec.describe()
+            ))),
         }
     }
 
@@ -575,6 +579,10 @@ impl Backends for CloudBackends {
             SourceSpec::CloudTrace { .. } => {
                 Err(MonitorError::Spec(WRITE_SCORES_NEEDS_BIGQUERY.into()))
             }
+            _ => Err(MonitorError::Spec(format!(
+                "unsupported source {}",
+                spec.describe()
+            ))),
         }
     }
 
@@ -2802,9 +2810,7 @@ mod tests {
 
     #[test]
     fn cloud_backends_reject_an_invalid_cloud_trace_project() {
-        let spec = SourceSpec::CloudTrace {
-            project: "bad project".into(),
-        };
+        let spec = SourceSpec::cloud_trace("bad project");
         let err = CloudBackends.source(&spec).err().unwrap();
         assert!(
             matches!(&err, MonitorError::Source(m) if m.contains("\"bad project\"")),

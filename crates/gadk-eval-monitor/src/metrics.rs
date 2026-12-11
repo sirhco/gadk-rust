@@ -487,7 +487,7 @@ mod tests {
 
     use super::*;
     use crate::gcp::NoAuth;
-    use crate::guard_report::{Action, CheckResult, SideValue, Unit, Verdict};
+    use crate::guard_report::{Action, CheckResult, Unit, Verdict};
     use crate::report::{MonitoredRun, Window};
     use crate::testutil::{at, run};
 
@@ -725,47 +725,37 @@ mod tests {
     }
 
     fn check(status: Status) -> CheckResult {
-        CheckResult {
-            name: "error_rate".into(),
-            unit: Unit::Rate,
-            baseline: SideValue {
-                value: Some(0.01),
-                n: 1000,
-            },
-            rollout: SideValue {
-                value: Some(0.02),
-                n: 100,
-            },
-            harm: Some(0.01),
-            interval: None,
-            z: None,
-            status,
-            reason: None,
-        }
+        serde_json::from_value(serde_json::json!({
+            "name": "error_rate",
+            "unit": Unit::Rate,
+            "baseline": { "value": 0.01, "n": 1000 },
+            "rollout": { "value": 0.02, "n": 100 },
+            "harm": 0.01,
+            "interval": null,
+            "status": status,
+            "reason": null,
+        }))
+        .unwrap()
     }
 
     fn guard(verdict: Verdict, checks: Vec<CheckResult>) -> GuardReport {
         let to = at(1_800_000_000);
-        GuardReport {
-            spec: "support-guard".into(),
-            generated_at: to,
-            window: Window {
-                from: to - TimeDelta::hours(1),
-                to,
-            },
-            source: "bigquery:p.d.t".into(),
-            prompt: "support/answer".into(),
-            label: "production".into(),
-            baseline: 3,
-            rollout: 4,
-            percent: 25,
-            checks,
-            verdict,
-            action: Action::None,
-            applied: false,
-            note: None,
-            stats: None,
-        }
+        serde_json::from_value(serde_json::json!({
+            "spec": "support-guard",
+            "generated_at": to,
+            "window": Window { from: to - TimeDelta::hours(1), to },
+            "source": "bigquery:p.d.t",
+            "prompt": "support/answer",
+            "label": "production",
+            "baseline": 3,
+            "rollout": 4,
+            "percent": 25,
+            "checks": checks,
+            "verdict": verdict,
+            "action": Action::None,
+            "applied": false,
+        }))
+        .unwrap()
     }
 
     #[test]

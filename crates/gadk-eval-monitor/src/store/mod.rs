@@ -522,7 +522,7 @@ mod tests {
         Variant, VariantReport,
     };
 
-    use crate::guard_report::{Action, CheckResult, SideValue, Status, Unit, Verdict};
+    use crate::guard_report::{Action, Status, Unit, Verdict};
     use crate::report::{MonitoredRun, Window};
     use crate::testutil::{at, run};
 
@@ -556,42 +556,31 @@ mod tests {
 
     /// A guard report of spec `name` made at `secs`, with one `ok` error-rate check.
     pub(crate) fn guard(name: &str, secs: i64) -> GuardReport {
-        GuardReport {
-            spec: name.into(),
-            generated_at: at(secs),
-            window: Window {
-                from: at(secs - 3_600),
-                to: at(secs),
-            },
-            source: "bigquery:p.d.t".into(),
-            prompt: "support".into(),
-            label: "production".into(),
-            baseline: 1,
-            rollout: 2,
-            percent: 10,
-            checks: vec![CheckResult {
-                name: "error_rate".into(),
-                unit: Unit::Rate,
-                baseline: SideValue {
-                    value: Some(0.01),
-                    n: 1000,
-                },
-                rollout: SideValue {
-                    value: Some(0.01),
-                    n: 200,
-                },
-                harm: Some(0.0),
-                interval: Some((-0.01, 0.012)),
-                z: None,
-                status: Status::Ok,
-                reason: None,
+        serde_json::from_value(serde_json::json!({
+            "spec": name,
+            "generated_at": at(secs),
+            "window": Window { from: at(secs - 3_600), to: at(secs) },
+            "source": "bigquery:p.d.t",
+            "prompt": "support",
+            "label": "production",
+            "baseline": 1,
+            "rollout": 2,
+            "percent": 10,
+            "checks": [{
+                "name": "error_rate",
+                "unit": Unit::Rate,
+                "baseline": { "value": 0.01, "n": 1000 },
+                "rollout": { "value": 0.01, "n": 200 },
+                "harm": 0.0,
+                "interval": [-0.01, 0.012],
+                "status": Status::Ok,
+                "reason": null,
             }],
-            verdict: Verdict::Advance,
-            action: Action::Ramp(25),
-            applied: false,
-            note: None,
-            stats: None,
-        }
+            "verdict": Verdict::Advance,
+            "action": Action::Ramp(25),
+            "applied": false,
+        }))
+        .unwrap()
     }
 
     /// A one-run report of `spec` made at `secs`; the run passes when `pass`.

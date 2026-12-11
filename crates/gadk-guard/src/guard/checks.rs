@@ -19,7 +19,7 @@ use crate::guard_source::{VersionCalls, VersionFeedback};
 use crate::guard_spec::{FeedbackSource, MIN_EVAL_RUNS};
 use crate::guard_stats::{Z95, anytime_z, classify, mixture_rho, newcombe_diff, welch_diff};
 use crate::prices::PriceTable;
-use crate::report::MonitoredRun;
+use crate::run::MonitoredRun;
 
 /// The two versions of a rollout and their calls.
 pub(super) struct Sides<'a> {

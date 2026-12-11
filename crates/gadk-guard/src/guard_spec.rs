@@ -57,7 +57,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::error::MonitorError;
-use crate::spec::{
+use crate::source::{
     JudgeSpec, SourceSpec, check_keys, is_monitor_name, needs_judge, parse_bigquery, parse_judge,
     parse_scorer, parse_window, required, yaml_value,
 };
@@ -364,14 +364,15 @@ fn parse(doc: &Value) -> Result<GuardSpec, String> {
             v,
             "judge",
             spec.source.project(),
-            crate::spec::DEFAULT_JUDGE_LOCATION,
+            crate::source::DEFAULT_JUDGE_LOCATION,
         )?),
     };
     Ok(spec)
 }
 
+#[doc(hidden)]
 /// The duration `key` (`<n>m`, `<n>h` or `<n>d`, at most 30 days).
-pub(crate) fn duration(v: Option<&Value>, key: &str) -> Result<TimeDelta, String> {
+pub fn duration(v: Option<&Value>, key: &str) -> Result<TimeDelta, String> {
     let d = v
         .and_then(Value::as_str)
         .and_then(parse_window)
@@ -382,9 +383,10 @@ pub(crate) fn duration(v: Option<&Value>, key: &str) -> Result<TimeDelta, String
     Ok(d)
 }
 
+#[doc(hidden)]
 /// `{ bigquery: { project, dataset, table } }`; Cloud Trace sources are refused, naming
 /// `command` (`guards` or `alerts`).
-pub(crate) fn parse_source(v: Option<&Value>, command: &str) -> Result<SourceSpec, String> {
+pub fn parse_source(v: Option<&Value>, command: &str) -> Result<SourceSpec, String> {
     let m = v
         .and_then(Value::as_object)
         .ok_or("`source` must be a mapping with `bigquery`")?;
@@ -767,7 +769,7 @@ judge:
             Some(JudgeSpec::new(
                 "gemini-3.8-flash",
                 "p",
-                crate::spec::DEFAULT_JUDGE_LOCATION
+                crate::source::DEFAULT_JUDGE_LOCATION
             ))
         );
     }
@@ -1337,7 +1339,8 @@ judge:
 
     #[test]
     fn the_example_spec_parses() {
-        let s = GuardSpec::from_yaml(include_str!("../examples/guard.yaml")).unwrap();
+        let s = GuardSpec::from_yaml(include_str!("../../gadk-eval-monitor/examples/guard.yaml"))
+            .unwrap();
         assert_eq!(s.name, "support-answer-guard");
         let kinds: Vec<&str> = s.checks.iter().map(Check::kind).collect();
         assert_eq!(
@@ -1361,7 +1364,8 @@ judge:
 
     #[test]
     fn the_example_spec_is_sequential() {
-        let s = GuardSpec::from_yaml(include_str!("../examples/guard.yaml")).unwrap();
+        let s = GuardSpec::from_yaml(include_str!("../../gadk-eval-monitor/examples/guard.yaml"))
+            .unwrap();
         assert!(s.sequential);
         assert_eq!(s.confidence, Some(0.95));
         assert_eq!(s.window, TimeDelta::days(30));

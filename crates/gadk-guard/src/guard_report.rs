@@ -21,7 +21,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::error::MonitorError;
-use crate::report::Window;
+use crate::run::Window;
 
 /// The outcome of one check.
 #[non_exhaustive]

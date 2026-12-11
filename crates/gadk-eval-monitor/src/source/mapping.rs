@@ -61,9 +61,7 @@ pub const MAPPED_EVENT_TYPES: [&str; 6] = [
     "INVOCATION_ERROR",
 ];
 
-/// The start of every note about a `TOOL_COMPLETED` row (a tool result that could not be read).
-/// Such notes leave `content_complete` and `tools_complete` set.
-pub(crate) const TOOL_RESULT_NOTE: &str = "TOOL_COMPLETED ";
+pub(crate) use gadk_guard::run::TOOL_RESULT_NOTE;
 
 /// The prefixes a piece of an `AGENT_RESPONSE` summary starts with (besides the piece `other`).
 const PIECE_PREFIXES: [&str; 5] = [
