@@ -21,7 +21,7 @@ use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -87,8 +87,8 @@ enum Outcome {
 /// Why a planned redial happened (the `reason` of the `live session: planned redial` log).
 #[derive(Clone, Copy)]
 enum PlannedReason {
-    /// No model turn open, no content waiting for its reply, no pending function response, no
-    /// held events, no write in flight.
+    /// No model turn open, no user turn or function response waiting for its reply, no pending
+    /// function response, no held events, no write in flight.
     SafePoint,
     /// The GoAway deadline passed first.
     Deadline,
@@ -114,10 +114,18 @@ struct SenderCtl {
     /// True while the sender writes a request it took.
     writing: Arc<AtomicBool>,
     /// True from the moment the sender takes a content (a user turn or a function response,
-    /// which the model answers) until the consumer sees that model turn complete or be
-    /// interrupted. Realtime input does not raise it. Per connection: a new connection starts
-    /// with it lowered, and the deadline still bounds a planned redial waiting on it.
+    /// which the model answers) until a model turn that answers it completes or is interrupted:
+    /// the safe point needs no user turn or function response waiting for its reply. A model
+    /// turn answers the user turns taken before its first content (see [`SenderCtl::sent`]) and
+    /// the function responses taken while it is open. Realtime input does not raise it. Per
+    /// connection: a new connection starts with it lowered, and the deadline still bounds a
+    /// planned redial waiting on it.
     awaiting_reply: Arc<AtomicBool>,
+    /// How many user turns (contents with no function response part) the sender took on this
+    /// connection, counted before `awaiting_reply` is raised. The consumer reads it when a model
+    /// turn starts; that turn's end lowers `awaiting_reply` only if no user turn was taken since
+    /// (a barge-in keeps it raised for a later model turn).
+    sent: Arc<AtomicU64>,
     /// Signalled when a write ends, so a planned redial waiting for it wakes at once.
     idle: Arc<Notify>,
 }
@@ -129,6 +137,7 @@ impl SenderCtl {
             exited: CancellationToken::new(),
             writing: Arc::new(AtomicBool::new(false)),
             awaiting_reply: Arc::new(AtomicBool::new(false)),
+            sent: Arc::new(AtomicU64::new(0)),
             idle: Arc::new(Notify::new()),
         }
     }
@@ -139,6 +148,24 @@ impl SenderCtl {
 
     fn is_awaiting_reply(&self) -> bool {
         self.awaiting_reply.load(Ordering::SeqCst)
+    }
+
+    /// How many user turns the sender has taken on this connection (see [`SenderCtl::sent`]).
+    fn user_turns_sent(&self) -> u64 {
+        self.sent.load(Ordering::SeqCst)
+    }
+
+    /// Ends a model turn that answers the first `answers_upto` user turns: lowers
+    /// `awaiting_reply` unless a newer user turn was taken. Store, then re-check, so a user turn
+    /// the sender takes during the clear raises it again rather than being lost.
+    fn end_model_turn(&self, answers_upto: u64) {
+        if self.user_turns_sent() != answers_upto {
+            return;
+        }
+        self.awaiting_reply.store(false, Ordering::SeqCst);
+        if self.user_turns_sent() != answers_upto {
+            self.awaiting_reply.store(true, Ordering::SeqCst);
+        }
     }
 
     /// Stops the sender after its current write and waits (up to [`CLOSE_TIMEOUT`]) until it
@@ -465,6 +492,9 @@ async fn session_task(
         // Whether a model turn is open: model content arrived since the last turn_complete or
         // interrupted.
         let mut turn_open = false;
+        // How many user turns the sender had taken when the open (or last) model turn started:
+        // that turn answers those, not one taken after it started (a barge-in).
+        let mut answers_upto: u64 = 0;
         // The deadline of a planned redial, set by a GoAway.
         let mut planned: Option<Instant> = None;
 
@@ -540,9 +570,17 @@ async fn session_task(
                     let turn_complete = ev.response.turn_complete;
                     let call_ev = has_calls.then(|| ev.clone());
                     if turn_complete || interrupted {
+                        if !turn_open {
+                            // A turn that no earlier content opened (a bare end, or content and
+                            // its end in one response) answers every user turn taken so far.
+                            answers_upto = ctl.user_turns_sent();
+                        }
                         turn_open = false;
-                        ctl.awaiting_reply.store(false, Ordering::SeqCst);
+                        ctl.end_model_turn(answers_upto);
                     } else if has_content {
+                        if !turn_open {
+                            answers_upto = ctl.user_turns_sent();
+                        }
                         turn_open = true;
                     }
                     if !sess.push_event(ev).await {
@@ -814,7 +852,7 @@ async fn reader(
 /// A planned redial cancels `ctl.drain`: an idle sender returns at once without taking a
 /// request; a write in progress finishes first (only `token` interrupts it). `ctl.writing` is
 /// raised while a taken request is written; `ctl.awaiting_reply` is
-/// raised when a content is taken, before its write.
+/// raised when a content is taken, before its write, after a user turn is counted in `ctl.sent`.
 async fn sender(
     conn: Arc<dyn LiveConnection>,
     token: CancellationToken,
@@ -837,8 +875,13 @@ async fn sender(
         };
         let _writing = Writing::start(&ctl);
         if let Some(content) = req.content {
-            // Raised before the write, so a reply that overtakes the write's return still
-            // lowers it.
+            // A user turn is counted first, so a model turn that started before it cannot
+            // lower the flag for it (a function response belongs to the open turn and is not
+            // counted). Raised before the write, so a reply that overtakes the write's return
+            // still lowers it.
+            if !content.parts.iter().any(|p| p.function_response.is_some()) {
+                ctl.sent.fetch_add(1, Ordering::SeqCst);
+            }
             ctl.awaiting_reply.store(true, Ordering::SeqCst);
             let sent = tokio::select! {
                 _ = token.cancelled() => return,
