@@ -74,7 +74,8 @@ bounded when the spec loads; a run with fewer turns gets an error result for tha
 60 s on the primary can use most of it before a backup is tried, so raise `timeout` with
 `fallback`, or set `max_retries: 0` to switch sooner. Backups share the judge's project.
 `--judge-mode batch` (Vertex batch jobs of `model`) and `--judge-backend eval-service` ignore
-`fallback` and `max_retries`.
+`fallback` and `max_retries`. `--judge-backend decide` uses both (see
+[Judge backends](#judge-backends)).
 
 Every judge score records the model that graded it as `judge_model`, `<model>@<location>`: the
 judge's `model@location`, or the backup's (for example `gemini-3.8-flash@global`) when a backup
@@ -252,7 +253,7 @@ A judge call that fails or times out is an error result for that scorer, not exi
 
 ## Judge backends
 
-`monitor`, `experiment`, `guard` and `guards` take `--judge-backend gemini|eval-service`
+`monitor`, `experiment`, `guard` and `guards` take `--judge-backend gemini|eval-service|decide`
 (default `gemini`) and `--eval-location <location>` (default `global`):
 
 - `gemini` grades `llm_judge`, `reference`, `grounded` and `safe` scorers with the spec's judge
@@ -270,14 +271,30 @@ A judge call that fails or times out is an error result for that scorer, not exi
   replies and the sources, so a reply that restates something only the user said may be flagged as
   ungrounded. A failed or slow call (longer than the judge's `timeout`) is an error result for that
   scorer, and nothing is retried.
+- `decide` grades them with typed decisions from `gadk-decide`: a `DecideJudge` (see the
+  [`gadk-eval` README](../gadk-eval/README.md#decide-judge)) over a `SamplingBackend`.
+  - Models: the spec's judge model in the judge's project and location. Each `fallback` model is
+    a backup at its own location. `max_retries` applies to every model, and `timeout` bounds each
+    decision.
+  - Pass rule: a score passes when its `P(pass)` is at least 0.5 and its score reaches the
+    scorer's `min_score`.
+  - `p_pass`: scores carry it. `--write-scores` writes it as `attributes.p_pass`, and the console
+    shows it.
+  - `judge_model`: the primary's `<model>@<location>`, even when backups answered some samples.
+  - Cost: each grade samples the model several times, so a large run makes more model calls than
+    `gemini`.
+  - Simulated `experiment` cases still use the judge model as the user simulator.
+  - It cannot be used with `--judge-mode batch` or `--pairwise` (exit 2).
 
 With `gemini`, `judge_model` is the label of the judge model that answered (see above). With
 `eval-service`, `llm_judge` and `reference` scores built from a service reply report the spec's
 judge model at `--eval-location` (for example `gemini-3.8-flash@global`); `grounded` and `safe`
 (the service's own judge) and failed calls report none. A custom `JudgeBackend` reports a model by
 overriding `grade_with_model` (see the [`gadk-eval` README](../gadk-eval/README.md#judge-backends)).
+With `decide`, `judge_model` is the primary's `<model>@<location>`, even when backups answered
+some samples.
 
-`--eval-location` is ignored with `gemini`. It defaults to `global`. Use `global`
+`--eval-location` is ignored with `gemini` and `decide`. It defaults to `global`. Use `global`
 (recommended) or a region such as `us-central1`; the evaluation service is not served at the
 multi-regions (`us`, `eu`), which are rejected. With `eval-service`, any other value exits 2
 before anything runs, for example `gadk-eval: monitor spec: --eval-location us is a
@@ -356,7 +373,7 @@ gadk-eval experiment experiments/support-v8.yaml --judge-mode batch \
   `--judge-backend gemini` (the default) and cannot be used with `experiment --pairwise`.
 - **Checks.** Before anything runs, `batch` exits 2 without `--batch-staging`, with a staging
   value that is not `gs://<bucket>/<prefix>`, with a bad `--batch-timeout`, with
-  `--judge-backend eval-service` or with `--pairwise`, for example
+  `--judge-backend eval-service` or `decide`, or with `--pairwise`, for example
   `gadk-eval: monitor spec: --judge-mode batch needs --batch-staging gs://<bucket>/<prefix>`.
   In `live` mode `--batch-staging` and `--batch-timeout` are ignored.
 - **Nothing to judge.** A `monitor` spec without a `judge` section, or a command whose runs ask
@@ -404,9 +421,10 @@ gadk-eval monitor monitors/support.yaml --out gs://my-bucket/monitors --write-sc
 - Row contents:
   - The value is the judge's 1-5 score (`data_type` `number`).
   - The comment is `pass: <rationale>` or `fail: <rationale>`.
-  - The attributes are `{"source": "judge", "author": <spec name>, "adk": {"invocation_id": …}}`,
-    plus `"judge_model": "<model>@<location>"` when the score has a judge model. The console
-    shows it in the trace's Judge section.
+  - The attributes are `{"source": "judge", "author": <spec name>, "adk": {"invocation_id": …}}`.
+    They add `"judge_model": "<model>@<location>"` when the score has a judge model, and
+    `"p_pass": <number>` when it has a P(pass) (`--judge-backend decide`). The console shows both
+    in the trace's Judge section.
   - `trace_id`, `session_id` and `invocation_id` are the run's, and `user_id` is NULL.
 - Dedupe:
   - One query per `monitor` command (for the whole report) finds the (invocation id, name) pairs

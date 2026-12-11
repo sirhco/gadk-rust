@@ -7,6 +7,32 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-eval`: `DecideJudge` (new feature `decide`) grades the `llm_judge`, `reference`,
+  `grounded` and `safe` scorers with typed decisions from `gadk-decide`.
+  - Each request becomes one decision about the text the `GeminiJudge` prompt grades, with a
+    `pass` yes/no question and a 1–5 `score` question.
+  - A verdict passes when `P(pass)` reaches the pass threshold (`with_pass_threshold`, default
+    0.5, in (0, 1]; `DecideJudgeError` otherwise). Its score is the most likely level, its
+    rationale is `P(pass) <p>; score <s> (p <q>)`, and the scorer's `min_score` still applies.
+  - Failed decisions, blocked input and missing or invalid answers are error results.
+- `gadk-eval`: `JudgedOutcome::p_pass` / `with_p_pass` and `ScoreResult::p_pass` / `with_p_pass`
+  carry a judge's pass probability. `p_pass` is left out of report JSON when unset, so older
+  reports still load.
+- `gadk-eval-monitor`: `--judge-backend decide` (`JudgeBackendChoice::Decide`) for `monitor`,
+  `experiment`, `guard` and `guards`.
+  - It grades with a `DecideJudge` over a `SamplingBackend` of the spec's judge model, its
+    backups (each at its own location), `max_retries` and `timeout`, and reports
+    `<model>@<location>` as `judge_model`.
+  - With `--judge-mode batch` or `--pairwise` it exits 2.
+  - `--write-scores` rows carry `attributes.p_pass` (`JudgeRow::p_pass`).
+- `gadk-analytics`: `ScoreRow::p_pass` (`with_p_pass`), read from `attributes.p_pass`.
+- `gadk-console`: the trace scores API returns `p_pass` when set (OpenAPI `ScoreRow.p_pass`), and
+  the review-mode Judge table has a P(pass) column. `gadk-console-client`'s `ScoreRow` has
+  `p_pass: Option<f64>`.
+- `gadk`: with `eval` on, the `decide` feature also exposes `gadk::eval::DecideJudge`.
+
 ## [0.5.58] - 2026-12-10
 
 ### Added
