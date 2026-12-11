@@ -18,15 +18,18 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt;
 use gadk_agent::{
-    AgentError, Context, EventStream, LiveReconnect, LiveRequest, LiveRunConfig, Tool, ToolError,
+    AgentError, Context, EventStream, LiveReconnect, LiveRequest, LiveRunConfig, LiveSession, Tool,
+    ToolError,
 };
 use gadk_genai::Content;
-use gadk_model::{Llm, ModelError};
+use gadk_model::{Llm, LlmResponse, ModelError};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 use tracing_subscriber::layer::SubscriberExt;
 
 use crate::llm::flow::{Flow, RequestProcessor};
@@ -56,13 +59,22 @@ struct Collected {
 
 /// Drains `stream` on its own task. Pushes are rendezvous, so draining must start before the
 /// flow is expected to make progress.
-fn collect(mut stream: EventStream) -> JoinHandle<Collected> {
-    tokio::spawn(async move {
+fn collect(stream: EventStream) -> JoinHandle<Collected> {
+    collect_counting(stream).0
+}
+
+/// [`collect`], plus a live count of the events drained so far. Pushes are rendezvous, so an
+/// event counted here has already been handled by the flow's consume loop.
+fn collect_counting(mut stream: EventStream) -> (JoinHandle<Collected>, Arc<AtomicUsize>) {
+    let seen = Arc::new(AtomicUsize::new(0));
+    let counter = seen.clone();
+    let task = tokio::spawn(async move {
         let mut got = Collected::default();
         while let Some(item) = stream.next().await {
             match item {
                 Ok(ev) => {
                     got.events += 1;
+                    counter.fetch_add(1, Ordering::SeqCst);
                     for part in ev.response.content.iter().flat_map(|c| &c.parts) {
                         if !part.text.is_empty() {
                             got.texts.push(part.text.clone());
@@ -73,7 +85,8 @@ fn collect(mut stream: EventStream) -> JoinHandle<Collected> {
             }
         }
         got
-    })
+    });
+    (task, seen)
 }
 
 /// Waits until `cond` holds, polling every 10 ms for up to 60 s of (paused) time. Never wait for
@@ -169,19 +182,31 @@ async fn an_invalid_policy_is_rejected_before_any_dial() {
     }
 }
 
-/// R4: with reconnects disabled the first resumable error ends the session; no redial.
+/// R4: with reconnects disabled the first resumable error ends the session; no redial. The
+/// flow logs the warning `live session: reconnect disabled` with its cause first.
 #[tokio::test(start_paused = true)]
 async fn disabled_reconnects_end_the_session_on_the_first_resumable_error() {
+    crate::telemetry::span_digest::pin_tracing_interest();
+    let capture = Capture::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
     let llm = ScriptedLiveLlm::with_dials(MODEL, vec![dies_at_once(), stays_up()]);
     let (ctx, _cancel) = live_ctx_with(reconnect_config(LiveReconnect::disabled()));
     let (sess, stream) = run_live(live_flow(llm.clone() as Arc<dyn Llm>), ctx).unwrap();
-    let got = collect(stream).await.unwrap();
+    let drained = collect(stream);
+    wait_for("the session to end", || drained.is_finished()).await;
+    let got = drained.await.unwrap();
     let _ = sess.close().await;
     let err = got.err.expect("the session ended without an error");
     assert_eq!(err.to_string(), "live session: reconnect disabled: EOF");
     assert_eq!(llm.connects(), 1);
     assert_eq!(got.events, 0);
     assert!(got.texts.is_empty());
+    let disabled = capture.named("live session: reconnect disabled");
+    assert_eq!(disabled.len(), 1, "{disabled:?}");
+    assert_eq!(disabled[0].target, "adk");
+    assert_eq!(disabled[0].level, tracing::Level::WARN);
+    assert_eq!(field(&disabled[0], "cause"), "EOF");
 }
 
 /// A dial that connects, sends setupComplete and the resumption handle `h1`, then runs `extra`.
@@ -505,6 +530,7 @@ async fn go_away_with_reconnects_disabled_does_not_redial() {
 #[derive(Clone, Debug)]
 struct Logged {
     target: String,
+    level: tracing::Level,
     message: String,
     fields: BTreeMap<String, String>,
 }
@@ -529,6 +555,7 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
         let message = fields.0.remove("message").unwrap_or_default();
         self.0.lock().push(Logged {
             target: event.metadata().target().to_owned(),
+            level: *event.metadata().level(),
             message,
             fields: fields.0,
         });
@@ -732,5 +759,284 @@ async fn a_user_turn_never_answered_redials_at_the_deadline() {
     assert_eq!(field(&planned[0], "reason"), "deadline");
     sess.close().await.unwrap();
     let got = drained.await.unwrap();
+    assert!(got.err.is_none(), "{:?}", got.err);
+}
+
+/// A response with only `interrupted` set: the server cut the model turn short (a barge-in).
+fn interrupted() -> ScriptStep {
+    ScriptStep::respond(LlmResponse {
+        interrupted: true,
+        ..Default::default()
+    })
+}
+
+/// A dial for the barge-in tests: once the flow wrote user turn A, the model starts answering it
+/// (no turn_complete); once the flow wrote user turn B too, the server interrupts that answer and
+/// sends a GoAway (10 s left).
+fn barge_in_dial() -> ScriptedDial {
+    with_handle(vec![
+        ScriptStep::WaitForRequests(1),
+        open_turn("answer to A"),
+        ScriptStep::WaitForRequests(2),
+        interrupted(),
+        go_away_step(10),
+    ])
+}
+
+/// Sends user turn A, waits until the start of the model's answer to it is on the stream (so
+/// that model turn started before B), then sends user turn B. Returns when B was taken; the
+/// GoAway of [`barge_in_dial`] arrives at that same (paused) instant.
+async fn barge_in(sess: &Arc<dyn LiveSession>, seen: &AtomicUsize) -> Instant {
+    sess.send(text_req("A")).await.unwrap();
+    // The resumption-handle event, then the start of the answer to A.
+    wait_for("the answer to A on the stream", || {
+        seen.load(Ordering::SeqCst) == 2
+    })
+    .await;
+    sess.send(text_req("B")).await.unwrap();
+    Instant::now()
+}
+
+/// R1: a user turn sent while the model answers the previous one (a barge-in) is not answered by
+/// that turn's `interrupted`: the redial waits until a later model turn completes, then happens at
+/// the safe point.
+#[tokio::test(start_paused = true)]
+async fn a_barge_in_waits_for_the_reply_to_the_newer_user_turn() {
+    crate::telemetry::span_digest::pin_tracing_interest();
+    let capture = Capture::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+    let llm = ScriptedLiveLlm::with_dials(MODEL, vec![barge_in_dial(), stays_up()]);
+    let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(5, 20)));
+    let (sess, stream) = run_live(live_flow(llm.clone() as Arc<dyn Llm>), ctx).unwrap();
+    let (drained, seen) = collect_counting(stream);
+    let sent_b = barge_in(&sess, &seen).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(llm.connects(), 1, "redialled while B waited for its reply");
+    assert!(llm.push_steps(
+        0,
+        vec![ScriptStep::respond(model_turn("answer to B", true))]
+    ));
+    wait_for("the planned redial", || llm.connects() == 2).await;
+    let waited = llm.connect_times()[1] - sent_b;
+    assert!(
+        waited >= Duration::from_secs(3) && waited < Duration::from_secs(9),
+        "redialled {waited:?} after B, not when its reply completed"
+    );
+    let planned = capture.named("live session: planned redial");
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    assert_eq!(field(&planned[0], "reason"), "safe_point");
+    assert_eq!(sent_texts(&llm.connection_sent(0)), vec!["A", "B"]);
+    sess.close().await.unwrap();
+    let got = drained.await.unwrap();
+    assert_eq!(got.texts, vec!["answer to A", "answer to B"]);
+    assert!(got.err.is_none(), "{:?}", got.err);
+}
+
+/// R3: a barge-in the model never answers is cut at the deadline, time_left − 1 s.
+#[tokio::test(start_paused = true)]
+async fn a_barge_in_never_answered_redials_at_the_deadline() {
+    crate::telemetry::span_digest::pin_tracing_interest();
+    let capture = Capture::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+    let llm = ScriptedLiveLlm::with_dials(MODEL, vec![barge_in_dial(), stays_up()]);
+    let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(5, 20)));
+    let (sess, stream) = run_live(live_flow(llm.clone() as Arc<dyn Llm>), ctx).unwrap();
+    let (drained, seen) = collect_counting(stream);
+    let sent_b = barge_in(&sess, &seen).await;
+    wait_for("the planned redial", || llm.connects() == 2).await;
+    assert_eq!(llm.connect_times()[1] - sent_b, Duration::from_secs(9));
+    let planned = capture.named("live session: planned redial");
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    assert_eq!(field(&planned[0], "reason"), "deadline");
+    sess.close().await.unwrap();
+    let got = drained.await.unwrap();
+    assert!(got.err.is_none(), "{:?}", got.err);
+}
+
+/// R2: user turns sent before the model's reply started are all answered by it: its
+/// turn_complete makes the safe point at once.
+#[tokio::test(start_paused = true)]
+async fn user_turns_sent_before_the_reply_are_answered_by_it() {
+    crate::telemetry::span_digest::pin_tracing_interest();
+    let capture = Capture::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+    let llm = ScriptedLiveLlm::with_dials(
+        MODEL,
+        vec![
+            with_handle(vec![
+                ScriptStep::WaitForRequests(2),
+                ScriptStep::respond(model_turn("answer", true)),
+                go_away_step(10),
+            ]),
+            stays_up(),
+        ],
+    );
+    let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(5, 20)));
+    let (sess, stream) = run_live(live_flow(llm.clone() as Arc<dyn Llm>), ctx).unwrap();
+    let drained = collect(stream);
+    sess.send(text_req("A")).await.unwrap();
+    sess.send(text_req("B")).await.unwrap();
+    let sent_b = Instant::now();
+    wait_for("the planned redial", || llm.connects() == 2).await;
+    assert_eq!(llm.connect_times()[1] - sent_b, Duration::ZERO);
+    let planned = capture.named("live session: planned redial");
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    assert_eq!(field(&planned[0], "reason"), "safe_point");
+    sess.close().await.unwrap();
+    let got = drained.await.unwrap();
+    assert_eq!(got.texts, vec!["answer"]);
+    assert!(got.err.is_none(), "{:?}", got.err);
+}
+
+/// R1: a function response sent inside an open model turn (a tool round-trip) is answered by
+/// that turn: its turn_complete makes the safe point at once.
+#[tokio::test(start_paused = true)]
+async fn a_tool_round_trip_is_answered_by_its_own_turn() {
+    crate::telemetry::span_digest::pin_tracing_interest();
+    let capture = Capture::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+    let llm = ScriptedLiveLlm::with_dials(
+        MODEL,
+        vec![
+            with_handle(vec![
+                ScriptStep::respond(tool_call(&[("call_1", "ping")])),
+                // The flow wrote the function response.
+                ScriptStep::WaitForRequests(1),
+                ScriptStep::respond(model_turn("pong", true)),
+                go_away_step(10),
+            ]),
+            stays_up(),
+        ],
+    );
+    let flow = Arc::new(Flow {
+        model: Some(llm.clone() as Arc<dyn Llm>),
+        request_processors: vec![live_config_processor as RequestProcessor],
+        tools: parking_lot::RwLock::new(vec![ping_tool()]),
+        ..Default::default()
+    });
+    let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(5, 20)));
+    let (sess, stream) = run_live(flow, ctx).unwrap();
+    let drained = collect(stream);
+    wait_for("the planned redial", || llm.connects() == 2).await;
+    let times = llm.connect_times();
+    assert_eq!(times[1] - times[0], Duration::ZERO);
+    let planned = capture.named("live session: planned redial");
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    assert_eq!(field(&planned[0], "reason"), "safe_point");
+    assert_eq!(ping_responses(&llm.connection_sent(0)), 1);
+    sess.close().await.unwrap();
+    let got = drained.await.unwrap();
+    assert_eq!(got.texts, vec!["pong"]);
+    assert!(got.err.is_none(), "{:?}", got.err);
+}
+
+/// A dial with a handle whose server sends a GoAway (10 s left) right away.
+fn go_away_at_once() -> ScriptedDial {
+    with_handle(vec![go_away_step(10)])
+}
+
+/// R5: planned redials of connections that lived less than healthy_uptime count as short-lived:
+/// past max_short_lived the session ends with the budget error instead of redialing, with no
+/// backoff before that and no `planned redial` line for the refused one.
+#[tokio::test(start_paused = true)]
+async fn short_planned_redials_count_toward_max_short_lived() {
+    crate::telemetry::span_digest::pin_tracing_interest();
+    let capture = Capture::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+    let llm = ScriptedLiveLlm::with_dials(
+        MODEL,
+        vec![go_away_at_once(), go_away_at_once(), go_away_at_once()],
+    );
+    let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(5, 2)));
+    let (sess, stream) = run_live(live_flow(llm.clone() as Arc<dyn Llm>), ctx).unwrap();
+    let drained = collect(stream);
+    wait_for("the session to end", || drained.is_finished()).await;
+    let got = drained.await.unwrap();
+    let _ = sess.close().await;
+    let err = got.err.expect("the session did not give up");
+    assert!(is_live_reconnect_exhausted(&err), "{err}");
+    assert_eq!(
+        err.to_string(),
+        "live session: reconnect budget exhausted: 2 short-lived connections in one invocation"
+    );
+    assert_eq!(llm.connects(), 3);
+    let times = llm.connect_times();
+    assert!(
+        times.iter().all(|t| *t == times[0]),
+        "a planned redial backed off: {times:?}"
+    );
+    let planned = capture.named("live session: planned redial");
+    let counts: Vec<&str> = planned.iter().map(|l| field(l, "short_lived")).collect();
+    assert_eq!(counts, vec!["1", "2"], "{planned:?}");
+}
+
+/// R5: a planned redial after a connection that outlived healthy_uptime (1 s here) is not
+/// short-lived.
+#[tokio::test(start_paused = true)]
+async fn a_planned_redial_after_a_long_connection_is_not_short_lived() {
+    crate::telemetry::span_digest::pin_tracing_interest();
+    let capture = Capture::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+    let llm = ScriptedLiveLlm::with_dials(MODEL, vec![with_handle(Vec::new()), stays_up()]);
+    let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(5, 20)));
+    let (sess, stream) = run_live(live_flow(llm.clone() as Arc<dyn Llm>), ctx).unwrap();
+    let drained = collect(stream);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(llm.push_steps(0, vec![go_away_step(10)]));
+    wait_for("the planned redial", || llm.connects() == 2).await;
+    let planned = capture.named("live session: planned redial");
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    assert_eq!(field(&planned[0], "reason"), "safe_point");
+    assert_eq!(field(&planned[0], "short_lived"), "0");
+    sess.close().await.unwrap();
+    let got = drained.await.unwrap();
+    assert!(got.err.is_none(), "{:?}", got.err);
+}
+
+/// R1 when the consumer lags: the start of the answer to A was already read from the connection
+/// (but not yet handled, because the caller is not draining the stream) when user turn B was
+/// sent. That turn answers A only, so its `interrupted` keeps the redial waiting for B's reply.
+#[tokio::test(start_paused = true)]
+async fn a_barge_in_while_the_consumer_lags_waits_for_the_newer_user_turn() {
+    crate::telemetry::span_digest::pin_tracing_interest();
+    let capture = Capture::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+    let llm = ScriptedLiveLlm::with_dials(MODEL, vec![barge_in_dial(), stays_up()]);
+    let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(5, 20)));
+    let (sess, stream) = run_live(live_flow(llm.clone() as Arc<dyn Llm>), ctx).unwrap();
+    // Nothing drains the stream yet: the consumer blocks pushing the resumption-handle event.
+    sess.send(text_req("A")).await.unwrap();
+    // Paused time advances only once every task is parked: by then the reader has read the
+    // start of the answer to A and queued it behind the blocked consumer.
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    sess.send(text_req("B")).await.unwrap();
+    let sent_b = Instant::now();
+    let drained = collect(stream);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(llm.connects(), 1, "redialled while B waited for its reply");
+    assert!(llm.push_steps(
+        0,
+        vec![ScriptStep::respond(model_turn("answer to B", true))]
+    ));
+    wait_for("the planned redial", || llm.connects() == 2).await;
+    let waited = llm.connect_times()[1] - sent_b;
+    assert!(
+        waited >= Duration::from_secs(3) && waited < Duration::from_secs(9),
+        "redialled {waited:?} after B, not when its reply completed"
+    );
+    let planned = capture.named("live session: planned redial");
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    assert_eq!(field(&planned[0], "reason"), "safe_point");
+    assert_eq!(sent_texts(&llm.connection_sent(0)), vec!["A", "B"]);
+    sess.close().await.unwrap();
+    let got = drained.await.unwrap();
+    assert_eq!(got.texts, vec!["answer to A", "answer to B"]);
     assert!(got.err.is_none(), "{:?}", got.err);
 }

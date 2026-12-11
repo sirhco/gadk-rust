@@ -21,7 +21,7 @@ use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -66,7 +66,9 @@ const GO_AWAY_MARGIN: Duration = Duration::from_secs(1);
 /// What a connection's reader and sender report to the consumer loop (events and errors).
 /// `Event` is boxed (clippy::large_enum_variant), as runner/mod.rs `Processed::Event(Box<Event>)` does.
 enum ConnMsg {
-    Event(Box<Event>),
+    /// An event, and how many user turns the sender had taken (`SenderCtl::sent`) when the
+    /// reader received its response: the user turns a model turn opened by it answers.
+    Event(Box<Event>, u64),
     /// The failure and when it was produced.
     Error(LiveConnError, Instant),
     /// The server's GoAway: the time it says is left, and when it arrived.
@@ -87,8 +89,8 @@ enum Outcome {
 /// Why a planned redial happened (the `reason` of the `live session: planned redial` log).
 #[derive(Clone, Copy)]
 enum PlannedReason {
-    /// No model turn open, no content waiting for its reply, no pending function response, no
-    /// held events, no write in flight.
+    /// No model turn open, no user turn or function response waiting for its reply, no pending
+    /// function response, no held events, no write in flight.
     SafePoint,
     /// The GoAway deadline passed first.
     Deadline,
@@ -114,10 +116,20 @@ struct SenderCtl {
     /// True while the sender writes a request it took.
     writing: Arc<AtomicBool>,
     /// True from the moment the sender takes a content (a user turn or a function response,
-    /// which the model answers) until the consumer sees that model turn complete or be
-    /// interrupted. Realtime input does not raise it. Per connection: a new connection starts
-    /// with it lowered, and the deadline still bounds a planned redial waiting on it.
+    /// which the model answers) until a model turn that answers it completes or is interrupted:
+    /// the safe point needs no user turn or function response waiting for its reply. A model
+    /// turn answers the user turns taken before its first content (see [`SenderCtl::sent`]) and
+    /// the function responses taken while it is open. Realtime input does not raise it. Per
+    /// connection: a new connection starts with it lowered, and the deadline still bounds a
+    /// planned redial waiting on it.
     awaiting_reply: Arc<AtomicBool>,
+    /// How many user turns (contents with no function response part) the sender took on this
+    /// connection, counted before `awaiting_reply` is raised. The reader stamps each response
+    /// with it the moment `recv` returns (so a lagging consumer does not count a later user turn
+    /// as answered); the stamp of a model turn's first content is what that turn answers, and its
+    /// end lowers `awaiting_reply` only if no user turn was taken since (a barge-in keeps it
+    /// raised for a later model turn).
+    sent: Arc<AtomicU64>,
     /// Signalled when a write ends, so a planned redial waiting for it wakes at once.
     idle: Arc<Notify>,
 }
@@ -129,6 +141,7 @@ impl SenderCtl {
             exited: CancellationToken::new(),
             writing: Arc::new(AtomicBool::new(false)),
             awaiting_reply: Arc::new(AtomicBool::new(false)),
+            sent: Arc::new(AtomicU64::new(0)),
             idle: Arc::new(Notify::new()),
         }
     }
@@ -139,6 +152,24 @@ impl SenderCtl {
 
     fn is_awaiting_reply(&self) -> bool {
         self.awaiting_reply.load(Ordering::SeqCst)
+    }
+
+    /// How many user turns the sender has taken on this connection (see [`SenderCtl::sent`]).
+    fn user_turns_sent(&self) -> u64 {
+        self.sent.load(Ordering::SeqCst)
+    }
+
+    /// Ends a model turn that answers the first `answers_upto` user turns: lowers
+    /// `awaiting_reply` unless a newer user turn was taken. Store, then re-check, so a user turn
+    /// the sender takes during the clear raises it again rather than being lost.
+    fn end_model_turn(&self, answers_upto: u64) {
+        if self.user_turns_sent() != answers_upto {
+            return;
+        }
+        self.awaiting_reply.store(false, Ordering::SeqCst);
+        if self.user_turns_sent() != answers_upto {
+            self.awaiting_reply.store(true, Ordering::SeqCst);
+        }
     }
 
     /// Stops the sender after its current write and waits (up to [`CLOSE_TIMEOUT`]) until it
@@ -310,7 +341,7 @@ async fn session_task(
     let ctx_token = ctx.cancellation_token().clone();
     // reconnect_attempts counts consecutive reconnects since a connection last worked (content,
     // or outliving healthy_uptime) and drives the backoff; short_lived counts only connections
-    // that died inside healthy_uptime and never resets.
+    // that died, or were replaced by a planned redial, inside healthy_uptime and never resets.
     let mut reconnect_attempts = 0usize;
     let mut short_lived = 0usize;
     let mut current_backoff = policy.initial_backoff;
@@ -325,7 +356,8 @@ async fn session_task(
     // events that arrive are held in order; errors are handled at once. A planned redial
     // carries both over to the next connection; a reactive reconnect drops them.
     let mut pending_send: Option<LiveRequest> = None;
-    let mut held: VecDeque<Box<Event>> = VecDeque::new();
+    // Each held event keeps the stamp the reader gave it (see `ConnMsg::Event`).
+    let mut held: VecDeque<(Box<Event>, u64)> = VecDeque::new();
     // Set by a planned (GoAway) redial: the next dial skips the budget and the backoff once.
     let mut planned_redial = false;
 
@@ -448,6 +480,7 @@ async fn session_task(
         tasks.spawn(reader(
             conn.clone(),
             conn_token.clone(),
+            ctl.sent.clone(),
             tx.clone(),
             ctx.clone(),
             sess.clone(),
@@ -465,6 +498,10 @@ async fn session_task(
         // Whether a model turn is open: model content arrived since the last turn_complete or
         // interrupted.
         let mut turn_open = false;
+        // How many user turns the sender had taken when the reader received the first response
+        // of the open (or last) model turn: that turn answers those, not one taken after it
+        // started (a barge-in).
+        let mut answers_upto: u64 = 0;
         // The deadline of a planned redial, set by a GoAway.
         let mut planned: Option<Instant> = None;
 
@@ -485,9 +522,29 @@ async fn session_task(
                     None
                 };
                 if let Some(reason) = reason {
+                    // A server that keeps sending GoAway right after connecting would otherwise
+                    // loop forever: a short connection counts toward max_short_lived (but never
+                    // toward max_attempts, and a planned redial never backs off).
+                    if Instant::now().saturating_duration_since(connected_at)
+                        < policy.healthy_uptime
+                    {
+                        short_lived += 1;
+                    }
+                    if short_lived > policy.max_total {
+                        sess.fail(live_reconnect_gave_up_error(
+                            format!(
+                                "{} short-lived connections in one invocation",
+                                policy.max_total
+                            ),
+                            None,
+                        ))
+                        .await;
+                        break 'consume Outcome::Stop;
+                    }
                     tracing::info!(
                         target: "adk",
                         reason = reason.as_str(),
+                        short_lived,
                         "live session: planned redial"
                     );
                     ctl.drain_and_wait().await;
@@ -500,7 +557,7 @@ async fn session_task(
                 None
             };
             let msg = match held_ev {
-                Some(ev) => Some(ConnMsg::Event(ev)),
+                Some((ev, stamp)) => Some(ConnMsg::Event(ev, stamp)),
                 None => tokio::select! {
                     queued = queue_pending(&sess, pending_send.clone()) => {
                         if !queued {
@@ -521,8 +578,10 @@ async fn session_task(
                 },
             };
             match msg {
-                Some(ConnMsg::Event(ev)) if pending_send.is_some() => held.push_back(ev),
-                Some(ConnMsg::Event(ev)) => {
+                Some(ConnMsg::Event(ev, stamp)) if pending_send.is_some() => {
+                    held.push_back((ev, stamp));
+                }
+                Some(ConnMsg::Event(ev, stamp)) => {
                     let mut ev = *ev;
                     let has_calls = !function_calls(ev.response.content.as_ref()).is_empty();
                     let mut tools: HashMap<String, Arc<dyn Tool>> = HashMap::new();
@@ -540,9 +599,18 @@ async fn session_task(
                     let turn_complete = ev.response.turn_complete;
                     let call_ev = has_calls.then(|| ev.clone());
                     if turn_complete || interrupted {
+                        if !turn_open {
+                            // A turn that no earlier content opened (a bare end, or content and
+                            // its end in one response) answers every user turn taken before the
+                            // reader received it.
+                            answers_upto = stamp;
+                        }
                         turn_open = false;
-                        ctl.awaiting_reply.store(false, Ordering::SeqCst);
+                        ctl.end_model_turn(answers_upto);
                     } else if has_content {
+                        if !turn_open {
+                            answers_upto = stamp;
+                        }
                         turn_open = true;
                     }
                     if !sess.push_event(ev).await {
@@ -649,6 +717,7 @@ async fn session_task(
                 }
                 Some(ConnMsg::Error(err, at)) => {
                     if err.is_resumable() && !reconnect_enabled {
+                        tracing::warn!(target: "adk", cause = %err, "live session: reconnect disabled");
                         sess.fail(live_reconnect_disabled_error(err)).await;
                         break 'consume Outcome::Stop;
                     }
@@ -688,6 +757,11 @@ async fn session_task(
                 is_reconnect = true;
             }
             Outcome::Planned => {
+                // The new connection counts its user turns from zero, and every held event was
+                // received before any of them.
+                for (_, stamp) in held.iter_mut() {
+                    *stamp = 0;
+                }
                 planned_redial = true;
                 is_reconnect = true;
             }
@@ -738,10 +812,12 @@ async fn report(token: &CancellationToken, tx: &mpsc::Sender<ConnMsg>, err: Live
     }
 }
 
-/// The reader task: reads responses from the model connection.
+/// The reader task: reads responses from the model connection. Each event carries the value of
+/// `sent` (the sender's user-turn count) read the moment its response was received.
 async fn reader(
     conn: Arc<dyn LiveConnection>,
     token: CancellationToken,
+    sent: Arc<AtomicU64>,
     tx: mpsc::Sender<ConnMsg>,
     ctx: InvocationContext,
     sess: Arc<LiveSessionImpl>,
@@ -765,6 +841,9 @@ async fn reader(
                 return;
             }
         };
+        // Read before anything else: a user turn the sender takes after this is not answered by
+        // a model turn this response opens.
+        let user_turns = sent.load(Ordering::SeqCst);
         if !resp.session_resumption_handle.is_empty() {
             tracing::debug!(handle = %resp.session_resumption_handle, "received session resumption handle");
             ctx.set_live_session_resumption_handle(&resp.session_resumption_handle);
@@ -796,7 +875,7 @@ async fn reader(
         ev.response = resp;
         tokio::select! {
             _ = token.cancelled() => return,
-            r = tx.send(ConnMsg::Event(Box::new(ev))) => if r.is_err() { return; },
+            r = tx.send(ConnMsg::Event(Box::new(ev), user_turns)) => if r.is_err() { return; },
         }
     }
 }
@@ -814,7 +893,7 @@ async fn reader(
 /// A planned redial cancels `ctl.drain`: an idle sender returns at once without taking a
 /// request; a write in progress finishes first (only `token` interrupts it). `ctl.writing` is
 /// raised while a taken request is written; `ctl.awaiting_reply` is
-/// raised when a content is taken, before its write.
+/// raised when a content is taken, before its write, after a user turn is counted in `ctl.sent`.
 async fn sender(
     conn: Arc<dyn LiveConnection>,
     token: CancellationToken,
@@ -837,8 +916,13 @@ async fn sender(
         };
         let _writing = Writing::start(&ctl);
         if let Some(content) = req.content {
-            // Raised before the write, so a reply that overtakes the write's return still
-            // lowers it.
+            // A user turn is counted first, so a model turn that started before it cannot
+            // lower the flag for it (a function response belongs to the open turn and is not
+            // counted). Raised before the write, so a reply that overtakes the write's return
+            // still lowers it.
+            if !content.parts.iter().any(|p| p.function_response.is_some()) {
+                ctl.sent.fetch_add(1, Ordering::SeqCst);
+            }
             ctl.awaiting_reply.store(true, Ordering::SeqCst);
             let sent = tokio::select! {
                 _ = token.cancelled() => return,
