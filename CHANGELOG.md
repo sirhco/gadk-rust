@@ -7,6 +7,27 @@ the public API.
 
 ## [Unreleased]
 
+### Fixed
+
+- `gadk-engine`: a GoAway-driven planned redial no longer cuts off a user turn sent while the
+  model was answering the previous one (a barge-in). The end of a model turn (`turn_complete` or
+  `interrupted`) now answers only the user turns sent before that turn's first content; a newer
+  user turn keeps the redial waiting until a later model turn ends, or until one second before
+  the server's deadline. The safe point needs no model turn open, no user turn or function
+  response waiting for its reply, no function response waiting to be sent, and no write in
+  flight.
+
+### Changed
+
+- `gadk-engine`: a planned redial after a connection that lived less than `healthy_uptime` now
+  counts as one short-lived connection; past `max_short_lived` the session ends with
+  `live session: reconnect budget exhausted: <n> short-lived connections in one invocation`
+  instead of redialing. Planned redials still never back off and never spend `max_attempts`.
+  The `live session: planned redial` log has a new `short_lived` field.
+- `gadk-engine`: with reconnects disabled (`LiveReconnect::disabled()`), a resumable connection
+  error now logs the warning `live session: reconnect disabled` (target `adk`, with its
+  `cause`) before the session fails with `live session: reconnect disabled: <cause>`.
+
 ## [0.5.59] - 2026-12-11
 
 ### Added
