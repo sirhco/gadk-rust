@@ -186,9 +186,11 @@ impl ScoreResult {
     }
 
     /// This result with [`p_pass`](Self::p_pass) set to the given probability.
+    ///
+    /// It is a probability; a non-finite value is stored as `None`.
     #[must_use]
     pub fn with_p_pass(mut self, p_pass: Option<f64>) -> Self {
-        self.p_pass = p_pass;
+        self.p_pass = p_pass.filter(|p| p.is_finite());
         self
     }
 }
@@ -322,5 +324,13 @@ mod tests {
         assert_eq!(p.with_p_pass(None).p_pass, None);
         assert_eq!(ScoreResult::check("contains", true, "").p_pass, None);
         assert_eq!(ScoreResult::error("llm_judge", "x").p_pass, None);
+    }
+
+    #[test]
+    fn score_result_with_p_pass_drops_non_finite_values() {
+        let r = ScoreResult::check("llm_judge", true, "");
+        assert_eq!(r.clone().with_p_pass(Some(0.5)).p_pass, Some(0.5));
+        assert_eq!(r.clone().with_p_pass(Some(f64::NAN)).p_pass, None);
+        assert_eq!(r.with_p_pass(Some(f64::INFINITY)).p_pass, None);
     }
 }

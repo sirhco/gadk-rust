@@ -12,9 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-#![cfg(feature = "decide")]
-
 //! Live test: `DecideJudge` over a Vertex AI `SamplingBackend` grades a correct and a wrong
 //! answer.
 //!
@@ -23,6 +20,9 @@
 //! ```
 //!
 //! Uses Application Default Credentials and `gemini-3.8-flash` at Vertex AI location `us`.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![cfg(feature = "decide")]
 
 use std::sync::Arc;
 use std::time::Duration;

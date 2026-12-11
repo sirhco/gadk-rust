@@ -15,6 +15,8 @@
 //! `--judge-backend decide`: the flag on every judged command, the batch and pairwise refusals,
 //! the default backends' refusal, and `p_pass` from the judge backend to the written judge rows.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use futures::future::BoxFuture;
 use gadk_eval::{JudgeOutcome, JudgeRequest, JudgedOutcome};
 use serde_json::json;

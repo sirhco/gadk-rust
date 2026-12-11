@@ -75,6 +75,9 @@ pub enum DecideJudgeError {
 /// for pass`), and score probabilities that are empty, non-finite or keyed other than `"0"` to `"4"`
 /// (`invalid score probabilities`).
 ///
+/// The rationale rounds `P(pass)` to two decimals while `p_pass` is exact, so `P(pass) 0.50` can
+/// print for a failing 0.495.
+///
 /// [`JudgedOutcome::model`] is the name given to [`DecideJudge::with_model`] for every outcome
 /// except a failed decision, which reports none.
 #[derive(Clone)]

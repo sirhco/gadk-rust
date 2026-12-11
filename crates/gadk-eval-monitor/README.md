@@ -79,7 +79,7 @@ bounded when the spec loads; a run with fewer turns gets an error result for tha
 
 Every judge score records the model that graded it as `judge_model`, `<model>@<location>`: the
 judge's `model@location`, or the backup's (for example `gemini-3.8-flash@global`) when a backup
-answered. Stored reports carry it on each score (left out when unknown), and the summaries of
+answered (with `decide`, always the primary; see [Judge backends](#judge-backends)). Stored reports carry it on each score (left out when unknown), and the summaries of
 `monitor` and `experiment` end with a line counting the scores per model, for example
 `judge models: gemini-3.8-flash@global 3, gemini-3.8-flash@us 41`. A judge error that no model
 reply caused (a model error or a timeout) has no `judge_model`, and the line is left out when no
@@ -282,7 +282,8 @@ A judge call that fails or times out is an error result for that scorer, not exi
     shows it.
   - `judge_model`: the primary's `<model>@<location>`, even when backups answered some samples.
   - Cost: each grade samples the model several times, so a large run makes more model calls than
-    `gemini`.
+    `gemini`. The per-decision `timeout` includes the wait for `SamplingBackend`'s concurrency
+    limit, so raise `judge.timeout` for large monitor runs.
   - Simulated `experiment` cases still use the judge model as the user simulator.
   - It cannot be used with `--judge-mode batch` or `--pairwise` (exit 2).
 
@@ -291,8 +292,6 @@ With `gemini`, `judge_model` is the label of the judge model that answered (see 
 judge model at `--eval-location` (for example `gemini-3.8-flash@global`); `grounded` and `safe`
 (the service's own judge) and failed calls report none. A custom `JudgeBackend` reports a model by
 overriding `grade_with_model` (see the [`gadk-eval` README](../gadk-eval/README.md#judge-backends)).
-With `decide`, `judge_model` is the primary's `<model>@<location>`, even when backups answered
-some samples.
 
 `--eval-location` is ignored with `gemini` and `decide`. It defaults to `global`. Use `global`
 (recommended) or a region such as `us-central1`; the evaluation service is not served at the

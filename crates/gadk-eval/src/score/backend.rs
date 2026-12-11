@@ -125,9 +125,11 @@ impl JudgedOutcome {
     }
 
     /// This outcome with [`p_pass`](Self::p_pass) set to `p_pass`.
+    ///
+    /// It is a probability; a non-finite value is stored as `None`.
     #[must_use]
     pub fn with_p_pass(mut self, p_pass: Option<f64>) -> Self {
-        self.p_pass = p_pass;
+        self.p_pass = p_pass.filter(|p| p.is_finite());
         self
     }
 }

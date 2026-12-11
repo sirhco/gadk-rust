@@ -303,7 +303,7 @@ mod tests {
         assert!(judge.seen.lock().unwrap().is_empty());
     }
 
-    /// Reports `0` with model `m@us` and P(pass) 0.9.
+    /// Grades every request with the given outcome, reporting model `m@us` and P(pass) 0.9.
     struct WithPPass(JudgeOutcome);
 
     impl JudgeBackend for WithPPass {

@@ -285,8 +285,8 @@ let evaluator = Evaluator::with_backend(Arc::new(judge));
 - **Errors.** Each of these is an error result with no `p_pass`:
   - a failed decision (the error's text)
   - blocked input (`input blocked: <reason>`)
-  - a missing answer (`no answer for pass`)
-  - an answer of the wrong kind (`unexpected answer for score`)
+  - a missing answer (`no answer for <id>`)
+  - an answer of the wrong kind (`unexpected answer for <id>`, where `<id>` is `pass` or `score`)
   - a non-finite `P(pass)` (`non-finite probability for pass`)
   - invalid score probabilities (`invalid score probabilities`)
 - **`p_pass`.** It is set on `JudgedOutcome::p_pass` and `ScoreResult::p_pass`. Reports leave it
