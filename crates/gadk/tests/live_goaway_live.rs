@@ -46,6 +46,8 @@ use tracing_subscriber::layer::SubscriberExt;
 const BOUND: Duration = Duration::from_secs(20 * 60);
 /// How long the test waits for the answer after the redial.
 const ANSWER_BOUND: Duration = Duration::from_secs(60);
+/// How long the test waits for the event stream to end once the session is closed.
+const DRAIN_BOUND: Duration = Duration::from_secs(10);
 
 /// One recorded tracing event: its message and fields.
 #[derive(Clone, Debug)]
@@ -246,6 +248,9 @@ async fn planned_redial_on_go_away() {
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
     session.close().await.unwrap();
-    let _ = drain.await;
+    tokio::time::timeout(DRAIN_BOUND, drain)
+        .await
+        .expect("the event stream did not end after close")
+        .unwrap();
     runner.close().await.unwrap();
 }

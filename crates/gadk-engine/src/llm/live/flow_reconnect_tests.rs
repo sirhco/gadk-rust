@@ -182,19 +182,31 @@ async fn an_invalid_policy_is_rejected_before_any_dial() {
     }
 }
 
-/// R4: with reconnects disabled the first resumable error ends the session; no redial.
+/// R4: with reconnects disabled the first resumable error ends the session; no redial. The
+/// flow logs the warning `live session: reconnect disabled` with its cause first.
 #[tokio::test(start_paused = true)]
 async fn disabled_reconnects_end_the_session_on_the_first_resumable_error() {
+    crate::telemetry::span_digest::pin_tracing_interest();
+    let capture = Capture::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
     let llm = ScriptedLiveLlm::with_dials(MODEL, vec![dies_at_once(), stays_up()]);
     let (ctx, _cancel) = live_ctx_with(reconnect_config(LiveReconnect::disabled()));
     let (sess, stream) = run_live(live_flow(llm.clone() as Arc<dyn Llm>), ctx).unwrap();
-    let got = collect(stream).await.unwrap();
+    let drained = collect(stream);
+    wait_for("the session to end", || drained.is_finished()).await;
+    let got = drained.await.unwrap();
     let _ = sess.close().await;
     let err = got.err.expect("the session ended without an error");
     assert_eq!(err.to_string(), "live session: reconnect disabled: EOF");
     assert_eq!(llm.connects(), 1);
     assert_eq!(got.events, 0);
     assert!(got.texts.is_empty());
+    let disabled = capture.named("live session: reconnect disabled");
+    assert_eq!(disabled.len(), 1, "{disabled:?}");
+    assert_eq!(disabled[0].target, "adk");
+    assert_eq!(disabled[0].level, tracing::Level::WARN);
+    assert_eq!(field(&disabled[0], "cause"), "EOF");
 }
 
 /// A dial that connects, sends setupComplete and the resumption handle `h1`, then runs `extra`.
@@ -518,6 +530,7 @@ async fn go_away_with_reconnects_disabled_does_not_redial() {
 #[derive(Clone, Debug)]
 struct Logged {
     target: String,
+    level: tracing::Level,
     message: String,
     fields: BTreeMap<String, String>,
 }
@@ -542,6 +555,7 @@ impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Capture {
         let message = fields.0.remove("message").unwrap_or_default();
         self.0.lock().push(Logged {
             target: event.metadata().target().to_owned(),
+            level: *event.metadata().level(),
             message,
             fields: fields.0,
         });
@@ -917,5 +931,70 @@ async fn a_tool_round_trip_is_answered_by_its_own_turn() {
     sess.close().await.unwrap();
     let got = drained.await.unwrap();
     assert_eq!(got.texts, vec!["pong"]);
+    assert!(got.err.is_none(), "{:?}", got.err);
+}
+
+/// A dial with a handle whose server sends a GoAway (10 s left) right away.
+fn go_away_at_once() -> ScriptedDial {
+    with_handle(vec![go_away_step(10)])
+}
+
+/// R5: planned redials of connections that lived less than healthy_uptime count as short-lived:
+/// past max_short_lived the session ends with the budget error instead of redialing, with no
+/// backoff before that and no `planned redial` line for the refused one.
+#[tokio::test(start_paused = true)]
+async fn short_planned_redials_count_toward_max_short_lived() {
+    crate::telemetry::span_digest::pin_tracing_interest();
+    let capture = Capture::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+    let llm = ScriptedLiveLlm::with_dials(
+        MODEL,
+        vec![go_away_at_once(), go_away_at_once(), go_away_at_once()],
+    );
+    let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(5, 2)));
+    let (sess, stream) = run_live(live_flow(llm.clone() as Arc<dyn Llm>), ctx).unwrap();
+    let drained = collect(stream);
+    wait_for("the session to end", || drained.is_finished()).await;
+    let got = drained.await.unwrap();
+    let _ = sess.close().await;
+    let err = got.err.expect("the session did not give up");
+    assert!(is_live_reconnect_exhausted(&err), "{err}");
+    assert_eq!(
+        err.to_string(),
+        "live session: reconnect budget exhausted: 2 short-lived connections in one invocation"
+    );
+    assert_eq!(llm.connects(), 3);
+    let times = llm.connect_times();
+    assert!(
+        times.iter().all(|t| *t == times[0]),
+        "a planned redial backed off: {times:?}"
+    );
+    let planned = capture.named("live session: planned redial");
+    let counts: Vec<&str> = planned.iter().map(|l| field(l, "short_lived")).collect();
+    assert_eq!(counts, vec!["1", "2"], "{planned:?}");
+}
+
+/// R5: a planned redial after a connection that outlived healthy_uptime (1 s here) is not
+/// short-lived.
+#[tokio::test(start_paused = true)]
+async fn a_planned_redial_after_a_long_connection_is_not_short_lived() {
+    crate::telemetry::span_digest::pin_tracing_interest();
+    let capture = Capture::default();
+    let _guard =
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(capture.clone()));
+    let llm = ScriptedLiveLlm::with_dials(MODEL, vec![with_handle(Vec::new()), stays_up()]);
+    let (ctx, _cancel) = live_ctx_with(reconnect_config(test_live_reconnect_policy(5, 20)));
+    let (sess, stream) = run_live(live_flow(llm.clone() as Arc<dyn Llm>), ctx).unwrap();
+    let drained = collect(stream);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(llm.push_steps(0, vec![go_away_step(10)]));
+    wait_for("the planned redial", || llm.connects() == 2).await;
+    let planned = capture.named("live session: planned redial");
+    assert_eq!(planned.len(), 1, "{planned:?}");
+    assert_eq!(field(&planned[0], "reason"), "safe_point");
+    assert_eq!(field(&planned[0], "short_lived"), "0");
+    sess.close().await.unwrap();
+    let got = drained.await.unwrap();
     assert!(got.err.is_none(), "{:?}", got.err);
 }

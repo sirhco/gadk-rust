@@ -337,7 +337,7 @@ async fn session_task(
     let ctx_token = ctx.cancellation_token().clone();
     // reconnect_attempts counts consecutive reconnects since a connection last worked (content,
     // or outliving healthy_uptime) and drives the backoff; short_lived counts only connections
-    // that died inside healthy_uptime and never resets.
+    // that died, or were replaced by a planned redial, inside healthy_uptime and never resets.
     let mut reconnect_attempts = 0usize;
     let mut short_lived = 0usize;
     let mut current_backoff = policy.initial_backoff;
@@ -515,9 +515,29 @@ async fn session_task(
                     None
                 };
                 if let Some(reason) = reason {
+                    // A server that keeps sending GoAway right after connecting would otherwise
+                    // loop forever: a short connection counts toward max_short_lived (but never
+                    // toward max_attempts, and a planned redial never backs off).
+                    if Instant::now().saturating_duration_since(connected_at)
+                        < policy.healthy_uptime
+                    {
+                        short_lived += 1;
+                    }
+                    if short_lived > policy.max_total {
+                        sess.fail(live_reconnect_gave_up_error(
+                            format!(
+                                "{} short-lived connections in one invocation",
+                                policy.max_total
+                            ),
+                            None,
+                        ))
+                        .await;
+                        break 'consume Outcome::Stop;
+                    }
                     tracing::info!(
                         target: "adk",
                         reason = reason.as_str(),
+                        short_lived,
                         "live session: planned redial"
                     );
                     ctl.drain_and_wait().await;
@@ -687,6 +707,7 @@ async fn session_task(
                 }
                 Some(ConnMsg::Error(err, at)) => {
                     if err.is_resumable() && !reconnect_enabled {
+                        tracing::warn!(target: "adk", cause = %err, "live session: reconnect disabled");
                         sess.fail(live_reconnect_disabled_error(err)).await;
                         break 'consume Outcome::Stop;
                     }
