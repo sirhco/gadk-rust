@@ -9,11 +9,12 @@ the public API.
 
 ### Fixed
 
-- `gadk-engine`: a GoAway-driven planned redial no longer cuts off a user turn sent while the
-  model was answering the previous one (a barge-in). The end of a model turn (`turn_complete` or
-  `interrupted`) now answers only the user turns sent before that turn's first content; a newer
-  user turn keeps the redial waiting until a later model turn ends, or until one second before
-  the server's deadline. The safe point needs no model turn open, no user turn or function
+- `gadk-engine`: a GoAway-driven planned redial no longer cuts off a user turn (content, not
+  realtime audio or video input) sent while the model was answering the previous one (a
+  barge-in). The end of a model turn (`turn_complete` or `interrupted`) now answers only the
+  user turns sent before that turn's first content was received; a newer user turn keeps the
+  redial waiting until a later model turn ends, or until one second before the server's
+  deadline. The safe point needs no model turn open, no user turn or function
   response waiting for its reply, no function response waiting to be sent, and no write in
   flight.
 

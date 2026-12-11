@@ -167,21 +167,21 @@ above the maximum) makes `run_live` fail before it connects, with
 resumable error ends the session with `live session: reconnect disabled: <cause>`, and a GoAway
 triggers no redial.
 
-The Live API sends `goAway` before it closes a connection at its lifetime limit. When
-reconnects are on and the session holds a resumption handle, the flow replaces the connection
-itself: at the first safe point (no model turn open, no user turn or function response waiting
-for its reply, no function response waiting to be sent, no write in flight) or one second before the server's deadline, whichever comes
-first. A model turn answers the user turns sent before its first content; a user turn sent
-while the model is answering (a barge-in) waits for a later model turn to complete or be
-interrupted. The old connection finishes its current write and takes no more input (a write
-still in flight one second after the deadline is cut off, and that request is lost although
-`send` returned); a function response not yet sent moves to the new connection. This planned
-redial does not back off and does not spend `max_attempts`; if its dial fails, the flow goes on
-as for any failed redial. A planned redial after a connection that lived less than
-`healthy_uptime` counts as one short-lived connection: past `max_short_lived` the session ends
-with `live session: reconnect budget exhausted: <n> short-lived connections in one invocation`
-instead of redialing. Without a handle, a GoAway is only logged and the connection is used
-until it drops.
+The Live API sends `goAway` before it closes a connection at its lifetime limit. When reconnects are
+on and the session holds a resumption handle, the flow replaces the connection itself: at the first
+safe point (no model turn open, no user turn or function response waiting for its reply, no function
+response waiting to be sent, no write in flight) or one second before the server's deadline,
+whichever comes first. A model turn answers the user turns sent before its first content; a user
+turn (content, not realtime audio or video input) sent while the model is answering (a barge-in)
+waits for a later model turn to complete or be interrupted. The old connection finishes its current
+write and takes no more input (a write still in flight one second after the deadline is cut off, and
+that request is lost although `send` returned); a function response not yet sent moves to the new
+connection. This planned redial does not back off and does not spend `max_attempts`; if its dial
+fails, the flow goes on as for any failed redial. A planned redial after a connection that lived
+less than `healthy_uptime` counts as one short-lived connection: past `max_short_lived` the session
+ends with `live session: reconnect budget exhausted: <n> short-lived connections in one invocation`
+instead of redialing. Without a handle, a GoAway is only logged and the connection is used until it
+drops.
 
 Set `session_resumption` (for example `Some(SessionResumptionConfig::default())`): the server
 only sends handles when it is set, and the first one only after the session's first turn (a
