@@ -717,6 +717,18 @@ fn after_keeps_the_outcome_of_far_away_sums() {
     );
 }
 
+/// A token expiring at the limit is used until a minute before it, also when a minute from now is
+/// past the limit.
+#[test]
+fn token_freshness_at_the_end_of_the_range() {
+    let f = fixture("https://accounts.example");
+    let token = UserToken::new("at", "", Timestamp::MAX, "");
+    for (secs_left, want) in [(61, true), (60, false), (59, false), (0, false)] {
+        *f.now.lock() = Timestamp::MAX - SignedDuration::from_secs(secs_left);
+        assert_eq!(f.provider.fresh(&token), want, "{secs_left} s left");
+    }
+}
+
 /// Whether a token with an extreme lifetime is used again a day after it was issued, as in gadk
 /// 0.5.x.
 #[tokio::test]

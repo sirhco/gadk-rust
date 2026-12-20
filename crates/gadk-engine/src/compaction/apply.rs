@@ -466,8 +466,9 @@ pub(crate) fn repair_after_append(
     }
     let mut corrected = stored.clone();
     corrected.id = String::new();
-    // Strictly after the record it corrects, at the resolution storage keeps, unless that record
-    // is at the end of `Timestamp`'s range.
+    // Strictly after the record it corrects, at the resolution storage keeps. At the end of
+    // `Timestamp`'s range the two get the same time; the SQL stores then order them by event id,
+    // so the correction may not take effect.
     corrected.timestamp = stored
         .timestamp
         .checked_add(SignedDuration::from_nanos(i64::from(REF_RESOLUTION_NANOS)))
@@ -518,7 +519,8 @@ mod tests {
         }
     }
 
-    /// A record whose stored time is the limit is still corrected; the correction keeps that time.
+    /// For a record whose stored time is the limit, a correction is still built, at that same time.
+    /// Whether it takes effect depends on how the store orders events of equal time.
     #[test]
     fn repairs_a_record_at_the_end_of_the_range() {
         let stored = Event {
