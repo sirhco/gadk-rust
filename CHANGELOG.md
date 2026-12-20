@@ -97,8 +97,8 @@ the public API.
   can be read. Before, the call kept waiting.
 - `gadk-mcp`: a server may answer a notification with status 200 and a text body; connecting to such
   a server failed before. The content type of an answer may be in upper case.
-- `gadk-mcp`: a JSON-RPC error sent with an HTTP error status is read up to 16 MiB; the limit was
-  64 KiB.
+- `gadk-mcp`: a JSON-RPC error sent with most HTTP error statuses is read up to 16 MiB; the limit
+  was 64 KiB.
 - `gadk-mcp`: the error for a malformed `initialize` or list answer names the field that is wrong.
 - `gadk-mcp`: rmcp logs the content of the requests, responses and notifications it receives only at
   level `trace`; before, at `debug` and `info`.
