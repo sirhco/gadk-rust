@@ -906,4 +906,75 @@ action: would abort
             Err(MonitorError::Io(e)) if e.kind() == std::io::ErrorKind::InvalidData
         ));
     }
+
+    /// The summary's window text, report JSON and duration texts, recorded from gadk 0.5.x. Do
+    /// not edit the data file.
+    #[test]
+    fn times_match_the_recording() {
+        let at = |secs, nanos| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap();
+        let windows = [
+            (at(1_767_323_045, 123_456_789), at(1_767_330_000, 0)),
+            (at(-2, 999_999_500), at(1_767_323_045, 0)),
+        ];
+        let reports = windows.map(|(from, to)| {
+            let mut r = report();
+            r.generated_at = to;
+            r.window = Window { from, to };
+            r.stats = Some(GuardStats::new(true, 0.95, 2, TimeDelta::seconds(90)));
+            r.checks.clear();
+            let text = serde_json::to_string(&r).unwrap();
+            assert_eq!(serde_json::from_str::<GuardReport>(&text).unwrap(), r);
+            serde_json::json!({ "header": r.summary().lines().next(), "json": text })
+        });
+        let durations: serde_json::Map<String, serde_json::Value> = [
+            -90_061,
+            -59,
+            0,
+            59,
+            179,
+            3_600,
+            5_400,
+            100_800,
+            172_800,
+            358_440,
+            9_223_372_036_854_775,
+        ]
+        .into_iter()
+        .map(|secs| {
+            let d = TimeDelta::seconds(secs);
+            (secs.to_string(), [duration_text(d), age_text(d)].into())
+        })
+        .collect();
+        let lookbacks: serde_json::Map<String, serde_json::Value> = [
+            "90",
+            "-1",
+            "9223372036854775",
+            "9223372036854776",
+            "-9223372036854775",
+            "-9223372036854776",
+            "9223372036854775807",
+        ]
+        .into_iter()
+        .map(|secs| {
+            let json = format!(
+                r#"{{"sequential":true,"confidence":0.5,"interval_checks":1,"lookback":{secs}}}"#
+            );
+            let value = serde_json::from_str(&json).unwrap();
+            let got = match serde_json::from_value::<GuardStats>(value) {
+                Ok(stats) => serde_json::to_string(&stats).unwrap(),
+                Err(e) => e.to_string(),
+            };
+            (secs.to_owned(), got.into())
+        })
+        .collect();
+
+        let got = serde_json::json!({
+            "reports": reports,
+            "duration_text, age_text": durations,
+            "lookback": lookbacks,
+        });
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../testdata/time/guard_report.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

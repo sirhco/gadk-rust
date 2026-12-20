@@ -325,4 +325,35 @@ mod tests {
             assert_eq!(precheck(s, r), want, "case {i}: {} {:?}", s.kind(), r.notes);
         }
     }
+
+    /// The JSON written after reading each key, recorded from gadk 0.5.x. Do not edit the data
+    /// file.
+    #[test]
+    fn json_matches_the_recording() {
+        let rewrite = |text: &str| match serde_json::from_str::<Window>(text) {
+            Ok(w) => serde_json::to_string(&w).unwrap(),
+            Err(_) => "error".to_owned(),
+        };
+        let windows: serde_json::Value = [
+            r#"{"from":"1969-12-31T23:59:58.999999500Z","to":"2026-01-02T03:04:05.123456789Z"}"#,
+            r#"{"from":"2026-01-02T03:04:05Z","to":"2026-01-02T03:04:05.120Z"}"#,
+            r#"{"from":"2026-01-02 03:04:05+02:30","to":"2026-01-02T03:04:05.5 UTC"}"#,
+            r#"{"from":"2026-01-02T03:04:05","to":"2026-01-02T03:04:05Z"}"#,
+            r#"{"from":null,"to":"2026-01-02T03:04:05Z"}"#,
+            r#"{"to":"2026-01-02T03:04:05Z"}"#,
+        ]
+        .into_iter()
+        .map(|text| (text, rewrite(text)))
+        .collect();
+        let run = r#"{"invocation_id":"i","session_id":"s","trace_id":null,"agent":"a","started_at":"2026-01-02T03:04:05.123456Z","transcript":{"turns":[],"error":null},"content_complete":true,"tools_complete":true,"notes":[]}"#;
+        let run: ProductionRun = serde_json::from_str(run).unwrap();
+
+        let got = serde_json::json!({
+            "Window": windows,
+            "ProductionRun": serde_json::to_string(&run).unwrap(),
+        });
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../testdata/time/run.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

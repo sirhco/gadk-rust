@@ -1,0 +1,67 @@
+{
+  "duration_text, age_text": {
+    "-59": [
+      "0m",
+      "0m"
+    ],
+    "-90061": [
+      "-1501m",
+      "0m"
+    ],
+    "0": [
+      "0m",
+      "0m"
+    ],
+    "100800": [
+      "28h",
+      "1d 4h"
+    ],
+    "172800": [
+      "2d",
+      "2d"
+    ],
+    "179": [
+      "2m",
+      "2m"
+    ],
+    "358440": [
+      "5974m",
+      "4d 3h"
+    ],
+    "3600": [
+      "1h",
+      "1h"
+    ],
+    "5400": [
+      "90m",
+      "1h 30m"
+    ],
+    "59": [
+      "0m",
+      "0m"
+    ],
+    "9223372036854775": [
+      "153722867280912m",
+      "106751991167d 7h"
+    ]
+  },
+  "lookback": {
+    "-1": "{\"sequential\":true,\"confidence\":0.5,\"interval_checks\":1,\"lookback\":-1}",
+    "-9223372036854775": "{\"sequential\":true,\"confidence\":0.5,\"interval_checks\":1,\"lookback\":-9223372036854775}",
+    "-9223372036854776": "a lookback of -9223372036854776 seconds is out of range",
+    "90": "{\"sequential\":true,\"confidence\":0.5,\"interval_checks\":1,\"lookback\":90}",
+    "9223372036854775": "{\"sequential\":true,\"confidence\":0.5,\"interval_checks\":1,\"lookback\":9223372036854775}",
+    "9223372036854775807": "a lookback of 9223372036854775807 seconds is out of range",
+    "9223372036854776": "a lookback of 9223372036854776 seconds is out of range"
+  },
+  "reports": [
+    {
+      "header": "guard support-guard: support/answer/production v3 → v4 (10%), since 2026-01-02 03:04 UTC (1h 55m), lookback 1m",
+      "json": "{\"spec\":\"support-guard\",\"generated_at\":\"2026-01-02T05:00:00Z\",\"window\":{\"from\":\"2026-01-02T03:04:05.123456789Z\",\"to\":\"2026-01-02T05:00:00Z\"},\"source\":\"bigquery:my-proj.agent_analytics.agent_events\",\"prompt\":\"support/answer\",\"label\":\"production\",\"baseline\":3,\"rollout\":4,\"percent\":10,\"checks\":[],\"verdict\":\"abort\",\"action\":\"abort\",\"applied\":false,\"stats\":{\"sequential\":true,\"confidence\":0.95,\"interval_checks\":2,\"lookback\":90}}"
+    },
+    {
+      "header": "guard support-guard: support/answer/production v3 → v4 (10%), since 1969-12-31 23:59 UTC (20455d 3h), lookback 1m",
+      "json": "{\"spec\":\"support-guard\",\"generated_at\":\"2026-01-02T03:04:05Z\",\"window\":{\"from\":\"1969-12-31T23:59:58.999999500Z\",\"to\":\"2026-01-02T03:04:05Z\"},\"source\":\"bigquery:my-proj.agent_analytics.agent_events\",\"prompt\":\"support/answer\",\"label\":\"production\",\"baseline\":3,\"rollout\":4,\"percent\":10,\"checks\":[],\"verdict\":\"abort\",\"action\":\"abort\",\"applied\":false,\"stats\":{\"sequential\":true,\"confidence\":0.95,\"interval_checks\":2,\"lookback\":90}}"
+    }
+  ]
+}
