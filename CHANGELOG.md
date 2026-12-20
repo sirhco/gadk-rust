@@ -11,6 +11,13 @@ the public API.
 
 - Minimum `serde_json` is now 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659)
   and minimum `url` 2.5.9 (RUSTSEC-2026-0592).
+- Minimum `sqlx` is now 0.9.1, which allows the patched `libsqlite3-sys` 0.39 and later
+  (RUSTSEC-2026-0459). A project with an existing lockfile picks it up with
+  `cargo update -p sqlx -p libsqlite3-sys`.
+
+### Changed
+
+- Minimum `serde` is now 1.0.230; 1.0.229 was yanked.
 
 ## [0.5.60] - 2026-12-11
 
