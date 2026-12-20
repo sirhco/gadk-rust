@@ -14,7 +14,7 @@
 
 //! [`TimeRange`], the trace-list time window, and [`TraceId`].
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::SignedDuration;
 use serde::{Serialize, Serializer};
 
 /// The trace-list time window.
@@ -68,14 +68,6 @@ impl TimeRange {
 
 /// Serializes as the query-string form ([`TimeRange::as_str`]): `"1h"`, `"6h"`, `"24h"` or
 /// `"7d"`.
-/// The start of the window of length `range` that ends at `end`, capped at the earliest
-/// [`Timestamp`].
-pub(crate) fn window_start(end: Timestamp, range: TimeRange) -> Timestamp {
-    // The error is for calendar spans only.
-    end.saturating_sub(range.duration())
-        .unwrap_or(Timestamp::MIN)
-}
-
 impl Serialize for TimeRange {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.as_str())
@@ -110,19 +102,6 @@ mod tests {
         }
         let strs: Vec<&str> = TimeRange::ALL.iter().map(|r| r.as_str()).collect();
         assert_eq!(strs, ["1h", "6h", "24h", "7d"]);
-    }
-
-    #[test]
-    fn a_window_start_is_capped_at_the_earliest_time() {
-        let end: Timestamp = "2026-11-20T12:00:00Z".parse().unwrap();
-        assert_eq!(
-            window_start(end, TimeRange::Days7),
-            "2026-11-13T12:00:00Z".parse().unwrap()
-        );
-        assert_eq!(
-            window_start(Timestamp::MIN, TimeRange::Hour1),
-            Timestamp::MIN
-        );
     }
 
     #[test]

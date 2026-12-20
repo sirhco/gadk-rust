@@ -18,6 +18,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use gadk_platform::time_unix;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 
@@ -29,7 +30,6 @@ use crate::error::MonitorError;
 use crate::export::{ExportContext, ExportSource, RunScore, ScoreFilter, TraceInvocation};
 use crate::source::mapping::RunHeader;
 use crate::source::{ProductionRun, TranscriptQuery};
-use crate::spec::window_start;
 
 /// The most earlier runs of a session a case starts with.
 const HISTORY_RUNS: usize = 50;
@@ -99,7 +99,7 @@ impl ExportSource for BigQueryTranscriptSource {
         let columns = self.columns().await?;
         let params = vec![
             string_array_param("sessions", &sessions),
-            timestamp_param("from", window_start(first, HISTORY_WINDOW)),
+            timestamp_param("from", time_unix::saturating_sub(first, HISTORY_WINDOW)),
             timestamp_param("to", last),
         ];
         let headers = run_headers(
@@ -111,6 +111,7 @@ impl ExportSource for BigQueryTranscriptSource {
         let mut needed: Vec<RunHeader> = Vec::new();
         let mut seen = HashSet::new();
         for run in runs {
+            let from = time_unix::saturating_sub(run.started_at, HISTORY_WINDOW);
             let mut earlier: Vec<&RunHeader> = headers
                 .iter()
                 .filter(|h| {
@@ -118,7 +119,7 @@ impl ExportSource for BigQueryTranscriptSource {
                         && h.session_id == run.session_id
                         && h.invocation_id != run.invocation_id
                         && h.started_at < run.started_at
-                        && h.started_at >= run.started_at - HISTORY_WINDOW
+                        && h.started_at >= from
                 })
                 .collect();
             earlier.sort_by_key(|h| h.started_at);
@@ -670,9 +671,12 @@ mod tests {
         assert!(none.histories(&[]).await.unwrap().is_empty());
     }
 
-    /// A start within 30 days of the earliest time, which a stored run can have.
+    /// A run less than 30 days after the earliest time, which a stored run can be, still gets
+    /// the earlier runs of its session.
     #[tokio::test]
-    async fn histories_of_a_run_at_the_earliest_time_start_there() {
+    async fn histories_near_the_earliest_time_are_read_from_there() {
+        let min = time_unix::secs(Timestamp::MIN);
+        let (earlier, start) = (min + 3_600, min + 86_400);
         let dir = tempfile::tempdir().unwrap();
         let http = replay(
             dir.path(),
@@ -683,16 +687,22 @@ mod tests {
                     vec![
                         string_array_param("sessions", &["s".to_owned()]),
                         timestamp_param("from", Timestamp::MIN),
-                        timestamp_param("to", Timestamp::MIN),
+                        timestamp_param("to", at(start)),
                     ],
-                    &reply(&HEAD, &[], None),
+                    &reply(&HEAD, &[head("first", "s", earlier)], None),
+                ),
+                post(
+                    &rows_sql(TBL, &ALL),
+                    row_params(&["first".to_owned()], at(earlier)),
+                    &reply(&ROW, &turn("first", earlier, "one"), None),
                 ),
             ],
         );
-        let mut run = session_run("r", "s", T);
-        run.started_at = Timestamp::MIN;
-        let got = source(http).histories(&[run]).await.unwrap();
-        assert!(got["r"].is_empty());
+        let runs = [session_run("r", "s", start)];
+        let got = source(http).histories(&runs).await.unwrap();
+        assert_eq!(got["r"].len(), 1);
+        assert_eq!(got["r"][0].invocation_id, "first");
+        assert_eq!(got["r"][0].transcript.turns[0].user, "one");
     }
 
     #[tokio::test]

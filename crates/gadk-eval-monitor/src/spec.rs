@@ -38,6 +38,7 @@
 use std::path::Path;
 
 use gadk_eval::ScorerSpec;
+use gadk_platform::time_unix;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 
@@ -105,19 +106,12 @@ impl MonitorSpec {
     /// The query for the window ending at `now`: runs started in `[now - window, now)`.
     pub fn query(&self, now: Timestamp) -> TranscriptQuery {
         TranscriptQuery {
-            from: window_start(now, self.window),
+            from: time_unix::saturating_sub(now, self.window),
             to: now,
             agent: self.agent.clone(),
             limit: self.limit,
         }
     }
-}
-
-/// The start of the window of length `window` that ends at `end`, capped at the ends of the
-/// [`Timestamp`] range: the earliest for a window longer than the time before `end`.
-pub(crate) fn window_start(end: Timestamp, window: SignedDuration) -> Timestamp {
-    // The error is for calendar spans only.
-    end.saturating_sub(window).unwrap_or(Timestamp::MIN)
 }
 
 fn parse(doc: &Value) -> Result<MonitorSpec, String> {
@@ -255,8 +249,6 @@ pub(crate) fn grades_with_judge(scorers: &[ScorerSpec]) -> bool {
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
-
-    use gadk_platform::time_unix;
 
     use super::*;
 

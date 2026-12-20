@@ -202,7 +202,7 @@ use crate::source::cloud_trace::CloudTraceTranscriptSource;
 use crate::source::{TranscriptQuery, TranscriptSource};
 use crate::spec::{
     JudgeSpec, MAX_LIMIT, MonitorSpec, SourceSpec, amount, is_dataset_or_table, is_project_id,
-    parse_window, window_start,
+    parse_window,
 };
 use crate::store::{ReportStore, gcs};
 
@@ -2019,7 +2019,7 @@ async fn usage(
     };
     let source = backends.alert_source(project, dataset, table, max_bytes)?;
     let to = Timestamp::now();
-    let from = window_start(to, spec.window);
+    let from = time_unix::saturating_sub(to, spec.window);
     let groups = source.usage(&AlertQuery::new(from, to)).await?;
     Ok((groups, to))
 }
@@ -2205,7 +2205,7 @@ async fn export(
             .copied()
             .unwrap_or(DEFAULT_SINCE);
         let q = TranscriptQuery {
-            from: window_start(now, since),
+            from: time_unix::saturating_sub(now, since),
             to: now,
             agent: m.get_one::<String>("agent").cloned(),
             limit: limit.unwrap_or(DEFAULT_EXPORT_LIMIT),

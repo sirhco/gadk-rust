@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 use gadk_eval::JudgeBackend;
 use gadk_model::Llm;
+use gadk_platform::time_unix;
 use gadk_prompts::{Label, PromptStore, Rollout, StoreError};
 use jiff::{SignedDuration, Timestamp};
 
@@ -183,8 +184,8 @@ impl Guard {
         let (rule, stats) = z_rule(spec);
         let now = self.now.unwrap_or_else(Timestamp::now);
         // A window longer than the time before `now` starts at the earliest time there is, and a
-        // very negative one at the latest. (The error is for calendar spans only.)
-        let lookback = now.saturating_sub(spec.window).unwrap_or(Timestamp::MIN);
+        // very negative one at the latest.
+        let lookback = time_unix::saturating_sub(now, spec.window);
         let from = if spec.sequential {
             let probe = GuardQuery::new(
                 spec.prompt.clone(),

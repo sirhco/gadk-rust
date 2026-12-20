@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Unix-time conversions of [`jiff::Timestamp`] that round toward negative infinity.
+//! Unix-time conversions of [`jiff::Timestamp`] that round toward negative infinity, and its
+//! capped subtraction.
 //!
 //! jiff's own accessors (`as_second`, `as_microsecond`, …) truncate toward zero, so they differ
 //! from these for instants before 1970 that have a fraction.
@@ -57,6 +58,16 @@ pub fn duration(n: i64, unit_secs: i64) -> Option<SignedDuration> {
         .then(|| SignedDuration::from_secs(secs))
 }
 
+/// The instant `d` before `t`, or after it when `d` is negative: [`Timestamp::MIN`] or
+/// [`Timestamp::MAX`] when that is outside their range, where the `-` operator panics.
+///
+/// Use it for the start of a time window when the end or the length comes from a caller, a
+/// request, a config or stored data.
+pub fn saturating_sub(t: Timestamp, d: SignedDuration) -> Timestamp {
+    // jiff's error is for calendar spans only.
+    t.saturating_sub(d).unwrap_or(Timestamp::MIN)
+}
+
 /// Whole seconds since the Unix epoch, rounded toward negative infinity.
 pub fn secs(t: Timestamp) -> i64 {
     floor_div(t, 1_000_000_000)
@@ -80,4 +91,25 @@ pub fn subsec_nanos(t: Timestamp) -> u32 {
 fn floor_div(t: Timestamp, unit: i128) -> i64 {
     // A `Timestamp` spans about ±3.8e11 seconds, so even its microseconds fit an i64.
     i64::try_from(t.as_nanosecond().div_euclid(unit)).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saturating_sub_is_capped_at_both_ends() {
+        let t = Timestamp::UNIX_EPOCH;
+        let hour = SignedDuration::from_hours(1);
+        assert_eq!(secs(saturating_sub(t, hour)), -3_600);
+        assert_eq!(secs(saturating_sub(t, -hour)), 3_600);
+
+        assert_eq!(saturating_sub(Timestamp::MIN + hour, hour), Timestamp::MIN);
+        assert_eq!(saturating_sub(Timestamp::MIN, hour), Timestamp::MIN);
+        assert_eq!(saturating_sub(t, SignedDuration::MAX), Timestamp::MIN);
+
+        assert_eq!(saturating_sub(Timestamp::MAX - hour, -hour), Timestamp::MAX);
+        assert_eq!(saturating_sub(Timestamp::MAX, -hour), Timestamp::MAX);
+        assert_eq!(saturating_sub(t, SignedDuration::MIN), Timestamp::MAX);
+    }
 }

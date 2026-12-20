@@ -57,7 +57,7 @@
 //! # }).unwrap();
 //! ```
 
-use gadk_platform::time_text;
+use gadk_platform::{time_text, time_unix};
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -65,7 +65,6 @@ use serde_json::{Map, Value};
 use crate::cost::Usage;
 use crate::row::{param, text, timestamp, ts_param};
 use crate::source::{count, window_params};
-use crate::time::window_start;
 use crate::usage::CALL_COLUMNS;
 use crate::{AnalyticsSource, SourceError, TimeRange};
 
@@ -380,7 +379,7 @@ impl AnalyticsSource {
         row_cap: u32,
     ) -> Result<SessionPage, SourceError> {
         let sql = session_rows_sql(&self.table_path()?, q.after.is_some());
-        let mut params = window_params(window_start(q.end, q.range), q.end);
+        let mut params = window_params(time_unix::saturating_sub(q.end, q.range.duration()), q.end);
         params.push(param("user", "STRING", q.user.clone()));
         params.push(param("agent", "STRING", q.agent.clone()));
         params.push(param("session", "STRING", q.session.clone()));
@@ -435,7 +434,7 @@ impl AnalyticsSource {
         row_cap: u32,
     ) -> Result<UserPage, SourceError> {
         let sql = user_rows_sql(&self.table_path()?);
-        let mut params = window_params(window_start(q.end, q.range), q.end);
+        let mut params = window_params(time_unix::saturating_sub(q.end, q.range.duration()), q.end);
         params.push(param("agent", "STRING", q.agent.clone()));
         params.push(param("session", "STRING", None));
         params.push(param("limit", "INT64", Some((cap + 1).to_string())));
@@ -1167,6 +1166,24 @@ ORDER BY last DESC, user_id, model";
                 Err("invalid cursor"),
                 "{after} {after_id}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn windows_at_the_earliest_time_start_there() {
+        let fake = FakeHttp::new(vec![
+            reply(&SESSION_FIELDS, vec![], false),
+            reply(&USER_FIELDS, vec![], false),
+        ]);
+        let source = source(&fake);
+        let q = SessionQuery::new(TimeRange::Days7, Timestamp::MIN);
+        source.sessions(&q, SESSION_CAP, ROW_CAP).await.unwrap();
+        let q = UserQuery::new(TimeRange::Days7, Timestamp::MIN);
+        source.users(&q, USER_CAP, ROW_CAP).await.unwrap();
+        for i in 0..2 {
+            let body = fake.body(i);
+            let params = body["queryParameters"].as_array().unwrap();
+            assert_eq!(params[..2], window_params(Timestamp::MIN, Timestamp::MIN));
         }
     }
 

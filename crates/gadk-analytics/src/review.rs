@@ -53,14 +53,16 @@
 //! # }).unwrap();
 //! ```
 
-use gadk_platform::time_text::{self, Fraction};
+use gadk_platform::{
+    time_text::{self, Fraction},
+    time_unix,
+};
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::row::{param, text, timestamp, ts_param};
 use crate::source::{count, string_array_param, string_cells, window_params};
-use crate::time::window_start;
 use crate::{AnalyticsSource, SourceError, TimeRange, TraceId};
 
 /// The most pending traces `/review` lists.
@@ -280,7 +282,7 @@ fn pending_params(
     after: Option<&Cursor>,
     limit: usize,
 ) -> Vec<Value> {
-    let mut params = window_params(window_start(end, q.range), end);
+    let mut params = window_params(time_unix::saturating_sub(end, q.range.duration()), end);
     params.push(string_array_param("names", names));
     params.push(param("prompt", "STRING", q.prompt.clone()));
     params.push(param("version", "INT64", q.version.map(|v| v.to_string())));
@@ -789,6 +791,13 @@ WHERE NOT IFNULL(agg.scored, FALSE)
             Cursor::new(at, TRACE.to_uppercase()),
             Cursor::parse("2026-11-23T11:00:00Z", TRACE).unwrap()
         );
+    }
+
+    #[test]
+    fn a_window_at_the_earliest_time_starts_there() {
+        let q = ReviewQueue::new(TimeRange::Days7);
+        let params = pending_params(&q, &names(&["q"]), Timestamp::MIN, None, 1);
+        assert_eq!(params[..2], window_params(Timestamp::MIN, Timestamp::MIN));
     }
 
     #[tokio::test]
