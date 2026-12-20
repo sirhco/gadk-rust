@@ -17,8 +17,8 @@
 
 use std::sync::Arc;
 
-use chrono::Utc;
 use gadk_session::{Event, Session};
+use jiff::Timestamp;
 use serde_json::Map;
 
 use crate::session::DatabaseSession;
@@ -37,7 +37,7 @@ fn session(events: Vec<Event>) -> DatabaseSession {
         "s".into(),
         Map::new(),
         events,
-        Utc::now(),
+        Timestamp::now(),
     )
 }
 

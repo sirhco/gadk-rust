@@ -16,8 +16,10 @@
 //! The PostgreSQL dialect: DDL with `JSONB` and `timestamptz(6)` columns, SQL
 //! text, and `SELECT … FOR UPDATE` row locking.
 
-use chrono::{DateTime, Utc};
+use gadk_platform::time_unix;
+use jiff::Timestamp;
 use sqlx::postgres::{PgPoolOptions, PgRow};
+use sqlx::types::time::OffsetDateTime;
 use sqlx::{PgConnection as Conn, PgPool, Row};
 
 use crate::migrate::TableDef;
@@ -109,6 +111,18 @@ pub(crate) fn add_column_sql(table: &str, column: &str, ty: &str) -> String {
     format!("ALTER TABLE \"{table}\" ADD \"{column}\" {ty}")
 }
 
+/// The `timestamptz` value of `t`. `OffsetDateTime` holds years ±9999, all that `Timestamp` does.
+fn to_pg(t: Timestamp) -> OffsetDateTime {
+    OffsetDateTime::from_unix_timestamp_nanos(t.as_nanosecond())
+        .unwrap_or(OffsetDateTime::UNIX_EPOCH)
+}
+
+/// The instant of a `timestamptz` value, capped to what `Timestamp` holds. sqlx refuses rows
+/// after year 9999 before this is called; gadk never writes one.
+fn from_pg(t: OffsetDateTime) -> Timestamp {
+    time_unix::from_unix(t.unix_timestamp(), t.nanosecond()).unwrap_or(Timestamp::MAX)
+}
+
 impl ColumnReader for PgRow {
     fn text(&self, col: &str) -> sqlx::Result<String> {
         self.try_get(col)
@@ -123,10 +137,10 @@ impl ColumnReader for PgRow {
     }
 
     /// A `timestamptz` column; NULL reads as [`gadk_session::zero_time`].
-    fn time(&self, col: &str) -> sqlx::Result<DateTime<Utc>> {
+    fn time(&self, col: &str) -> sqlx::Result<Timestamp> {
         Ok(self
-            .try_get::<Option<DateTime<Utc>>, _>(col)?
-            .unwrap_or_else(gadk_session::zero_time))
+            .try_get::<Option<OffsetDateTime>, _>(col)?
+            .map_or_else(gadk_session::zero_time, from_pg))
     }
 
     fn flag(&self, col: &str) -> sqlx::Result<Option<bool>> {
@@ -186,13 +200,13 @@ pub(crate) async fn list_sessions(
 pub(crate) async fn insert_session(c: &mut Conn, row: &SessionRow) -> sqlx::Result<()> {
     sqlx::query("INSERT INTO \"sessions\" (\"app_name\", \"user_id\", \"id\", \"state\", \"create_time\", \"update_time\") VALUES ($1, $2, $3, $4::jsonb, $5, $6)")
         .bind(&row.app_name).bind(&row.user_id).bind(&row.id).bind(&row.state)
-        .bind(row.create_time).bind(row.update_time)
+        .bind(to_pg(row.create_time)).bind(to_pg(row.update_time))
         .execute(&mut *c).await.map(|_| ())
 }
 
 pub(crate) async fn update_session(c: &mut Conn, row: &SessionRow) -> sqlx::Result<()> {
     sqlx::query("UPDATE \"sessions\" SET \"state\" = $1::jsonb, \"create_time\" = $2, \"update_time\" = $3 WHERE \"app_name\" = $4 AND \"user_id\" = $5 AND \"id\" = $6")
-        .bind(&row.state).bind(row.create_time).bind(row.update_time)
+        .bind(&row.state).bind(to_pg(row.create_time)).bind(to_pg(row.update_time))
         .bind(&row.app_name).bind(&row.user_id).bind(&row.id)
         .execute(&mut *c).await.map(|_| ())
 }
@@ -282,7 +296,7 @@ pub(crate) async fn insert_app_state_if_absent(
     row: &AppStateRow,
 ) -> sqlx::Result<()> {
     sqlx::query("INSERT INTO \"app_states\" (\"app_name\", \"state\", \"update_time\") VALUES ($1, $2::jsonb, $3) ON CONFLICT DO NOTHING")
-        .bind(&row.app_name).bind(&row.state).bind(row.update_time)
+        .bind(&row.app_name).bind(&row.state).bind(to_pg(row.update_time))
         .execute(&mut *c).await.map(|_| ())
 }
 
@@ -291,19 +305,19 @@ pub(crate) async fn insert_user_state_if_absent(
     row: &UserStateRow,
 ) -> sqlx::Result<()> {
     sqlx::query("INSERT INTO \"user_states\" (\"app_name\", \"user_id\", \"state\", \"update_time\") VALUES ($1, $2, $3::jsonb, $4) ON CONFLICT DO NOTHING")
-        .bind(&row.app_name).bind(&row.user_id).bind(&row.state).bind(row.update_time)
+        .bind(&row.app_name).bind(&row.user_id).bind(&row.state).bind(to_pg(row.update_time))
         .execute(&mut *c).await.map(|_| ())
 }
 
 pub(crate) async fn save_app_state(c: &mut Conn, row: &AppStateRow) -> sqlx::Result<()> {
     sqlx::query("INSERT INTO \"app_states\" (\"app_name\", \"state\", \"update_time\") VALUES ($1, $2::jsonb, $3) ON CONFLICT (\"app_name\") DO UPDATE SET \"state\" = excluded.\"state\", \"update_time\" = excluded.\"update_time\"")
-        .bind(&row.app_name).bind(&row.state).bind(row.update_time)
+        .bind(&row.app_name).bind(&row.state).bind(to_pg(row.update_time))
         .execute(&mut *c).await.map(|_| ())
 }
 
 pub(crate) async fn save_user_state(c: &mut Conn, row: &UserStateRow) -> sqlx::Result<()> {
     sqlx::query("INSERT INTO \"user_states\" (\"app_name\", \"user_id\", \"state\", \"update_time\") VALUES ($1, $2, $3::jsonb, $4) ON CONFLICT (\"app_name\", \"user_id\") DO UPDATE SET \"state\" = excluded.\"state\", \"update_time\" = excluded.\"update_time\"")
-        .bind(&row.app_name).bind(&row.user_id).bind(&row.state).bind(row.update_time)
+        .bind(&row.app_name).bind(&row.user_id).bind(&row.state).bind(to_pg(row.update_time))
         .execute(&mut *c).await.map(|_| ())
 }
 
@@ -313,7 +327,7 @@ pub(crate) async fn insert_event(c: &mut Conn, row: &EventRow) -> sqlx::Result<(
         .bind(&row.invocation_id).bind(&row.author).bind(&row.actions)
         .bind(&row.long_running_tool_ids_json).bind(&row.routes_json).bind(&row.output_json)
         .bind(&row.node_info_json).bind(&row.requested_input_json)
-        .bind(&row.branch).bind(&row.isolation_scope).bind(row.timestamp)
+        .bind(&row.branch).bind(&row.isolation_scope).bind(to_pg(row.timestamp))
         .bind(&row.content).bind(&row.grounding_metadata).bind(&row.custom_metadata)
         .bind(&row.usage_metadata).bind(&row.citation_metadata)
         .bind(&row.input_transcription).bind(&row.output_transcription)
@@ -327,7 +341,7 @@ pub(crate) async fn select_events(
     app_name: &str,
     user_id: &str,
     session_id: &str,
-    after: Option<DateTime<Utc>>,
+    after: Option<Timestamp>,
     limit: Option<i64>,
 ) -> sqlx::Result<Vec<EventRow>> {
     let mut sql = format!(
@@ -348,7 +362,7 @@ pub(crate) async fn select_events(
         .bind(user_id)
         .bind(session_id);
     if let Some(after) = after {
-        q = q.bind(after);
+        q = q.bind(to_pg(after));
     }
     if let Some(limit) = limit {
         q = q.bind(limit);
@@ -403,5 +417,39 @@ mod tests {
             add_column_sql("events", "interrupted", "boolean"),
             "ALTER TABLE \"events\" ADD \"interrupted\" boolean"
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod time_tests {
+    use super::*;
+    use pretty_assertions::assert_eq;
+
+    #[test]
+    fn instants_survive_the_round_trip_at_microsecond_precision() {
+        for text in [
+            "2026-01-02T03:04:05.123456Z",
+            "1969-12-31T23:59:58.999999Z",
+            "0001-01-01T00:00:00Z",
+        ] {
+            let t = gadk_platform::time_text::parse(text).unwrap();
+            assert_eq!(from_pg(to_pg(t)), t, "{text}");
+        }
+    }
+
+    /// `to_pg` has a value for every `Timestamp`, so its fallback is never used.
+    #[test]
+    fn the_limits_of_timestamp_convert() {
+        for t in [Timestamp::MIN, Timestamp::MAX] {
+            assert_eq!(to_pg(t).unix_timestamp_nanos(), t.as_nanosecond());
+            assert_eq!(from_pg(to_pg(t)), t);
+        }
+    }
+
+    #[test]
+    fn late_rows_cap() {
+        let late = OffsetDateTime::from_unix_timestamp(253_402_300_799).unwrap();
+        assert_eq!(from_pg(late), Timestamp::MAX);
     }
 }

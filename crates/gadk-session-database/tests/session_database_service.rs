@@ -21,16 +21,16 @@ mod common;
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use common::memory_service;
 use gadk_genai::{Content, ROLE_USER, Transcription};
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_text};
 use gadk_session::testsuite::{SuiteOptions, run};
 use gadk_session::{
     CreateRequest, DeleteRequest, Event, EventActions, GetRequest, ListRequest, NodeInfo,
     RequestInput, Session, SessionError, SessionService,
 };
 use gadk_session_database::DatabaseSessionService;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Map, Value, json};
 
 fn suite_options() -> SuiteOptions {
@@ -89,7 +89,7 @@ async fn test_database_service() {
 // parity: adapted: the time and UUID providers come from `with_platform` (gadk requests carry no context)
 #[tokio::test]
 async fn test_database_service_create_uses_providers() {
-    let fixed = Utc.with_ymd_and_hms(2024, 1, 2, 3, 4, 5).unwrap();
+    let fixed = time_text::parse("2024-01-02T03:04:05Z").unwrap();
     let svc = memory_service().await.with_platform(
         Platform::default()
             .with_time(move || fixed)
@@ -188,7 +188,7 @@ async fn test_database_service_append_event_transcriptions_round_trip() {
 // parity: adapted: the timestamps render in UTC (Go formats them in the local zone; equal under TZ=UTC)
 #[tokio::test]
 async fn test_database_service_append_event_stale_error_formats_timestamps() {
-    let t0 = Utc.with_ymd_and_hms(2026, 7, 17, 10, 0, 0).unwrap();
+    let t0 = time_text::parse("2026-07-17T10:00:00Z").unwrap();
     let svc = memory_service()
         .await
         .with_platform(Platform::default().with_time(move || t0));
@@ -196,7 +196,7 @@ async fn test_database_service_append_event_stale_error_formats_timestamps() {
     // A second, independent handle on the same session — still pinned at t0.
     let stale = get(&svc, created.as_ref()).await;
     // Advance the stored session past t0 by appending through the fresh handle.
-    let t1 = Utc.with_ymd_and_hms(2026, 7, 17, 11, 0, 0).unwrap();
+    let t1 = time_text::parse("2026-07-17T11:00:00Z").unwrap();
     let mut e1 = Event {
         id: "e1".into(),
         author: "agent".into(),
@@ -226,7 +226,7 @@ async fn test_database_service_append_event_stale_error_formats_timestamps() {
 
 #[tokio::test]
 async fn test_database_service_state_update_time_is_set() {
-    let fixed = Utc.with_ymd_and_hms(2026, 7, 19, 17, 33, 48).unwrap();
+    let fixed = time_text::parse("2026-07-19T17:33:48Z").unwrap();
     let svc = memory_service()
         .await
         .with_platform(Platform::default().with_time(move || fixed));
@@ -265,7 +265,7 @@ async fn test_database_service_state_update_time_is_set() {
     let mut event = Event {
         id: "e1".into(),
         author: "user".into(),
-        timestamp: fixed + Duration::minutes(1),
+        timestamp: fixed + SignedDuration::from_mins(1),
         actions: EventActions {
             state_delta: state(json!({"app:config2": "v2", "user:pref2": "y"})),
             ..Default::default()
@@ -321,7 +321,7 @@ async fn test_database_service_append_event_preserves_input_event_temp_state() {
     let created = create(&svc, "testapp", "testuser").await;
     let mut event = Event {
         id: "event1".into(),
-        timestamp: Utc::now(),
+        timestamp: Timestamp::now(),
         actions: EventActions {
             state_delta: state(json!({"temp:k1": "v1", "sk": "v2"})),
             ..Default::default()
@@ -367,7 +367,7 @@ async fn test_events_sharing_a_timestamp_come_back_in_a_stable_order() {
 
     // Six events on one instant, appended in a known order. The IDs ascend because the query
     // breaks ties on ID: random IDs land in exact reverse insertion order once in 720 runs.
-    let ts = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+    let ts = time_text::parse("2026-01-01T00:00:00Z").unwrap();
     let mut want = Vec::new();
     for i in 0..6 {
         let mut ev = Event::new(&platform, "inv1");
@@ -451,7 +451,7 @@ async fn test_database_service_append_event_locks_shared_state_rows() {
         let mut event = Event {
             id: "e1".into(),
             author: "user".into(),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             actions: EventActions {
                 state_delta: delta.clone().map(|d| d.as_object().unwrap().clone()),
                 ..Default::default()
@@ -510,7 +510,7 @@ async fn test_database_service_delete_removes_session_events() {
         let mut event = Event {
             id: format!("e-{}-{}-{}", k.app_name, k.user_id, k.session_id),
             author: "tool".into(),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             ..Default::default()
         };
         event.response.content = Some(Content::from_text("tool output", ROLE_USER));
@@ -660,11 +660,8 @@ async fn test_database_service_create_keeps_existing_shared_state() {
 
 /// A service whose clock the test moves: Go passes a time provider per call through ctx; gadk
 /// sets one on the service's Platform and moves the shared instant between calls.
-async fn clocked() -> (
-    DatabaseSessionService,
-    Arc<parking_lot::Mutex<DateTime<Utc>>>,
-) {
-    let now = Arc::new(parking_lot::Mutex::new(Utc.timestamp_opt(0, 0).unwrap()));
+async fn clocked() -> (DatabaseSessionService, Arc<parking_lot::Mutex<Timestamp>>) {
+    let now = Arc::new(parking_lot::Mutex::new(Timestamp::UNIX_EPOCH));
     let clock = now.clone();
     let svc = memory_service()
         .await
@@ -705,16 +702,16 @@ async fn list_keys(svc: &DatabaseSessionService, user: &str) -> Vec<String> {
 #[tokio::test]
 async fn test_database_service_list_ordered_by_last_update_time() {
     let (svc, clock) = clocked().await;
-    let base = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+    let base = time_text::parse("2026-01-01T00:00:00Z").unwrap();
     let mut created = std::collections::BTreeMap::new();
     // Create in reverse ID order so neither PK order nor creation order equals the want.
     for (i, id) in ["c", "b", "a"].into_iter().enumerate() {
-        *clock.lock() = base + Duration::seconds(i as i64);
+        *clock.lock() = base + SignedDuration::from_secs(i as i64);
         created.insert(id, create_with_id(&svc, "u", id).await);
     }
     // "c" (created first) becomes most recently active.
     let mut ev = Event::new(&Platform::default(), "inv");
-    ev.timestamp = base + Duration::minutes(1);
+    ev.timestamp = base + SignedDuration::from_mins(1);
     svc.append_event(created["c"].as_ref(), &mut ev)
         .await
         .unwrap();
@@ -723,12 +720,15 @@ async fn test_database_service_list_ordered_by_last_update_time() {
 
 // Go stores update times in two zones: SQLite keeps each as RFC 3339 text with its own offset, so
 // text order puts "early" (14:00+02:00) after "late" (13:00Z).
-// parity: adapted: gadk's clock yields DateTime<Utc>, so both rows are written in UTC; the case checks the instant order of an early and a late row
+// parity: adapted: gadk's clock yields an instant without an offset, so both rows are written in UTC; the case checks the instant order of an early and a late row
 #[tokio::test]
 async fn test_database_service_list_orders_mixed_offsets_by_instant() {
     let (svc, clock) = clocked().await;
-    let instant = Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap();
-    for (id, at) in [("early", instant), ("late", instant + Duration::hours(1))] {
+    let instant = time_text::parse("2026-01-01T12:00:00Z").unwrap();
+    for (id, at) in [
+        ("early", instant),
+        ("late", instant + SignedDuration::from_hours(1)),
+    ] {
         *clock.lock() = at;
         create_with_id(&svc, "u", id).await;
     }
@@ -750,7 +750,7 @@ async fn test_database_service_list_tie_breaks_by_user_then_id() {
     .execute(svc.sqlite_pool().unwrap())
     .await
     .unwrap();
-    *clock.lock() = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+    *clock.lock() = time_text::parse("2026-01-01T00:00:00Z").unwrap();
     // Equal update times across two users, created so that neither creation order nor ID order
     // alone equals the want.
     for (user, id) in [("u2", "a"), ("u1", "b"), ("u1", "a")] {

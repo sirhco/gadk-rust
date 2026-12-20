@@ -18,9 +18,9 @@
 //! [`gadk_model::to_go_json`] writes it, so rows match those of ADK's database session
 //! service.
 
-use chrono::{DateTime, Utc};
 use gadk_model::{LlmResponse, to_go_json};
 use gadk_session::{Event, EventActions, SessionError};
+use jiff::Timestamp;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
@@ -35,8 +35,8 @@ pub(crate) struct SessionRow {
     pub(crate) user_id: String,
     pub(crate) id: String,
     pub(crate) state: String,
-    pub(crate) create_time: DateTime<Utc>,
-    pub(crate) update_time: DateTime<Utc>,
+    pub(crate) create_time: Timestamp,
+    pub(crate) update_time: Timestamp,
 }
 
 /// An `app_states` row.
@@ -44,7 +44,7 @@ pub(crate) struct SessionRow {
 pub(crate) struct AppStateRow {
     pub(crate) app_name: String,
     pub(crate) state: String,
-    pub(crate) update_time: DateTime<Utc>,
+    pub(crate) update_time: Timestamp,
 }
 
 /// A `user_states` row.
@@ -53,7 +53,7 @@ pub(crate) struct UserStateRow {
     pub(crate) app_name: String,
     pub(crate) user_id: String,
     pub(crate) state: String,
-    pub(crate) update_time: DateTime<Utc>,
+    pub(crate) update_time: Timestamp,
 }
 
 /// An `events` row, field order = column order. `None` is SQL NULL.
@@ -73,7 +73,7 @@ pub(crate) struct EventRow {
     pub(crate) requested_input_json: Option<String>,
     pub(crate) branch: Option<String>,
     pub(crate) isolation_scope: Option<String>,
-    pub(crate) timestamp: DateTime<Utc>,
+    pub(crate) timestamp: Timestamp,
     pub(crate) content: Option<String>,
     pub(crate) grounding_metadata: Option<String>,
     pub(crate) custom_metadata: Option<String>,
@@ -98,7 +98,7 @@ pub(crate) trait ColumnReader {
     /// A nullable binary column.
     fn opt_bytes(&self, col: &str) -> sqlx::Result<Option<Vec<u8>>>;
     /// A timestamp column.
-    fn time(&self, col: &str) -> sqlx::Result<DateTime<Utc>>;
+    fn time(&self, col: &str) -> sqlx::Result<Timestamp>;
     /// A nullable boolean column.
     fn flag(&self, col: &str) -> sqlx::Result<Option<bool>>;
 }
@@ -305,7 +305,6 @@ pub(crate) fn row_to_event(row: &EventRow) -> Result<Event, SessionError> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::field_reassign_with_default)]
     use super::*;
-    use chrono::TimeZone;
     use gadk_session::{NodeInfo, RequestInput};
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -362,7 +361,7 @@ mod tests {
         ev.id = "e1".into();
         ev.invocation_id = "inv".into();
         ev.author = "agent".into();
-        ev.timestamp = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        ev.timestamp = gadk_platform::time_text::parse("2026-01-02T03:04:05Z").unwrap();
         ev.branch = "a.b".into();
         ev.isolation_scope = "task-1".into();
         ev.long_running_tool_ids = vec!["c1".into()];

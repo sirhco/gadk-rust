@@ -18,7 +18,8 @@
 
 use std::str::FromStr;
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, Timelike, Utc};
+use gadk_platform::{time_text, time_unix};
+use jiff::Timestamp;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteRow};
 use sqlx::{Row, SqliteConnection as Conn, SqlitePool};
 
@@ -132,9 +133,9 @@ pub(crate) fn add_column_sql(table: &str, column: &str, ty: &str) -> String {
 /// The text layout written for a UTC time: `YYYY-MM-DD HH:MM:SS[.fraction]+00:00`, with
 /// trailing fraction zeros trimmed and no fraction when it is zero. The time is written at the
 /// precision it carries.
-pub(crate) fn encode_time(t: &DateTime<Utc>) -> String {
-    let mut s = t.format("%Y-%m-%d %H:%M:%S").to_string();
-    let nanos = t.nanosecond() % 1_000_000_000;
+pub(crate) fn encode_time(t: Timestamp) -> String {
+    let mut s = time_text::format_pattern(t, "%Y-%m-%d %H:%M:%S");
+    let nanos = time_unix::subsec_nanos(t);
     if nanos != 0 {
         let frac = format!("{nanos:09}");
         s.push('.');
@@ -147,41 +148,34 @@ pub(crate) fn encode_time(t: &DateTime<Utc>) -> String {
 /// Parses a stored time: first the `YYYY-MM-DD HH:MM:SS.fraction -0700 MST [m=±…]` form (a
 /// zone abbreviation and an optional monotonic-clock suffix, which ADK's sqlite storage can
 /// contain), then, with one trailing `Z` removed, the date-time layouts with or without an
-/// offset (offset-less ones are UTC), down to a bare date.
-pub(crate) fn decode_time(s: &str) -> Result<DateTime<Utc>, String> {
+/// offset (offset-less ones are UTC), down to a bare date. An instant past what [`Timestamp`]
+/// holds reads as [`Timestamp::MIN`] or [`Timestamp::MAX`].
+pub(crate) fn decode_time(s: &str) -> Result<Timestamp, String> {
     let cut = match s.find("m=") {
         Some(x) if x > 0 => s.get(..x).unwrap_or(s),
         _ => s,
     }
     .trim();
     if let Some((rest, _zone_abbrev)) = cut.rsplit_once(' ')
-        && let Ok(t) = DateTime::parse_from_str(rest, "%Y-%m-%d %H:%M:%S%.f %z")
+        && let Some(t) = decode_layout(rest, "")
     {
-        return Ok(t.with_timezone(&Utc));
+        return Ok(t);
     }
     let ts = s.strip_suffix('Z').unwrap_or(s);
-    for f in ["%Y-%m-%d %H:%M:%S%.f%:z", "%Y-%m-%dT%H:%M:%S%.f%:z"] {
-        if let Ok(t) = DateTime::parse_from_str(ts, f) {
-            return Ok(t.with_timezone(&Utc));
-        }
+    // With an offset; then without one, also without seconds or without a time of day.
+    ["", "Z", ":00Z", "T00:00:00Z"]
+        .iter()
+        .find_map(|missing| decode_layout(ts, missing))
+        .ok_or_else(|| format!("unrecognized sqlite time {s:?}"))
+}
+
+/// The instant of `text` completed with `missing`. `text` itself must end in a digit: it has a
+/// numeric offset or none.
+fn decode_layout(text: &str, missing: &str) -> Option<Timestamp> {
+    if !text.ends_with(|c: char| c.is_ascii_digit()) {
+        return None;
     }
-    for f in [
-        "%Y-%m-%d %H:%M:%S%.f",
-        "%Y-%m-%dT%H:%M:%S%.f",
-        "%Y-%m-%d %H:%M",
-        "%Y-%m-%dT%H:%M",
-    ] {
-        if let Ok(t) = NaiveDateTime::parse_from_str(ts, f) {
-            return Ok(t.and_utc());
-        }
-    }
-    if let Some(t) = NaiveDate::parse_from_str(ts, "%Y-%m-%d")
-        .ok()
-        .and_then(|d| d.and_hms_opt(0, 0, 0))
-    {
-        return Ok(t.and_utc());
-    }
-    Err(format!("unrecognized sqlite time {s:?}"))
+    time_text::parse_relaxed(&format!("{text}{missing}")).ok()
 }
 
 fn decode_err(col: &str, msg: String) -> sqlx::Error {
@@ -206,7 +200,7 @@ impl ColumnReader for SqliteRow {
 
     /// A `datetime` column in the text layout of [`encode_time`]; NULL reads as
     /// [`gadk_session::zero_time`].
-    fn time(&self, col: &str) -> sqlx::Result<DateTime<Utc>> {
+    fn time(&self, col: &str) -> sqlx::Result<Timestamp> {
         match self.opt_text(col)? {
             None => Ok(gadk_session::zero_time()),
             Some(s) => decode_time(&s).map_err(|e| decode_err(col, e)),
@@ -275,8 +269,8 @@ pub(crate) async fn insert_session(c: &mut Conn, row: &SessionRow) -> sqlx::Resu
         .bind(&row.user_id)
         .bind(&row.id)
         .bind(&row.state)
-        .bind(encode_time(&row.create_time))
-        .bind(encode_time(&row.update_time))
+        .bind(encode_time(row.create_time))
+        .bind(encode_time(row.update_time))
         .execute(&mut *c)
         .await
         .map(|_| ())
@@ -288,8 +282,8 @@ pub(crate) async fn update_session(c: &mut Conn, row: &SessionRow) -> sqlx::Resu
         "UPDATE `sessions` SET `state` = ?, `create_time` = ?, `update_time` = ? WHERE `app_name` = ? AND `user_id` = ? AND `id` = ?",
     )
     .bind(&row.state)
-    .bind(encode_time(&row.create_time))
-    .bind(encode_time(&row.update_time))
+    .bind(encode_time(row.create_time))
+    .bind(encode_time(row.update_time))
     .bind(&row.app_name)
     .bind(&row.user_id)
     .bind(&row.id)
@@ -388,7 +382,7 @@ pub(crate) async fn insert_app_state_if_absent(
     )
     .bind(&row.app_name)
     .bind(&row.state)
-    .bind(encode_time(&row.update_time))
+    .bind(encode_time(row.update_time))
     .execute(&mut *c)
     .await
     .map(|_| ())
@@ -404,7 +398,7 @@ pub(crate) async fn insert_user_state_if_absent(
     .bind(&row.app_name)
     .bind(&row.user_id)
     .bind(&row.state)
-    .bind(encode_time(&row.update_time))
+    .bind(encode_time(row.update_time))
     .execute(&mut *c)
     .await
     .map(|_| ())
@@ -417,7 +411,7 @@ pub(crate) async fn save_app_state(c: &mut Conn, row: &AppStateRow) -> sqlx::Res
     )
     .bind(&row.app_name)
     .bind(&row.state)
-    .bind(encode_time(&row.update_time))
+    .bind(encode_time(row.update_time))
     .execute(&mut *c)
     .await
     .map(|_| ())
@@ -431,7 +425,7 @@ pub(crate) async fn save_user_state(c: &mut Conn, row: &UserStateRow) -> sqlx::R
     .bind(&row.app_name)
     .bind(&row.user_id)
     .bind(&row.state)
-    .bind(encode_time(&row.update_time))
+    .bind(encode_time(row.update_time))
     .execute(&mut *c)
     .await
     .map(|_| ())
@@ -456,7 +450,7 @@ pub(crate) async fn insert_event(c: &mut Conn, row: &EventRow) -> sqlx::Result<(
         .bind(&row.requested_input_json)
         .bind(&row.branch)
         .bind(&row.isolation_scope)
-        .bind(encode_time(&row.timestamp))
+        .bind(encode_time(row.timestamp))
         .bind(&row.content)
         .bind(&row.grounding_metadata)
         .bind(&row.custom_metadata)
@@ -480,7 +474,7 @@ pub(crate) async fn select_events(
     app_name: &str,
     user_id: &str,
     session_id: &str,
-    after: Option<DateTime<Utc>>,
+    after: Option<Timestamp>,
     limit: Option<i64>,
 ) -> sqlx::Result<Vec<EventRow>> {
     let mut sql = format!(
@@ -498,7 +492,7 @@ pub(crate) async fn select_events(
         .bind(user_id)
         .bind(session_id);
     if let Some(after) = after {
-        q = q.bind(encode_time(&after));
+        q = q.bind(encode_time(after));
     }
     if let Some(limit) = limit {
         q = q.bind(limit);
@@ -524,34 +518,36 @@ pub(crate) async fn execute(c: &mut Conn, sql: &str) -> sqlx::Result<()> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use chrono::TimeZone;
     use pretty_assertions::assert_eq;
 
-    fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32, nanos: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(y, mo, d, h, mi, s).unwrap()
-            + chrono::Duration::nanoseconds(i64::from(nanos))
+    fn utc(y: i16, mo: i8, d: i8, h: i8, mi: i8, s: i8, nanos: i32) -> Timestamp {
+        jiff::civil::date(y, mo, d)
+            .at(h, mi, s, nanos)
+            .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+            .unwrap()
+            .timestamp()
     }
 
     #[test]
     fn encode_time_uses_gos_layout() {
         assert_eq!(
-            encode_time(&utc(2026, 3, 4, 5, 6, 7, 0)),
+            encode_time(utc(2026, 3, 4, 5, 6, 7, 0)),
             "2026-03-04 05:06:07+00:00"
         );
         assert_eq!(
-            encode_time(&utc(2026, 3, 4, 5, 6, 7, 123_456_000)),
+            encode_time(utc(2026, 3, 4, 5, 6, 7, 123_456_000)),
             "2026-03-04 05:06:07.123456+00:00"
         );
         assert_eq!(
-            encode_time(&utc(2026, 3, 4, 5, 6, 7, 123_456_789)),
+            encode_time(utc(2026, 3, 4, 5, 6, 7, 123_456_789)),
             "2026-03-04 05:06:07.123456789+00:00"
         );
         assert_eq!(
-            encode_time(&utc(2026, 3, 4, 5, 6, 7, 500_000_000)),
+            encode_time(utc(2026, 3, 4, 5, 6, 7, 500_000_000)),
             "2026-03-04 05:06:07.5+00:00"
         );
         assert_eq!(
-            encode_time(&gadk_session::zero_time()),
+            encode_time(gadk_session::zero_time()),
             "0001-01-01 00:00:00+00:00"
         );
     }
@@ -586,14 +582,70 @@ mod tests {
         assert!(decode_time("yesterday").is_err());
     }
 
+    /// What 0.5.x wrote for years outside 0 to 9999, and a leap second.
+    #[test]
+    fn decode_time_caps_instants_and_reads_second_60_as_59() {
+        for (text, want) in [
+            ("9999-12-31 23:59:59+00:00", Timestamp::MAX),
+            ("+12026-01-02 03:04:05.5+00:00", Timestamp::MAX),
+            ("-12026-01-02 03:04:05+00:00", Timestamp::MIN),
+            ("-0044-03-15 12:00:00+00:00", utc(-44, 3, 15, 12, 0, 0, 0)),
+            (
+                "2016-12-31 23:59:60.25+00:00",
+                utc(2016, 12, 31, 23, 59, 59, 250_000_000),
+            ),
+        ] {
+            assert_eq!(decode_time(text), Ok(want), "{text}");
+        }
+        assert!(decode_time("+300000-01-01 00:00:00+00:00").is_err());
+    }
+
+    #[test]
+    fn decode_time_accepts_a_space_before_the_offset() {
+        let want = utc(2026, 3, 4, 5, 6, 7, 500_000_000);
+        for text in [
+            "2026-03-04 07:06:07.5 +02:00",
+            "2026-03-04 07:06:07.5 +0200",
+            "2026-03-04T07:06:07.5 +02:00",
+            "2026-03-04T07:06:07.5 +0200",
+            "2026-03-04 07:06:07.5 +02:00 EET",
+        ] {
+            assert_eq!(decode_time(text), Ok(want), "{text}");
+        }
+    }
+
+    /// A time needs its seconds when it has an offset, and one `Z` at most.
+    #[test]
+    fn decode_time_rejects_incomplete_texts() {
+        for text in [
+            "2026-03-04 05",
+            "2026-03-04 05:06+00:00",
+            "2026-03-04 05:06:",
+            "2026-03-04 05:06:07.",
+            "2026-03-04 05:06:07ZZ",
+            "2026-03-04 05:06:07 UTC",
+            "2026-03-04 05:06:07+00",
+            "2026-03-04 05:06:07 ",
+            "2026-03",
+        ] {
+            assert_eq!(
+                decode_time(text),
+                Err(format!("unrecognized sqlite time {text:?}"))
+            );
+        }
+    }
+
     #[test]
     fn time_codec_round_trips() {
         for t in [
             utc(2026, 3, 4, 5, 6, 7, 0),
             utc(1999, 12, 31, 23, 59, 59, 999_999_000),
+            utc(-44, 3, 15, 12, 0, 0, 0),
             gadk_session::zero_time(),
+            Timestamp::MIN,
+            Timestamp::MAX,
         ] {
-            assert_eq!(decode_time(&encode_time(&t)).unwrap(), t);
+            assert_eq!(decode_time(&encode_time(t)).unwrap(), t);
         }
     }
 
@@ -713,9 +765,11 @@ mod tests {
         assert_eq!(recorded.len(), 16);
         for (text, want) in recorded {
             let t = decode_time(&text).unwrap();
-            let got =
-                i128::from(t.timestamp()) * 1_000_000_000 + i128::from(t.timestamp_subsec_nanos());
-            assert_eq!(Some(got), want.as_i64().map(i128::from), "{text}");
+            assert_eq!(
+                Some(t.as_nanosecond()),
+                want.as_i64().map(i128::from),
+                "{text}"
+            );
         }
     }
 
@@ -734,12 +788,7 @@ mod tests {
             "2026-13-01",
         ]
         .into_iter()
-        .map(|text| {
-            (
-                text,
-                decode_time(text).map_or_else(|e| e, |t| encode_time(&t)),
-            )
-        })
+        .map(|text| (text, decode_time(text).map_or_else(|e| e, encode_time)))
         .collect();
         let recorded: serde_json::Value =
             serde_json::from_str(include_str!("../testdata/time/sqlite_encode.json")).unwrap();
@@ -754,7 +803,10 @@ mod tests {
             .into_iter()
             .map(|text| {
                 let t = decode_time(text).unwrap();
-                (text, serde_json::json!(t.timestamp_nanos_opt()))
+                (
+                    text,
+                    serde_json::json!(i64::try_from(t.as_nanosecond()).ok()),
+                )
             })
             .collect();
         let recorded: serde_json::Value =
