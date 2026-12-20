@@ -745,4 +745,21 @@ mod tests {
             serde_json::from_str(include_str!("../testdata/time/sqlite_encode.json")).unwrap();
         assert_eq!(got, recorded);
     }
+
+    /// Texts with a `T` and a numeric offset, as Unix nanoseconds, recorded from gadk 0.5.x. Do
+    /// not edit the data file.
+    #[test]
+    fn decode_time_with_t_and_offset_matches_the_recording() {
+        let got: serde_json::Value = ["2026-01-02T03:04:05.5+02:30", "2026-01-02T03:04:05-06:00"]
+            .into_iter()
+            .map(|text| {
+                let t = decode_time(text).unwrap();
+                (text, serde_json::json!(t.timestamp_nanos_opt()))
+            })
+            .collect();
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../testdata/time/sqlite_decode_offset.json"))
+                .unwrap();
+        assert_eq!(got, recorded);
+    }
 }

@@ -2,8 +2,8 @@
 # Copyright 2026 Chris Olson — Apache-2.0 (see LICENSE)
 """Every non-test line that formats or parses a time is listed in scripts/time-sites.tsv.
 
-Columns: file, the source line (trimmed), a data file or `exempt: <reason>`. `--list` prints the
-lines that are missing, ready to paste.
+Columns: file, the source line (trimmed), a data file or `exempt: <reason>`. Prints the
+lines that are missing from the list and the listed data files that do not exist.
 """
 import collections
 import pathlib

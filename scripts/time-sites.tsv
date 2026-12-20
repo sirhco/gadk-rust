@@ -109,7 +109,7 @@ crates/gadk-memory-bigquery/src/rows.rs	DateTime::parse_from_rfc3339(s)	crates/g
 crates/gadk-memory-bigquery/src/rows.rs	Some(t) => scalar(&t.format("%Y-%m-%d %H:%M:%S%.6f+00:00").to_string()),	crates/gadk-memory-bigquery/testdata/time/rows.json
 crates/gadk-model/src/rest/policy.rs	let naive = NaiveDateTime::parse_from_str(stamp, "%d %b %Y %H:%M:%S").ok()?;	crates/gadk-model/testdata/time/rfc1123.json
 crates/gadk-platform/src/go_time.rs	let mut s = t.format("%Y-%m-%dT%H:%M:%S").to_string();	crates/gadk-platform/tests/testdata/time/format.tsv
-crates/gadk-platform/src/go_time.rs	s.push_str(&t.format("%:z").to_string());	crates/gadk-platform/tests/testdata/time/format.tsv
+crates/gadk-platform/src/go_time.rs	s.push_str(&t.format("%:z").to_string());	crates/gadk-goyaml/testdata/time/value.json
 crates/gadk-prompts-cli/src/commands.rs	.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),	crates/gadk-prompts-cli/testdata/time/show.json
 crates/gadk-prompts-firestore/src/value.rs	"created_at": { "timestampValue": v.meta.created_at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true) },	crates/gadk-prompts-firestore/testdata/time/value.json
 crates/gadk-prompts-firestore/src/value.rs	let created_at: DateTime<Utc> = DateTime::parse_from_rfc3339(ts)	crates/gadk-prompts-firestore/testdata/time/value.json

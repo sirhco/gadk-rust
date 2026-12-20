@@ -384,7 +384,10 @@ mod tests {
         .map(|text| {
             let span = serde_json::json!({ "spanId": "1", "startTime": text, "endTime": text });
             let nanos = match serde_json::from_value::<V1Span>(span) {
-                Ok(s) => s.start_time.timestamp_nanos_opt(),
+                Ok(s) => {
+                    assert_eq!(s.end_time, s.start_time, "{text}");
+                    s.start_time.timestamp_nanos_opt()
+                }
                 Err(_) => None,
             };
             (text, serde_json::json!(nanos))
