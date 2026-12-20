@@ -1224,4 +1224,33 @@ mod tests {
             Some(FixupClass::TextMarshaler)
         );
     }
+
+    /// The YAML of a time field, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn time_fields_match_the_recording() {
+        let got: Value = [
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05Z",
+            "1969-12-31T23:59:58.9999995Z",
+            "2026-01-02T03:04:05.5+05:30",
+            "0001-01-01T00:00:00Z",
+            "2026-01-02",
+            "",
+            "x",
+        ]
+        .into_iter()
+        .map(|text| {
+            let interval = Map::from_iter([("startTime".to_owned(), Value::from(text))]);
+            let mut b = Builder::new();
+            let id = b
+                .struct_node("genai.Interval", Some(&interval), Keys::Json)
+                .unwrap();
+            let yaml = gadk_goyaml::marshal_node(&b.doc, id).unwrap();
+            (text, Value::from(String::from_utf8(yaml).unwrap()))
+        })
+        .collect();
+        let recorded: Value =
+            serde_json::from_str(include_str!("../../../testdata/time/time_field.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

@@ -827,4 +827,57 @@ mod tests {
             "yaml: exceeded max depth of 127"
         );
     }
+
+    /// What each YAML scalar decodes to, and the texts of the decoded value, recorded from gadk
+    /// 0.5.x. Do not edit the data file.
+    #[test]
+    fn timestamps_match_the_recording() {
+        use serde::Deserialize as _;
+        use serde_json::{Value, json};
+
+        let got: Value = [
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05Z",
+            "1969-12-31T23:59:58.9999995Z",
+            "2026-01-02T03:04:05.1234567891Z",
+            "2026-01-02t03:04:05.5-05:00",
+            "2026-01-02T03:04:05+05:30",
+            "2026-01-02T03:04:05-00:30",
+            "2026-01-02T03:04:05+23:59",
+            "2026-01-02T03:04:05+24:00",
+            "2026-01-02 03:04:05.5",
+            "2026-01-02 03:04:05",
+            "2026-01-02",
+            "2026-1-2",
+            "2024-02-29",
+            "2026-02-29",
+            "2026-01-02T24:00:00Z",
+            "2026-01-02T03:04:60Z",
+            "0000-01-01",
+            "0001-01-01T00:00:00Z",
+            "0001-01-01T00:00:00+05:00",
+            "9999-12-31",
+        ]
+        .into_iter()
+        .map(|text| {
+            let value = decode(text).unwrap();
+            let kind = match value {
+                GoValue::Timestamp(_) => "timestamp",
+                _ => "other",
+            };
+            let yaml = crate::marshal(&value, &Options::default()).unwrap();
+            let texts = json!({
+                "kind": kind,
+                "yaml": String::from_utf8(yaml).unwrap(),
+                "key": key_text(&value),
+                "json": serde_json::to_value(&value).unwrap(),
+                "string": String::deserialize(GoValueDeserializer(value)).unwrap(),
+            });
+            (text, texts)
+        })
+        .collect();
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/value.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

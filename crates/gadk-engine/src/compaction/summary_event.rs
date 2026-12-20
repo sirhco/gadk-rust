@@ -205,4 +205,27 @@ mod tests {
             + chrono::Duration::nanoseconds(2_600_999);
         assert_eq!(ref_key(&ev("inv", sub)), "inv@2026-01-01T00:00:00.0026Z");
     }
+
+    /// Event references, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn ref_keys_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+
+        let got = serde_json::json!(times.map(|timestamp| {
+            ref_key(&Event {
+                invocation_id: "inv".into(),
+                timestamp,
+                ..Default::default()
+            })
+        }));
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/time/ref_key.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

@@ -1024,3 +1024,17 @@ async fn operation_wait_is_bounded_by_45_minutes() {
     assert!(start.elapsed() < Duration::from_secs(46 * 60));
     assert!(scripted.requests().len() > 2, "the operation was polled");
 }
+
+/// The layout of the local time in a default display name, at a fixed instant and offsets.
+#[test]
+fn the_display_name_time_is_rfc3339_in_seconds() {
+    let t = chrono::DateTime::from_timestamp(1_767_323_045, 999_999_999).unwrap();
+    let text = |offset_secs| {
+        let offset = chrono::FixedOffset::east_opt(offset_secs).unwrap();
+        t.with_timezone(&offset)
+            .to_rfc3339_opts(SecondsFormat::Secs, true)
+    };
+    assert_eq!(text(19_800), "2026-01-02T08:34:05+05:30");
+    assert_eq!(text(-12_600), "2026-01-01T23:34:05-03:30");
+    assert_eq!(text(0), "2026-01-02T03:04:05Z");
+}

@@ -377,4 +377,44 @@ mod tests {
             "2002-12-14 00:00:00 +0000 UTC"
         );
     }
+
+    /// The JSON and the printed text of YAML timestamps, and the order of timestamp keys,
+    /// recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn timestamps_match_the_recording() {
+        let decode = |text: &str| {
+            gadk_goyaml::unmarshal::<GoValue>(text.as_bytes(), &gadk_goyaml::Options::default())
+                .unwrap()
+        };
+        let texts: Value = [
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05Z",
+            "1969-12-31T23:59:58.9999995Z",
+            "2026-01-02T03:04:05.5-05:00",
+            "2026-01-02T03:04:05+05:30",
+            "2026-01-02T03:04:05-00:30",
+            "2026-01-02",
+            "0000-01-01",
+            "0001-01-01T00:00:00Z",
+            "0001-01-01T00:00:00+05:00",
+            "9999-12-31",
+        ]
+        .into_iter()
+        .map(|text| {
+            let value = decode(text);
+            assert!(matches!(value, GoValue::Timestamp(_)), "{text}");
+            let json = go_value_to_json(&value).unwrap();
+            (text, json!({ "json": json, "sprint": go_sprint(&value) }))
+        })
+        .collect();
+        let keys = decode(
+            "{2026-01-02T03:04:05.5Z: a, 2026-01-02T03:04:06Z: b, 1969-12-31T23:59:58.25Z: c, \
+             2026-01-02T03:04:05+05:30: d, 2026-01-02T03:04:05Z: e}",
+        );
+
+        let got = json!({ "texts": texts, "keys": go_sprint(&keys) });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/govalue.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

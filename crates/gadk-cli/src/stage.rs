@@ -563,4 +563,16 @@ CMD ["/app/agent", "web", "-host", "0.0.0.0", "-port", "9090", "agentengine"]"#
 
         assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
     }
+
+    /// The pattern of [`make_temp`]'s local stamp, at a fixed instant and offset.
+    #[test]
+    fn the_stamp_pattern_is_the_compact_date_and_time() {
+        let offset = chrono::FixedOffset::east_opt(19_800).unwrap();
+        let t = DateTime::<Utc>::from_timestamp(1_767_323_045, 123_456_789).unwrap();
+        let local = t.with_timezone(&offset);
+        assert_eq!(
+            local.format("%Y%m%d_%H%M%S__").to_string(),
+            "20260102_083405__"
+        );
+    }
 }

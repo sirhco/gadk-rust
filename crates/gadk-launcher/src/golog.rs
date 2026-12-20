@@ -193,4 +193,16 @@ mod tests {
             "prefix {prefix:?} is not local now"
         );
     }
+
+    /// The pattern of [`local_prefix`], at a fixed instant and offset.
+    #[test]
+    fn the_prefix_pattern_is_the_date_and_time() {
+        let offset = chrono::FixedOffset::east_opt(19_800).unwrap();
+        let t = chrono::DateTime::from_timestamp(1_767_323_045, 123_456_789).unwrap();
+        let local = t.with_timezone(&offset);
+        assert_eq!(
+            local.format("%Y/%m/%d %H:%M:%S ").to_string(),
+            "2026/01/02 08:34:05 "
+        );
+    }
 }

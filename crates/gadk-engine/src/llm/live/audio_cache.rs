@@ -321,4 +321,31 @@ mod tests {
         let err = mgr.flush_caches(&ctx, true, false).await.unwrap_err();
         assert_eq!(err.to_string(), "failed to save audio artifact: disk full");
     }
+
+    /// Artifact names, recorded from gadk 0.5.x. Do not edit the data file.
+    #[tokio::test]
+    async fn artifact_names_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+
+        let mut uris = Vec::new();
+        for t in times {
+            let platform = Platform::deterministic(7).with_time(move || t);
+            let mgr = AudioCacheManager::new();
+            mgr.cache_output(&platform, b"a", "audio/mp3");
+            let ctx = ctx(Arc::new(Versioned(3)), platform).await;
+            let events = mgr.flush_caches(&ctx, true, true).await.unwrap();
+            let content = events[0].response.content.as_ref().unwrap();
+            uris.push(content.parts[0].file_data.clone().unwrap().file_uri);
+        }
+        let got = serde_json::json!(uris);
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../../testdata/time/audio_names.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

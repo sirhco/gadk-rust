@@ -637,6 +637,23 @@ mod tests {
         assert_eq!(gen_ai_system(None), None);
     }
 
+    /// Epoch values, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn epoch_seconds_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| chrono::DateTime::<chrono::Utc>::from_timestamp(secs, nanos).unwrap());
+
+        let got = serde_json::json!(times.map(epoch_seconds));
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/time/epoch_seconds.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
+
     #[tokio::test]
     async fn trace_compaction_result_records_error_usage_and_result() {
         use crate::llm::flow::span_capture::capture_spans;
