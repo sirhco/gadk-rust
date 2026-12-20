@@ -47,6 +47,7 @@ use gadk_server::rest::Timeout;
 use gadk_server::rest::controllers::{RuntimeApiController, RuntimeApiControllerConfig};
 use gadk_server::rest::testutil::{FakeSessionService, SessionKey, TestSession};
 use gadk_session::Event;
+use jiff::Timestamp;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
@@ -391,7 +392,7 @@ async fn start_run_live_server_with(
         id,
         serde_json::Map::new(),
         vec![],
-        chrono::Utc::now(),
+        Timestamp::now(),
     )]);
     let mut cfg = RuntimeApiControllerConfig::new(Arc::new(sessions));
     cfg.agent_loader = Some(Arc::new(SingleLoader::new(mock_live_agent(run_live))));

@@ -14,7 +14,7 @@
 
 //! Decoding of `jobs.query` / `jobs.getQueryResults` rows (`f`/`v` cells) into typed JSON.
 
-use chrono::{DateTime, SecondsFormat};
+use gadk_platform::{time_text, time_unix};
 use serde_json::{Map, Number, Value};
 
 use crate::error::BigQueryError;
@@ -114,11 +114,8 @@ fn decode_single(field: &Value, v: &Value) -> Result<Value, BigQueryError> {
         "TIMESTAMP" => text
             .parse::<i64>()
             .ok()
-            .and_then(DateTime::from_timestamp_micros)
-            .map_or_else(
-                || Value::from(text),
-                |t| Value::from(t.to_rfc3339_opts(SecondsFormat::AutoSi, true)),
-            ),
+            .and_then(time_unix::from_micros)
+            .map_or_else(|| Value::from(text), |t| Value::from(time_text::format(t))),
         _ => Value::from(text),
     })
 }
@@ -252,6 +249,15 @@ mod tests {
         let schema = json!({ "fields": [ { "name": "c", "type": "INT64" } ] });
         let err = decode_rows(Some(&schema), Some(&json!([{ "x": 1 }]))).unwrap_err();
         assert!(matches!(err, BigQueryError::Decode(_)), "{err:?}");
+    }
+
+    /// BigQuery's last second, 9999-12-31T23:59:59Z, reads as the latest time gadk holds.
+    #[test]
+    fn a_timestamp_cell_past_the_latest_time_is_capped() {
+        assert_eq!(
+            one(f("TIMESTAMP"), json!("253402300799000000")),
+            json!("9999-12-30T22:00:00.999999999Z")
+        );
     }
 
     /// TIMESTAMP cells, recorded from gadk 0.5.x. Do not edit the data file.

@@ -151,7 +151,7 @@ pub(crate) fn go_json_entry(e: &MemoryEntry) -> Value {
     m.insert("Author".into(), Value::String(e.author.clone()));
     m.insert(
         "Timestamp".into(),
-        Value::String(e.timestamp.as_ref().map_or_else(
+        Value::String(e.timestamp.map_or_else(
             || GO_ZERO_TIME_JSON.to_string(),
             gadk_platform::go_format_rfc3339_nano,
         )),
@@ -177,8 +177,8 @@ pub(crate) fn go_error(msg: impl Into<String>) -> ToolError {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-    use chrono::{TimeZone, Timelike, Utc};
     use gadk_genai::Content;
+    use gadk_platform::{time_text, time_unix};
     use serde_json::json;
 
     #[test]
@@ -204,14 +204,14 @@ mod tests {
 
     #[test]
     fn go_json_entry_renders_content_metadata_and_rfc3339_nano() {
-        let base = Utc.with_ymd_and_hms(2025, 1, 2, 3, 4, 5).unwrap();
+        let base = time_text::parse("2025-01-02T03:04:05.123456789Z").unwrap();
         let mut md = Map::new();
         md.insert("k".into(), json!("v"));
         let e = MemoryEntry {
             id: "m1".into(),
             content: Some(Content::from_text("hi", "user")),
             author: "user".into(),
-            timestamp: Some(base.with_nanosecond(123_456_789).unwrap()),
+            timestamp: Some(base),
             custom_metadata: md,
         };
         assert_eq!(
@@ -230,7 +230,7 @@ mod tests {
     #[test]
     fn timestamps_match_the_recording() {
         let entry = |secs, nanos| MemoryEntry {
-            timestamp: Some(chrono::DateTime::from_timestamp(secs, nanos).unwrap()),
+            timestamp: Some(time_unix::from_unix(secs, nanos).unwrap()),
             ..Default::default()
         };
         let got = json!(

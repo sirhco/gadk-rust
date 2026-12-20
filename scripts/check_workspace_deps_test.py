@@ -555,9 +555,9 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-cloudtrace -> gadk-model is missing" in e for e in errs), errs)
 
-    def test_bigquery_edges_are_exactly_agent_engine_model_session(self):
+    def test_bigquery_edges_are_exactly_agent_engine_model_platform_session(self):
         self.assertEqual(cwd.ALLOWED["gadk-bigquery"],
-                         {"gadk-agent", "gadk-engine", "gadk-model", "gadk-session"})
+                         {"gadk-agent", "gadk-engine", "gadk-model", "gadk-platform", "gadk-session"})
         self.assertIn("gadk-bigquery", cwd.ENGINE_DEPENDENTS)
 
     def test_bigquery_dependency_on_tools_is_rejected(self):

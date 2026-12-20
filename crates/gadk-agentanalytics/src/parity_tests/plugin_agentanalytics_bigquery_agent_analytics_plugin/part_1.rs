@@ -33,7 +33,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use chrono::Utc;
 use gadk_agent::{AgentError, Tool, ToolError};
 use gadk_genai::{
     Blob, CodeExecutionResult, Content, ExecutableCode, FileData, FinishReason, FunctionCall,
@@ -41,7 +40,9 @@ use gadk_genai::{
 };
 use gadk_model::rest::test_util::{FakeResponse, RecordedRequest, ScriptedClient};
 use gadk_model::{LlmRequest, LlmResponse, ModelError};
+use gadk_platform::time_unix;
 use gadk_session::{Event, EventActions, NodeInfo};
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -749,7 +750,7 @@ async fn test_callbacks_write_rows() {
     };
 
     let p = &tp.plugin;
-    let start = Utc::now();
+    let start = Timestamp::now();
     let mut errs = CallbackErrors::default();
     errs.add(
         (p.on_user_message_callback().unwrap())(m.invocation(), text_content("user", "hello"))
@@ -938,7 +939,8 @@ async fn test_callbacks_write_rows() {
 
         match row.get("timestamp") {
             Some(RowValue::Timestamp(ts))
-                if ts.timestamp_micros() >= start.timestamp_micros() && *ts <= Utc::now() => {}
+                if time_unix::micros(*ts) >= time_unix::micros(start)
+                    && *ts <= Timestamp::now() => {}
             other => panic!("{et}: timestamp = {other:?}, want a time after {start}"),
         }
 

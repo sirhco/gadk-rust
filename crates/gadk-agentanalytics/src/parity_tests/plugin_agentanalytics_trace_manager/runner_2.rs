@@ -27,6 +27,7 @@ use futures::StreamExt;
 use gadk_agent::{AgentError, RunConfig};
 use gadk_engine::llm::LlmAgentConfig;
 use gadk_model::LlmResponse;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
 
 use super::runner_support::*;
@@ -952,7 +953,7 @@ async fn test_runner_single_turn_tool_answered_by_before_agent_callback_emits_no
 }
 
 /// The `timestamp` column of `row`.
-fn timestamp_of(row: &Row) -> chrono::DateTime<chrono::Utc> {
+fn timestamp_of(row: &Row) -> Timestamp {
     match row.get("timestamp") {
         Some(crate::row::RowValue::Timestamp(ts)) => *ts,
         other => panic!("timestamp is {other:?}, want a timestamp"),
@@ -963,7 +964,7 @@ fn timestamp_of(row: &Row) -> chrono::DateTime<chrono::Utc> {
 // rows' timestamps are wall-clock, so paused time cannot advance them).
 #[tokio::test]
 async fn test_runner_agent_completed_and_end_of_run_error_timestamps_are_not_backdated() {
-    let min_gap = chrono::Duration::milliseconds(20);
+    let min_gap = SignedDuration::from_millis(20);
     // state_delta_and_agent_completed
     {
         let tp = setup_test_plugin().await;

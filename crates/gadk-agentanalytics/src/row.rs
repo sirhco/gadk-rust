@@ -30,7 +30,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::{Map, Number, Value};
 
 use crate::formatter::{ContentSummaryBuilder, PendingUpload};
@@ -44,7 +44,7 @@ pub enum RowValue {
     /// A string.
     Str(String),
     /// A timestamp.
-    Timestamp(DateTime<Utc>),
+    Timestamp(Timestamp),
     /// A boolean.
     Bool(bool),
     /// An integer.
@@ -72,7 +72,7 @@ impl RowValue {
     }
 
     /// The timestamp, if this is a [`RowValue::Timestamp`].
-    pub fn as_timestamp(&self) -> Option<DateTime<Utc>> {
+    pub fn as_timestamp(&self) -> Option<Timestamp> {
         match self {
             RowValue::Timestamp(t) => Some(*t),
             _ => None,
@@ -172,8 +172,8 @@ impl From<f64> for RowValue {
     }
 }
 
-impl From<DateTime<Utc>> for RowValue {
-    fn from(t: DateTime<Utc>) -> Self {
+impl From<Timestamp> for RowValue {
+    fn from(t: Timestamp) -> Self {
         RowValue::Timestamp(t)
     }
 }
@@ -195,7 +195,7 @@ pub trait RowExt {
     /// The string at `key`.
     fn str(&self, key: &str) -> Option<&str>;
     /// The timestamp at `key`.
-    fn timestamp(&self, key: &str) -> Option<DateTime<Utc>>;
+    fn timestamp(&self, key: &str) -> Option<Timestamp>;
     /// The boolean at `key`.
     fn bool(&self, key: &str) -> Option<bool>;
     /// The integer at `key`.
@@ -215,7 +215,7 @@ impl RowExt for Row {
         self.get(key).and_then(RowValue::as_str)
     }
 
-    fn timestamp(&self, key: &str) -> Option<DateTime<Utc>> {
+    fn timestamp(&self, key: &str) -> Option<Timestamp> {
         self.get(key).and_then(RowValue::as_timestamp)
     }
 
@@ -367,7 +367,7 @@ pub fn from_json_map(m: &Map<String, Value>) -> Row {
 pub fn to_json_value(v: &RowValue) -> Value {
     match v {
         RowValue::Str(s) => Value::String(s.clone()),
-        RowValue::Timestamp(t) => Value::String(gadk_platform::go_format_rfc3339_nano(t)),
+        RowValue::Timestamp(t) => Value::String(gadk_platform::go_format_rfc3339_nano(*t)),
         RowValue::Bool(b) => Value::Bool(*b),
         RowValue::Int(n) => Value::from(*n),
         RowValue::Float(f) => Number::from_f64(*f).map_or(Value::Null, Value::Number),
@@ -406,7 +406,8 @@ mod tests {
 
     use std::path::PathBuf;
 
-    use chrono::TimeZone;
+    use gadk_platform::{time_text, time_unix};
+    use jiff::SignedDuration;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -421,8 +422,8 @@ mod tests {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
-    fn ts() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 3, 4, 5, 6, 7).unwrap()
+    fn ts() -> Timestamp {
+        time_text::parse("2026-03-04T05:06:07Z").unwrap()
     }
 
     /// One value of every variant.
@@ -526,7 +527,7 @@ mod tests {
             let v = match col.as_str() {
                 "timestamp" => row
                     .timestamp(col)
-                    .map_or(Value::Null, |t| json!(t.timestamp_micros())),
+                    .map_or(Value::Null, |t| json!(time_unix::micros(t))),
                 "is_truncated" => row.bool(col).map_or(Value::Null, Value::Bool),
                 "content_parts" => Value::Array(
                     row.parts(col)
@@ -583,7 +584,12 @@ mod tests {
             assert_eq!(rows.len(), decoded.len(), "{name}");
             for (row, want) in rows.iter().zip(decoded) {
                 let columns: Vec<String> = want.as_object().unwrap().keys().cloned().collect();
-                assert_eq!(&decode_like_go(row, &columns), want, "{name}");
+                let mut want = want.clone();
+                // 9999-12-31T23:59:59.999999Z is later than `Timestamp::MAX`, so it reads as it.
+                if name == "timestamps" && want["timestamp"] == json!(253_402_300_799_999_999_i64) {
+                    want["timestamp"] = json!(time_unix::micros(Timestamp::MAX));
+                }
+                assert_eq!(decode_like_go(row, &columns), want, "{name}");
             }
         }
     }
@@ -628,8 +634,8 @@ mod tests {
         });
         let m = m.as_object().unwrap();
         assert_eq!(&to_json_map(&from_json_map(m)), m);
-        let t = Utc.with_ymd_and_hms(2026, 3, 4, 5, 6, 7).unwrap()
-            + chrono::Duration::nanoseconds(1_500);
+        let t =
+            time_text::parse("2026-03-04T05:06:07Z").unwrap() + SignedDuration::from_nanos(1_500);
         assert_eq!(
             to_json_value(&RowValue::Timestamp(t)),
             json!("2026-03-04T05:06:07.0000015Z")
@@ -694,7 +700,7 @@ mod tests {
             (-2, 999_999_500),
             (-62_135_596_800, 0),
         ]
-        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
 
         let got = json!(times.map(|t| to_json_value(&RowValue::Timestamp(t))));
         let recorded: Value =

@@ -23,8 +23,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
 use axum::body::Body;
-use chrono::{DateTime, Utc};
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_unix};
 use gadk_server::authn::Caller;
 use gadk_server::rest::PathVars;
 use gadk_server::rest::controllers::SessionsApiController;
@@ -34,6 +33,7 @@ use gadk_session::{
     SessionService,
 };
 use http::{Method, StatusCode};
+use jiff::Timestamp;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
@@ -143,13 +143,13 @@ fn decode(body: &str) -> Value {
 fn assert_recent(session: &Value, case: &str) {
     let t = session["lastUpdateTime"].as_i64().unwrap();
     assert!(
-        (Utc::now().timestamp() - t).abs() <= 1,
+        (time_unix::secs(Timestamp::now()) - t).abs() <= 1,
         "{case}: lastUpdateTime {t} is not now"
     );
 }
 
 fn stored(id: SessionKey, s: Value) -> TestSession {
-    TestSession::new(id, state(s), vec![], Utc::now())
+    TestSession::new(id, state(s), vec![], Timestamp::now())
 }
 
 #[tokio::test]
@@ -1034,8 +1034,8 @@ fn scenario_platform() -> Platform {
     let secs = Arc::new(AtomicI64::new(1_767_323_045));
     let ids = Arc::new(AtomicU64::new(1));
     Platform::default()
-        .with_time(move || -> DateTime<Utc> {
-            DateTime::from_timestamp(secs.fetch_add(1, Ordering::SeqCst), 0).unwrap()
+        .with_time(move || -> Timestamp {
+            time_unix::from_unix(secs.fetch_add(1, Ordering::SeqCst), 0).unwrap()
         })
         .with_uuid(move || {
             format!(

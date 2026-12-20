@@ -25,8 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use chrono::DateTime;
-use gadk_platform::BoxFuture;
+use gadk_platform::{BoxFuture, time_unix};
 use pretty_assertions::assert_eq;
 use prost::Message as _;
 use tokio_util::sync::CancellationToken;
@@ -1000,7 +999,7 @@ fn test_estimate_row_bytes_counts_nested_content_parts() {
         ("is_truncated".to_owned(), RowValue::Bool(true)),
         (
             "timestamp".to_owned(),
-            RowValue::Timestamp(DateTime::from_timestamp(0, 0).unwrap()),
+            RowValue::Timestamp(time_unix::from_unix(0, 0).unwrap()),
         ),
     ]
     .into_iter()

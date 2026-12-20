@@ -19,13 +19,14 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeZone, Utc};
 use gadk_agent::{AgentError, Context, Memory};
 use gadk_genai::{Content, ROLE_MODEL, ROLE_USER};
 use gadk_memory::{MemoryEntry, SearchResponse};
 use gadk_model::LlmRequest;
+use gadk_platform::time_text;
 use gadk_session::Session;
 use gadk_tools::load_memory;
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 /// Port of Go `mockMemory`.
@@ -55,11 +56,11 @@ fn create_tool_context(mem: MockMemory) -> Context {
     Context::builder().memory(Arc::new(mem)).build()
 }
 
-fn at(y: i32, m: u32, d: u32, h: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(y, m, d, h, 0, 0).unwrap()
+fn at(y: i32, m: u32, d: u32, h: u32) -> Timestamp {
+    time_text::parse(&format!("{y:04}-{m:02}-{d:02}T{h:02}:00:00Z")).unwrap()
 }
 
-fn entry(author: &str, ts: DateTime<Utc>, text: &str, role: &str) -> MemoryEntry {
+fn entry(author: &str, ts: Timestamp, text: &str, role: &str) -> MemoryEntry {
     MemoryEntry {
         author: author.into(),
         timestamp: Some(ts),

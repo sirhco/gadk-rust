@@ -48,6 +48,7 @@ use gadk_engine::workflow_agent::{self, WorkflowAgentConfig};
 use gadk_engine::{parallel_agent, sequential_agent};
 use gadk_model::LlmResponse;
 use gadk_session::Event;
+use jiff::SignedDuration;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -1078,11 +1079,11 @@ async fn test_runner_purged_retry_attempt_timestamp_precedes_next_attempt() {
     }
     let gap = start2_ts - err_ts;
     assert!(
-        gap >= chrono::TimeDelta::milliseconds(20),
+        gap >= SignedDuration::from_millis(20),
         "start2TS - errTS = {gap}, want >= 20ms (retry delay is {delay:?})"
     );
     let lat = must_latency(err_row);
-    let want_total_ms = (err_ts - start1_ts).num_milliseconds();
+    let want_total_ms = i64::try_from(err_ts.duration_since(start1_ts).as_millis()).unwrap();
     let diff = lat["total_ms"] - want_total_ms;
     assert!(
         (-1..=1).contains(&diff),

@@ -15,6 +15,7 @@
 
 //! The REST session models.
 
+use gadk_platform::time_unix;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -52,7 +53,7 @@ impl Session {
             id: s.id().to_owned(),
             app_name: s.app_name().to_owned(),
             user_id: s.user_id().to_owned(),
-            updated_at: s.last_update_time().timestamp(),
+            updated_at: time_unix::secs(s.last_update_time()),
             events: s.events().iter().map(Event::from_session_event).collect(),
             state: s.state().all().into_iter().collect(),
         };
@@ -216,7 +217,7 @@ mod tests {
             (1_767_323_045, 0),
             (-2, 999_999_500),
         ]
-        .map(|(secs, nanos)| chrono::DateTime::from_timestamp(secs, nanos).unwrap());
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
         let mut texts = Vec::new();
         for t in times {
             let platform = gadk_platform::Platform::default().with_time(move || t);

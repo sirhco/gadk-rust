@@ -18,9 +18,10 @@ testsuite = []
 [dependencies]
 gadk-agent = { workspace = true }
 gadk-engine = { workspace = true }
+gadk-platform = { workspace = true }
 arc-swap = { workspace = true }
 async-trait = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde-saphyr = { workspace = true }

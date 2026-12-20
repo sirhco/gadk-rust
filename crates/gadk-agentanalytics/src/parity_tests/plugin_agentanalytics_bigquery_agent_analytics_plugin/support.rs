@@ -36,7 +36,6 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use gadk_agent::{
     Agent, AgentError, ContextDelta, InvocationContext, Plugin, RunConfig, Tool, ToolOriginKind,
@@ -46,6 +45,7 @@ use gadk_engine::{RunOptions, Runner, RunnerConfig};
 use gadk_genai::{Content, FunctionDeclaration};
 use gadk_model::rest::test_util::{FakeResponse, ScriptedClient};
 use gadk_session::{Event, InMemorySessionService, Session, SessionError, State};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 use tokio_util::sync::CancellationToken;
 
@@ -123,8 +123,8 @@ impl Session for MockSession {
     fn events(&self) -> Vec<Event> {
         Vec::new()
     }
-    fn last_update_time(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn last_update_time(&self) -> Timestamp {
+        Timestamp::now()
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self

@@ -17,11 +17,12 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
 use gadk_genai::{Content, FunctionCall, Part};
+use gadk_platform::time_unix;
 use gadk_session::{
     EventActions, EventCompaction, NodeInfo, RequestInput, ToolConfirmation, toolauth, zero_time,
 };
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::rest::models;
@@ -30,7 +31,7 @@ use crate::rest::models;
 fn test_event_round_trip_preserves_workflow_fields() {
     let ev = gadk_session::Event {
         id: "e1".into(),
-        timestamp: DateTime::from_timestamp_micros(1733040000123456).unwrap(),
+        timestamp: time_unix::from_micros(1733040000123456).unwrap(),
         author: "agent".into(),
         isolation_scope: "scope-1".into(),
         routes: vec!["next-node".into(), "fallback".into()],
@@ -121,8 +122,8 @@ fn test_event_round_trip_preserves_workflow_fields() {
 #[test]
 fn test_compaction_is_read_only_over_rest() {
     let record = EventCompaction {
-        start_timestamp: DateTime::from_timestamp(1, 0).unwrap(),
-        end_timestamp: DateTime::from_timestamp(9, 0).unwrap(),
+        start_timestamp: time_unix::from_unix(1, 0).unwrap(),
+        end_timestamp: time_unix::from_unix(9, 0).unwrap(),
         compacted_content: Some(Content::from_text("planted", "model")),
         excluded_events: vec![],
     };
@@ -336,7 +337,7 @@ fn test_requested_auth_configs_are_not_taken_from_requests() {
 // parity: skipped TestStateDeltaCredentialsGoOutWithoutSecrets: 8c — sign-in (Go 1523862f #2231: credentials in a state delta reach REST clients without secrets)
 
 /// Go `models.ToSessionEvent(models.Event{Timestamp: secs})`'s timestamp.
-fn rest_timestamp(secs: f64) -> Result<DateTime<Utc>, String> {
+fn rest_timestamp(secs: f64) -> Result<Timestamp, String> {
     let ev = models::Event {
         timestamp: secs,
         ..Default::default()

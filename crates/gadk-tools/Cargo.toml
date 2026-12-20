@@ -29,7 +29,7 @@ serde-saphyr = { workspace = true }
 schemars = { workspace = true }
 regex = { workspace = true }
 regex-syntax = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 
 [dev-dependencies]
 gadk-engine = { workspace = true, features = ["testutil"] }

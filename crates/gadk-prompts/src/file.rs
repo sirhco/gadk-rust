@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{Label, NewVersion, PromptVersion, VersionMeta, content_hash, validate_name};
@@ -316,7 +317,7 @@ impl PromptStore for FileStore {
                 template: new.template,
                 config: new.config,
                 meta: VersionMeta {
-                    created_at: chrono::Utc::now(),
+                    created_at: Timestamp::now(),
                     author: new.author,
                     message: new.message,
                     hash,

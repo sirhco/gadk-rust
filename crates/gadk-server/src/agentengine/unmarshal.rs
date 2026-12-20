@@ -933,6 +933,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
     use gadk_genai::{Content, Part};
+    use jiff::SignedDuration;
     use pretty_assertions::assert_eq;
 
     use super::super::encode::GoField;
@@ -1614,7 +1615,7 @@ mod tests {
         );
         let video = m.parts[0].video_metadata.clone().unwrap();
         assert_eq!(video.fps, Some(2.0));
-        assert_eq!(video.start_offset, chrono::TimeDelta::milliseconds(1500));
+        assert_eq!(video.start_offset, SignedDuration::from_millis(1500));
 
         let m = message(
             r#"{"input":{"message":{"parts":[{"mediaResolution":{"numTokens":-0}},{"mediaResolution":{"numTokens":7}}]}}}"#,

@@ -27,6 +27,7 @@ use bytes::Bytes;
 use gadk_model::HttpClient;
 use google_cloud_auth::credentials::Credentials;
 use http::HeaderMap;
+use jiff::{Timestamp, ZonedDateTime, tz::Offset};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -73,16 +74,20 @@ pub struct StdLogger;
 
 impl StdLogger {
     fn output(line: &str) {
-        let mut out = format!(
-            "{} {line}",
-            chrono::Local::now().format("%Y/%m/%d %H:%M:%S")
-        );
+        let now = ZonedDateTime::now();
+        let mut out = format!("{} {line}", log_stamp(now.timestamp(), now.offset()));
         if !out.ends_with('\n') {
             out.push('\n');
         }
         // A failed write to stderr is ignored.
         let _ = std::io::stderr().write_all(out.as_bytes());
     }
+}
+
+/// [`StdLogger`]'s stamp of the instant `t`, in the zone `offset` from UTC.
+fn log_stamp(t: Timestamp, offset: Offset) -> String {
+    let local = offset.to_datetime(t);
+    local.strftime("%Y/%m/%d %H:%M:%S").to_string()
 }
 
 impl Logger for StdLogger {
@@ -590,6 +595,7 @@ mod tests {
 
     use std::sync::Mutex;
 
+    use gadk_platform::time_unix;
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -933,13 +939,9 @@ mod tests {
     /// The pattern of [`StdLogger`]'s local stamp, at a fixed instant and offset.
     #[test]
     fn the_stamp_pattern_is_the_date_and_time() {
-        let offset = chrono::FixedOffset::east_opt(19_800).unwrap();
-        let t = chrono::DateTime::from_timestamp(1_767_323_045, 123_456_789).unwrap();
-        let local = t.with_timezone(&offset);
-        assert_eq!(
-            local.format("%Y/%m/%d %H:%M:%S").to_string(),
-            "2026/01/02 08:34:05"
-        );
+        let offset = Offset::from_seconds(19_800).unwrap();
+        let t = time_unix::from_unix(1_767_323_045, 123_456_789).unwrap();
+        assert_eq!(log_stamp(t, offset), "2026/01/02 08:34:05");
     }
 }
 

@@ -79,8 +79,9 @@
   `gadk-genai`, `gadk-model` (REST transport, `gcp-auth`), `gadk-platform` and `gadk-session`
   (the `user:` / `app:` / `temp:` key prefixes); it never depends on `gadk-engine`, and only the
   façade depends on it, optionally (feature `agentanalytics`).
-- prompts: `gadk-prompts` depends on exactly `gadk-agent` and `gadk-engine` (the tenth crate that
-  may depend on `gadk-engine`); `gadk-prompts-firestore` on exactly `gadk-prompts`,
+- prompts: `gadk-prompts` depends on exactly `gadk-agent`, `gadk-engine` (the tenth crate that
+  may depend on `gadk-engine`) and `gadk-platform` (timestamp text); `gadk-prompts-firestore` on
+  exactly `gadk-prompts`,
   `gadk-firestore` (the shared Firestore REST client), `gadk-model` and `gadk-platform`;
   `gadk-prompts-cli` on `gadk-prompts` and, optionally (feature `firestore`),
   `gadk-prompts-firestore`. The façade depends on `gadk-prompts` and `gadk-prompts-firestore`
@@ -118,7 +119,8 @@
   (HTTP seam, `gcp-auth`) and `gadk-platform` (timestamp text); `gadk-console` (its trace reads)
   and `gadk-eval-monitor` (the Cloud Trace transcript source) depend on it.
 - bigquery: `gadk-bigquery` (the BigQuery toolset) depends on exactly `gadk-agent`, `gadk-engine`,
-  `gadk-model` and `gadk-session`; it may depend on `gadk-engine` (its tools are function tools),
+  `gadk-model`, `gadk-platform` (timestamp text) and `gadk-session`; it may depend on
+  `gadk-engine` (its tools are function tools),
   and the façade (feature `bigquery`, optional), `gadk-analytics` (its BigQuery client),
   `gadk-console` (its BigQuery trace source) and `gadk-memory-bigquery` (its client and
   identifier checks) depend on it.
@@ -185,12 +187,12 @@ ALLOWED = {
                           "gadk-session", "gadk-tools"},
     "gadk-agentanalytics": {"gadk-agent", "gadk-engine", "gadk-genai", "gadk-model", "gadk-platform",
                             "gadk-session"},
-    "gadk-prompts": {"gadk-agent", "gadk-engine"},
+    "gadk-prompts": {"gadk-agent", "gadk-engine", "gadk-platform"},
     "gadk-firestore": {"gadk-model", "gadk-platform"},
     "gadk-prompts-firestore": {"gadk-prompts", "gadk-firestore", "gadk-model", "gadk-platform"},
     "gadk-prompts-cli": {"gadk-prompts", "gadk-prompts-firestore"},
     "gadk-cloudtrace": {"gadk-model", "gadk-platform"},
-    "gadk-bigquery": {"gadk-agent", "gadk-engine", "gadk-model", "gadk-session"},
+    "gadk-bigquery": {"gadk-agent", "gadk-engine", "gadk-model", "gadk-platform", "gadk-session"},
     "gadk-memory-bigquery": {"gadk-memory", "gadk-session", "gadk-genai", "gadk-bigquery",
                              "gadk-model", "gadk-platform"},
     "gadk-openapi": {"gadk-agent", "gadk-auth", "gadk-genai"},

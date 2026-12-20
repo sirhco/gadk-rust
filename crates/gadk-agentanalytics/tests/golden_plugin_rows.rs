@@ -26,7 +26,6 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 
-use chrono::{TimeZone, Utc};
 use futures::StreamExt;
 use gadk_agent::{Agent, AgentConfig, AgentRunFn, InvocationContext, RunConfig, Tool, ToolError};
 use gadk_agentanalytics::testutil::arrow_rows::decode_arrow_rows;
@@ -43,6 +42,7 @@ use gadk_engine::{RunOptions, Runner, RunnerConfig, llm_agent};
 use gadk_genai::{Content, FunctionCall, FunctionResponse, Part};
 use gadk_model::rest::test_util::{FakeResponse, ScriptedClient};
 use gadk_model::{LlmResponse, ModelError};
+use gadk_platform::time_text;
 use gadk_session::{Event, EventCompaction, InMemorySessionService, NodeInfo};
 use regex::Regex;
 use serde_json::{Map, Value, json};
@@ -537,8 +537,8 @@ fn signal_events(ctx: &InvocationContext) -> Vec<Event> {
 
     let mut e1 = new_event();
     e1.actions.compaction = Some(EventCompaction {
-        start_timestamp: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
-        end_timestamp: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 6).unwrap(),
+        start_timestamp: time_text::parse("2026-01-02T03:04:05Z").unwrap(),
+        end_timestamp: time_text::parse("2026-01-02T03:04:06Z").unwrap(),
         compacted_content: Some(Content::from_text("Summary of earlier turns.", "model")),
         excluded_events: Vec::new(),
     });

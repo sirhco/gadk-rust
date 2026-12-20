@@ -36,7 +36,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::time::Duration;
 
-use chrono::Utc;
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use gadk_agent::{
@@ -47,6 +46,7 @@ use gadk_engine::llm::LlmAgentConfig;
 use gadk_genai::{Content, FunctionResponse, Part};
 use gadk_model::ModelError;
 use gadk_session::Event;
+use jiff::Timestamp;
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
@@ -1885,7 +1885,7 @@ async fn test_runner_agent_starting_across_after_run_starts_in_late_state() {
                 held.close();
                 let _ = release_rx.lock().recv_timeout(Duration::from_secs(10));
             }
-            Utc::now()
+            Timestamp::now()
         }
     });
     let tm = Arc::new(tm);

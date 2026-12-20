@@ -28,6 +28,7 @@ use arrow_ipc::writer::{
     DictionaryTracker, IpcDataGenerator, IpcWriteContext, IpcWriteOptions, write_message,
 };
 use arrow_schema::{ArrowError, DataType, Field, FieldRef, Fields, Schema};
+use gadk_platform::time_unix;
 
 use crate::config::Logger;
 use crate::error::Error;
@@ -152,7 +153,7 @@ fn build_column(field: &Field, rows: &[&Row]) -> Result<ArrayRef, Error> {
             // Microseconds since the epoch, floored.
             Arc::new(
                 rows.iter()
-                    .map(|row| row.timestamp(name).map(|t| t.timestamp_micros()))
+                    .map(|row| row.timestamp(name).map(time_unix::micros))
                     .collect::<TimestampMicrosecondArray>()
                     .with_timezone_opt(tz),
             )
@@ -396,15 +397,13 @@ mod tests {
     /// Timestamp cells in microseconds, recorded from gadk 0.5.x. Do not edit the data file.
     #[test]
     fn timestamp_micros_match_the_recording() {
-        use chrono::{DateTime, Utc};
-
         let times = [
             (1_767_323_045, 123_456_789),
             (1_767_323_045, 0),
             (-2, 999_999_500),
             (-62_135_596_800, 0),
         ]
-        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
         let rows = times.map(|t| Row::from_iter([(TIMESTAMP_FIELD.to_owned(), t.into())]));
 
         let unit = arrow_schema::TimeUnit::Microsecond;

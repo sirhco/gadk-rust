@@ -34,9 +34,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use gadk_agent::fiber::{self, SCHEDULER_CREATOR};
 use gadk_platform::go_quote;
+use jiff::Timestamp;
 
 use super::causes::{error_is, is_canceled, wrap_with_cause};
 use super::invocation::{
@@ -1076,7 +1076,7 @@ impl InvocationTrace {
         st: &mut InvocationState,
         i: usize,
         failures: &HashMap<String, TraceError>,
-        now: DateTime<Utc>,
+        now: Timestamp,
         ambient: &str,
     ) -> Vec<UnclosedAgentSpan> {
         let purged = st.subtree_locked(i);
@@ -1087,7 +1087,7 @@ impl InvocationTrace {
                 continue;
             };
             // A `last_activity` that was never touched is the record's default.
-            let end = if r.last_activity == DateTime::<Utc>::default() {
+            let end = if r.last_activity == Timestamp::UNIX_EPOCH {
                 now
             } else {
                 r.last_activity
@@ -1147,7 +1147,7 @@ impl InvocationTrace {
         ctx: &CallbackCtx,
         id: &Identity,
         stopped: bool,
-        now: DateTime<Utc>,
+        now: Timestamp,
         ambient: &str,
         since: u64,
     ) -> Vec<UnclosedAgentSpan> {
@@ -1296,7 +1296,7 @@ impl InvocationTrace {
         calls: &[String],
         was_partial: bool,
         partial_span_id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> (usize, bool, bool) {
         let base = st.agent_stack[i].clone();
         let (path, name, branch, base_parent, base_concurrent_peer) = {
@@ -1877,6 +1877,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
     use gadk_agent::Mode;
+    use jiff::SignedDuration;
     use tokio_util::sync::CancellationToken;
 
     use super::super::span::CancelSource;
@@ -2370,7 +2371,7 @@ mod tests {
         assert_eq!(p.span.latency.unwrap().total_ms, 20);
         assert_eq!(
             p.timestamp,
-            Some(first.timestamp.unwrap() + chrono::Duration::milliseconds(20))
+            Some(first.timestamp.unwrap() + SignedDuration::from_millis(20))
         );
         state(&tm, "inv", |st| {
             assert!(st.unrecovered_errors.is_empty());

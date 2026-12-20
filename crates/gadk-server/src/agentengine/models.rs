@@ -19,6 +19,7 @@
 //! the JSON key order); the streaming responses by [`emit_json`](super::encode::emit_json).
 
 use gadk_genai::Content;
+use gadk_platform::time_unix;
 use gadk_session::{Event, Session};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -178,10 +179,9 @@ pub(crate) struct DeleteSessionResponse {
 pub(crate) fn from_session(sess: &dyn Session) -> SessionData {
     let t = sess.last_update_time();
     // Nanoseconds since the epoch: seconds * 1e9 + nanoseconds, wrapping on overflow.
-    let unix_nano = t
-        .timestamp()
+    let unix_nano = time_unix::secs(t)
         .wrapping_mul(1_000_000_000)
-        .wrapping_add(i64::from(t.timestamp_subsec_nanos()));
+        .wrapping_add(i64::from(time_unix::subsec_nanos(t)));
     SessionData {
         user_id: sess.user_id().to_owned(),
         last_update_time: unix_nano as f64 / 1e9,

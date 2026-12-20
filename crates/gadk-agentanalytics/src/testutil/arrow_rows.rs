@@ -25,7 +25,7 @@ use arrow_array::{Array, RecordBatch};
 use arrow_ipc::reader::StreamReader;
 use arrow_ipc::writer::StreamWriter as IpcStreamWriter;
 use arrow_schema::{DataType, FieldRef, Schema};
-use chrono::DateTime;
+use gadk_platform::time_unix;
 
 use crate::row::{Row, RowValue};
 use crate::storagepb::{AppendRowsRequest, append_rows_request};
@@ -148,7 +148,7 @@ pub fn arrow_value(arr: &dyn Array, i: usize) -> Result<Option<RowValue>, String
         DataType::Timestamp(_, _) => {
             let us = arr.as_primitive::<TimestampMicrosecondType>().value(i);
             RowValue::Timestamp(
-                DateTime::from_timestamp_micros(us)
+                time_unix::from_micros(us)
                     .ok_or_else(|| format!("timestamp {us}us out of range"))?,
             )
         }

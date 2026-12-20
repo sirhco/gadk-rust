@@ -31,12 +31,12 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use chrono::Utc;
 use gadk_agent::{Agent, go_quote, tool_from_request};
 use gadk_engine::telemetry::d6::SpanIds;
 use gadk_genai::{Content, GenerateContentConfig, GenerateContentResponseUsageMetadata};
 use gadk_model::{LlmRequest, LlmResponse};
 use gadk_session::{Event, ReadonlyState};
+use jiff::Timestamp;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -89,7 +89,10 @@ impl AnalyticsPlugin {
         d: &mut EventData,
     ) -> QueuedRow {
         let event_id = new_event_id();
-        let row_ts = d.timestamp.or(d.span.timestamp).unwrap_or_else(Utc::now);
+        let row_ts = d
+            .timestamp
+            .or(d.span.timestamp)
+            .unwrap_or_else(Timestamp::now);
         let mut row = Row::new();
         row.insert(TIMESTAMP_FIELD.to_owned(), RowValue::Timestamp(row_ts));
         row.insert(EVENT_ID_FIELD.to_owned(), RowValue::from(event_id.as_str()));
@@ -1139,7 +1142,6 @@ mod tests {
     use std::any::Any;
     use std::collections::BTreeMap;
 
-    use chrono::{TimeZone, Utc};
     use gadk_agent::{AgentConfig, Context, Tool};
     use gadk_engine::llm::LlmAgentConfig;
     use gadk_engine::testutil::MockModel;
@@ -1147,6 +1149,7 @@ mod tests {
         Content, FunctionDeclaration, Schema, ThinkingConfig, Tool as GenaiTool, Type,
     };
     use gadk_model::Llm;
+    use gadk_platform::time_text;
     use gadk_session::{EventActions, NodeInfo, SessionError};
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -1741,7 +1744,7 @@ mod tests {
             custom_metadata_allowlist: vec!["keep*".into()],
             ..quiet_config()
         });
-        let span_ts = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        let span_ts = time_text::parse("2026-01-02T03:04:05Z").unwrap();
         let ctx = CallbackCtx::background().with_span(SpanIds {
             trace_id: [0xab; 16],
             span_id: [0x01; 8],
@@ -1832,11 +1835,11 @@ mod tests {
             ],
             ..quiet_config()
         });
-        let own = Utc.with_ymd_and_hms(2026, 3, 1, 0, 0, 0).unwrap();
+        let own = time_text::parse("2026-03-01T00:00:00Z").unwrap();
         let mut d = EventData {
             timestamp: Some(own),
             span: RowSpan {
-                timestamp: Some(Utc.with_ymd_and_hms(2026, 4, 1, 0, 0, 0).unwrap()),
+                timestamp: Some(time_text::parse("2026-04-01T00:00:00Z").unwrap()),
                 latency: Some(Latency::default()),
                 ..RowSpan::default()
             },
@@ -1865,7 +1868,7 @@ mod tests {
         }
         assert_eq!(row.str("status"), Some("OK"));
         // No timestamp at all: now.
-        let before = Utc::now();
+        let before = Timestamp::now();
         let row = p
             .build_row(
                 &CallbackCtx::background(),

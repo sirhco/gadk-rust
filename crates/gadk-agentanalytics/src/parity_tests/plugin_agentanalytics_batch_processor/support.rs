@@ -30,9 +30,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use chrono::{DateTime, TimeZone, Utc};
 use gadk_genai::{Blob, Content, Part};
-use gadk_platform::BoxFuture;
+use gadk_platform::{BoxFuture, time_text};
+use jiff::{SignedDuration, Timestamp};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
@@ -82,11 +82,9 @@ pub(crate) fn event_row(event_type: &str) -> QueuedRow {
 }
 
 /// Go `time.Date(y, m, d, h, min, s, ns, time.UTC)`.
-pub(crate) fn utc(y: i32, m: u32, d: u32, h: u32, min: u32, s: u32, ns: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(y, m, d, h, min, s)
-        .single()
-        .expect("valid date")
-        + chrono::TimeDelta::nanoseconds(i64::from(ns))
+pub(crate) fn utc(y: i32, m: u32, d: u32, h: u32, min: u32, s: u32, ns: u32) -> Timestamp {
+    time_text::parse(&format!("{y:04}-{m:02}-{d:02}T{h:02}:{min:02}:{s:02}Z")).expect("valid date")
+        + SignedDuration::from_nanos(i64::from(ns))
 }
 
 // ---------------------------------------------------------------------------------------------

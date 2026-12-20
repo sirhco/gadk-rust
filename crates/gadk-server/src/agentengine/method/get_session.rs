@@ -125,8 +125,7 @@ impl MethodHandler for GetSessionHandler {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use axum::body::to_bytes;
-    use chrono::{DateTime, Utc};
-    use gadk_platform::Platform;
+    use gadk_platform::{Platform, time_unix};
     use gadk_session::{CreateRequest, Event, InMemorySessionService};
     use pretty_assertions::assert_eq;
 
@@ -198,7 +197,7 @@ mod tests {
     /// `last_update_time` as `float64(UnixNano()) / 1e9` (fractional seconds kept).
     #[tokio::test]
     async fn answers_the_session_as_go_from_session() {
-        let at = DateTime::<Utc>::from_timestamp(1_767_323_045, 500_000_000).unwrap();
+        let at = time_unix::from_unix(1_767_323_045, 500_000_000).unwrap();
         let platform = Platform::default().with_time(move || at);
         let service = Arc::new(InMemorySessionService::with_platform(platform.clone()));
         let state = serde_json::json!({"b": [1, 2.5], "a": {"z": null, "y": "<&>"}});
@@ -253,7 +252,7 @@ mod tests {
             (-2, 999_999_500),
             (-62_135_596_800, 0),
         ]
-        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
         let mut secs = Vec::new();
         for t in times {
             let platform = Platform::default().with_time(move || t);

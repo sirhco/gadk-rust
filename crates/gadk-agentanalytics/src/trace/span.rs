@@ -30,9 +30,9 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use gadk_agent::ActivationId;
 use gadk_agent::fiber::{ERRGROUP_CREATOR, SCHEDULER_CREATOR};
+use jiff::Timestamp;
 use parking_lot::{Mutex, MutexGuard};
 use tokio_util::sync::CancellationToken;
 
@@ -201,7 +201,7 @@ pub(crate) struct RowSpan {
     pub(crate) latency: Option<Latency>,
     pub(crate) root_agent_name: String,
     /// The manager clock's reading by the callback.
-    pub(crate) timestamp: Option<DateTime<Utc>>,
+    pub(crate) timestamp: Option<Timestamp>,
 }
 
 /// An activation that ended without its AfterAgentCallback (an `AGENT_ERROR` row).
@@ -213,7 +213,7 @@ pub(crate) struct UnclosedAgentSpan {
     pub(crate) path: String,
     pub(crate) err: Option<TraceError>,
     /// The latest callback under the activation.
-    pub(crate) timestamp: Option<DateTime<Utc>>,
+    pub(crate) timestamp: Option<Timestamp>,
 }
 
 /// A span that has started. The callback's context is kept as the ADK context and the
@@ -227,9 +227,9 @@ pub(crate) struct SpanRecord {
     pub(crate) path: String,
     pub(crate) name: String,
     pub(crate) branch: String,
-    pub(crate) start: DateTime<Utc>,
+    pub(crate) start: Timestamp,
     /// The arrival time of the first streamed chunk.
-    pub(crate) first_token: Option<DateTime<Utc>>,
+    pub(crate) first_token: Option<Timestamp>,
     pub(crate) streamed: bool,
     /// How the span's context ended; `None` once dropped (`drop_contexts`) or for a context that
     /// cannot be cancelled.
@@ -266,7 +266,7 @@ pub(crate) struct SpanRecord {
     pub(crate) propagates_child_error: bool,
     pub(crate) is_parallel: bool,
     pub(crate) is_workflow: bool,
-    pub(crate) last_activity: DateTime<Utc>,
+    pub(crate) last_activity: Timestamp,
     pub(crate) task_mode: bool,
     pub(crate) call_started: bool,
     pub(crate) handed_over: bool,
@@ -507,11 +507,17 @@ pub(crate) fn parallel_branch(a: &SpanRecord, child_name: &str) -> String {
     }
 }
 
+/// Whole milliseconds from `start` to `end`, rounded toward zero.
+fn millis_between(start: Timestamp, end: Timestamp) -> i64 {
+    // A `Timestamp` spans about ±3.8e14 milliseconds, so the fallback is never taken.
+    i64::try_from(end.duration_since(start).as_millis()).unwrap_or(i64::MAX)
+}
+
 /// The latency of `rec` ending at `end`.
-pub(crate) fn latency_of(rec: &SpanRecord, end: DateTime<Utc>) -> Latency {
+pub(crate) fn latency_of(rec: &SpanRecord, end: Timestamp) -> Latency {
     Latency {
-        total_ms: (end - rec.start).num_milliseconds(),
-        time_to_first_token_ms: rec.first_token.map(|t| (t - rec.start).num_milliseconds()),
+        total_ms: millis_between(rec.start, end),
+        time_to_first_token_ms: rec.first_token.map(|t| millis_between(rec.start, t)),
     }
 }
 
@@ -519,13 +525,14 @@ pub(crate) fn latency_of(rec: &SpanRecord, end: DateTime<Utc>) -> Latency {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-    use chrono::{Duration, TimeZone};
+    use gadk_platform::time_text;
+    use jiff::SignedDuration;
 
     use super::super::testkit::{adk_ctx, custom};
     use super::*;
 
-    fn t0() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()
+    fn t0() -> Timestamp {
+        time_text::parse("2026-01-01T00:00:00Z").unwrap()
     }
 
     fn err(text: &str) -> TraceError {
@@ -674,7 +681,7 @@ mod tests {
             start: t0(),
             ..SpanRecord::default()
         };
-        let end = t0() + Duration::milliseconds(1500);
+        let end = t0() + SignedDuration::from_millis(1500);
         assert_eq!(
             latency_of(&rec, end),
             Latency {
@@ -682,7 +689,7 @@ mod tests {
                 time_to_first_token_ms: None
             }
         );
-        rec.first_token = Some(t0() + Duration::milliseconds(250));
+        rec.first_token = Some(t0() + SignedDuration::from_millis(250));
         assert_eq!(latency_of(&rec, end).time_to_first_token_ms, Some(250));
     }
 

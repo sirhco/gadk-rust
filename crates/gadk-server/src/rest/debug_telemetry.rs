@@ -41,9 +41,9 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
-use chrono::Local;
 use gadk_engine::telemetry::d6::{self, D6Fields, D6Value, SpanIds};
-use gadk_platform::{go_format_rfc3339_nano, go_sprint_value};
+use gadk_platform::{go_format_rfc3339_nano_offset, go_sprint_value};
+use jiff::{Timestamp, ZonedDateTime, tz::Offset};
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde_json::{Map, Number, Value};
@@ -734,7 +734,8 @@ where
         else {
             return;
         };
-        let observed = go_format_rfc3339_nano(&Local::now());
+        let now = ZonedDateTime::now();
+        let observed = observed_time(now.timestamp(), now.offset());
         let mut ext = span.extensions_mut();
         let Some(open) = ext.get_mut::<OpenSpan>() else {
             return;
@@ -758,6 +759,11 @@ where
         record.end_time = now_unix_nano();
         self.store.export(record);
     }
+}
+
+/// The `observed_timestamp` text of a log observed at `t`, in the zone `offset` from UTC.
+fn observed_time(t: Timestamp, offset: Offset) -> String {
+    go_format_rfc3339_nano_offset(t, offset)
 }
 
 /// One span as the debug endpoints return it.
@@ -807,7 +813,7 @@ fn is_none_or_empty(m: &Option<Map<String, Value>>) -> bool {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use chrono::DateTime;
+    use gadk_platform::{time_text, time_unix};
     use tracing_subscriber::layer::SubscriberExt;
 
     use super::*;
@@ -960,7 +966,7 @@ mod tests {
         assert_eq!(logs[0].event_name, "e");
         assert_eq!(logs[0].trace_id, spans[0].trace_id);
         assert_eq!(logs[0].span_id, spans[0].span_id);
-        assert!(DateTime::parse_from_rfc3339(&logs[0].observed_timestamp).is_ok());
+        assert!(time_text::parse(&logs[0].observed_timestamp).is_ok());
     }
 
     /// A span without `otel.name` (e.g. h2's `Connection`) is not an OTel span: neither it nor
@@ -1173,11 +1179,8 @@ mod tests {
     /// The layout of a log's local `observed_timestamp`, at a fixed instant and offsets.
     #[test]
     fn observed_times_are_rfc3339_with_their_offset() {
-        let t = DateTime::from_timestamp(1_767_323_045, 123_456_000).unwrap();
-        let text = |offset_secs| {
-            let offset = chrono::FixedOffset::east_opt(offset_secs).unwrap();
-            go_format_rfc3339_nano(&t.with_timezone(&offset))
-        };
+        let t = time_unix::from_unix(1_767_323_045, 123_456_000).unwrap();
+        let text = |offset_secs| observed_time(t, Offset::from_seconds(offset_secs).unwrap());
         assert_eq!(text(19_800), "2026-01-02T08:34:05.123456+05:30");
         assert_eq!(text(-12_600), "2026-01-01T23:34:05.123456-03:30");
         assert_eq!(text(0), "2026-01-02T03:04:05.123456Z");

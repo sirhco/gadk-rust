@@ -20,7 +20,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
-use chrono::{DateTime, Utc};
 use futures::stream::{self, BoxStream};
 use gadk_agent::{Agent, AgentConfig, Context, Loader, MultiLoader, Tool, ToolError};
 use gadk_artifact::{ArtifactService, InMemoryArtifactService};
@@ -30,7 +29,7 @@ use gadk_engine::tool::{FunctionTool, FunctionToolConfig};
 use gadk_genai::{Content, FinishReason, FunctionCall, GenerateContentResponseUsageMetadata, Part};
 use gadk_memory::{InMemoryMemoryService, MemoryService};
 use gadk_model::{Llm, LlmRequest, LlmResponse, ModelError};
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_unix};
 use gadk_session::{InMemorySessionService, SessionService};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -53,7 +52,7 @@ pub fn fixed_platform() -> Platform {
     Platform::default()
         .with_time(move || {
             let n = reads.fetch_add(1, Ordering::SeqCst);
-            DateTime::<Utc>::from_timestamp(START_UNIX + n, 0).unwrap_or_default()
+            time_unix::from_unix(START_UNIX + n, 0).unwrap_or_default()
         })
         .with_uuid(move || {
             let n = ids.fetch_add(1, Ordering::SeqCst) + 1;

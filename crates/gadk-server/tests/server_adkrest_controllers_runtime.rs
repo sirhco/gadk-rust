@@ -40,6 +40,7 @@ use gadk_session::{
     SessionError, SessionService,
 };
 use http::{Method, StatusCode};
+use jiff::Timestamp;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -121,7 +122,7 @@ fn fake_sessions() -> Arc<FakeSessionService> {
         },
         Default::default(),
         Vec::new(),
-        chrono::Utc::now(),
+        Timestamp::now(),
     )]))
 }
 

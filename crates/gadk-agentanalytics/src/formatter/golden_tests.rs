@@ -26,8 +26,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use chrono::{TimeZone as _, Utc};
 use gadk_genai::{Blob, Content, FunctionCall, FunctionResponse};
+use gadk_platform::time_text;
+use jiff::SignedDuration;
 use pretty_assertions::assert_eq;
 use serde::ser::SerializeMap as _;
 use serde::{Serialize, Serializer};
@@ -369,10 +370,10 @@ fn typed_value(case: &Value) -> Box<dyn Erased> {
         "struct_pointer" => Box::new(Some(inner("a value longer than ten", "s"))),
         "array" => Box::new(["very long string", "x"]),
         "time" => Box::new(
-            Utc.with_ymd_and_hms(2024, 1, 2, 3, 4, 5).unwrap()
-                + chrono::TimeDelta::nanoseconds(123_456_789),
+            time_text::parse("2024-01-02T03:04:05Z").unwrap()
+                + SignedDuration::from_nanos(123_456_789),
         ),
-        "time_whole_second" => Box::new(Utc.with_ymd_and_hms(2024, 1, 2, 3, 4, 5).unwrap()),
+        "time_whole_second" => Box::new(time_text::parse("2024-01-02T03:04:05Z").unwrap()),
         "json_raw_message" => Box::new(
             serde_json::value::RawValue::from_string(
                 r#"{"n":9007199254740993,"api_key":"s","f":1.50}"#.to_owned(),

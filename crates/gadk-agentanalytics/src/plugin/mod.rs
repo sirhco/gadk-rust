@@ -31,13 +31,13 @@ pub(crate) mod version;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
 use gadk_agent::{AgentError, CloseFn, Plugin, PluginConfig, go_quote};
 use gadk_genai::Content;
 use gadk_model::{LlmRequest, LlmResponse};
 use gadk_session::Event;
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
@@ -147,7 +147,7 @@ pub(crate) struct EventData {
     pub(crate) custom_metadata_scrubbed: bool,
     pub(crate) custom_metadata_truncated: bool,
     /// Overrides `span.timestamp` (`None` = no override).
-    pub(crate) timestamp: Option<DateTime<Utc>>,
+    pub(crate) timestamp: Option<Timestamp>,
 }
 
 /// The state shared by the plugin callbacks. A `None` `processor` / `traces` (as in test

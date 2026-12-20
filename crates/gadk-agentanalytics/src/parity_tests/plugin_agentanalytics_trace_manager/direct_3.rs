@@ -371,7 +371,7 @@ fn test_trace_manager_purged_activation_latency_from_last_activity() {
             });
         assert_eq!(
             total_ms(p),
-            (t1 - t0).num_milliseconds(),
+            i64::try_from(t1.duration_since(t0).as_millis()).unwrap(),
             "{name}: latency total_ms, want start→t1, not start→t2"
         );
         assert_eq!(p.timestamp, Some(t1), "{name}: timestamp, want t1, not t2");
@@ -403,7 +403,7 @@ fn test_trace_manager_touch_agent_activity_monotonic() {
     // last_activity is the pushLLMSpan time, not the earlier recordError time.
     assert_eq!(
         total_ms(p),
-        (want - start).num_milliseconds(),
+        i64::try_from(want.duration_since(start).as_millis()).unwrap(),
         "latency total_ms (monotonic, not regressed by earlier recordError)"
     );
     assert_eq!(p.timestamp, Some(want), "timestamp (monotonic)");
