@@ -392,3 +392,20 @@ async fn a_write_method_on_a_route_is_the_405_and_head_follows_get() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.is_empty(), "{body}");
 }
+
+/// The trend body of a window that starts at 100 ms, recorded from gadk 0.5.x. Do not edit the
+/// data file.
+#[tokio::test]
+async fn the_trend_start_matches_the_recording() {
+    let fake = FakeHttp::new(vec![trend_reply(false)]);
+    let state = crate::web::AppState {
+        now: || chrono::DateTime::from_timestamp(1_767_323_045, 100_000_000).unwrap(),
+        ..bq_state(&fake, true)
+    };
+    let (_, _, body) = api_get(state, "/api/v1/usage/trend").await;
+
+    let got = json!({ "start": body["data"]["start"] });
+    let recorded: Value =
+        serde_json::from_str(include_str!("../../../testdata/time/trend.json")).unwrap();
+    assert_eq!(got, recorded);
+}

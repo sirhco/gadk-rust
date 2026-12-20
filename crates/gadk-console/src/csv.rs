@@ -278,4 +278,23 @@ mod tests {
             r#"attachment; filename="gadk-users-7d-20261124T0105Z-truncated.csv""#
         );
     }
+
+    /// Time cells and file names, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn times_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_999_999),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ]
+        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+
+        let got = serde_json::json!({
+            "cells": times.map(|t| one(&[Field::Time(t)])),
+            "filenames": times.map(|t| filename("usage", "24h", t, false)),
+        });
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../testdata/time/csv.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

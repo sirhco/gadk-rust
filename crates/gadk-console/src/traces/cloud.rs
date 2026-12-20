@@ -1124,4 +1124,31 @@ mod tests {
             assert_eq!(s.headers["authorization"], "Bearer t0k");
         }
     }
+
+    /// Entry times read as Unix nanoseconds (`null` when the entry does not decode), recorded
+    /// from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn entry_times_match_the_recording() {
+        let got: Value = [
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05.5+02:30",
+            "1969-12-31T23:59:58.9999995Z",
+            "2026-01-02 03:04:05 +0000",
+            "2026-01-02T03:04:05",
+            "x",
+        ]
+        .into_iter()
+        .map(|text| {
+            let nanos = match serde_json::from_value::<V2Entry>(json!({ "timestamp": text })) {
+                Ok(e) => e.timestamp.timestamp_nanos_opt(),
+                Err(_) => None,
+            };
+            (text, json!(nanos))
+        })
+        .collect();
+        let recorded: Value =
+            serde_json::from_str(include_str!("../../testdata/time/log_entry.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

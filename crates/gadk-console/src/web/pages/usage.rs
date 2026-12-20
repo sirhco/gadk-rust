@@ -535,4 +535,29 @@ mod tests {
             r#"<svg class="trend" viewBox="0 0 120 32" width="120" height="32" role="img" aria-label="usage trend"><polyline points="4.0,30.0 60.0,30.0 116.0,30.0" fill="none"></polyline><circle cx="116.0" cy="30.0" r="2"></circle></svg>"#
         );
     }
+
+    /// Axis labels, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn axis_labels_match_the_recording() {
+        let axis = |secs, nanos, bucket_seconds| {
+            let start = DateTime::<Utc>::from_timestamp(secs, nanos).unwrap();
+            let svg = chart(&[1.0, 2.0, 3.0], "bucket", start, bucket_seconds, false).into_string();
+            let labels: Vec<String> = svg
+                .split("y=\"116\"")
+                .skip(1)
+                .map(|text| text.split(['<', '>']).nth(1).unwrap().to_owned())
+                .collect();
+            labels
+        };
+
+        let got = serde_json::json!({
+            "hours": axis(1_767_323_045, 123_456_789, 3_600),
+            "quarter days": axis(1_767_323_045, 123_456_789, 21_600),
+            "days": axis(1_767_323_045, 0, 86_400),
+            "hours before 1970": axis(-7_202, 999_999_500, 3_600),
+        });
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../../testdata/time/usage_axis.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }
