@@ -495,19 +495,21 @@ mod tests {
     /// A time past either end of the timestamp range is that end, not 1970.
     #[test]
     fn far_off_times_are_the_ends_of_the_range() {
-        // About 31,700 years.
-        let far = Duration::from_secs(1_000_000_000_000);
         let text = |t: Option<SystemTime>| {
             let (r, _) = record(|r| r.set_timestamp(t.unwrap()));
             timestamp(&r, UNIX_EPOCH)
         };
+        // About 9,500 years, which a Windows `SystemTime` can hold too.
+        let late = Duration::from_secs(300_000_000_000);
         assert_eq!(
-            text(UNIX_EPOCH.checked_sub(far)),
-            "-9999-01-02T01:59:59.000000000Z"
-        );
-        assert_eq!(
-            text(UNIX_EPOCH.checked_add(far)),
+            text(UNIX_EPOCH.checked_add(late)),
             "9999-12-30T22:00:00.999999999Z"
+        );
+        // A Windows `SystemTime` starts in 1601, so it holds no time before the range.
+        #[cfg(unix)]
+        assert_eq!(
+            text(UNIX_EPOCH.checked_sub(Duration::from_secs(1_000_000_000_000))),
+            "-9999-01-02T01:59:59.000000000Z"
         );
     }
 
