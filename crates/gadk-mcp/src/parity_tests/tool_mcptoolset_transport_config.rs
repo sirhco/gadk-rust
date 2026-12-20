@@ -254,7 +254,9 @@ async fn test_command_transport_reconnect() {
     let cwd = dir.path().to_path_buf();
     let cfg = Config::new(McpTransport::Command(Arc::new(move || {
         let mut cmd = tokio::process::Command::new("sh");
-        cmd.args(["-c", r#"echo "helper started in $(pwd -P)" >&2"#]);
+        // The child reads the request before it exits: exiting sooner could fail the write with a
+        // broken pipe instead of `connection closed`.
+        cmd.args(["-c", r#"echo "helper started in $(pwd -P)" >&2; read -r _"#]);
         cmd.current_dir(&cwd);
         cmd.stderr(stderr.try_clone().unwrap());
         cmd

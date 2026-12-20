@@ -247,7 +247,8 @@ mod tests {
     use super::*;
     use crate::config::default_client_info;
 
-    /// A child that exits at once: the `initialize` handshake fails because stdout closes.
+    /// A child that exits without answering: the `initialize` handshake fails because stdout
+    /// closes. It reads the request first; exiting sooner could fail the write with a broken pipe.
     #[tokio::test]
     async fn command_factory_spawns_a_fresh_child_per_connect() {
         let built = Arc::new(AtomicUsize::new(0));
@@ -255,7 +256,7 @@ mod tests {
         let cfg = Config::new(McpTransport::Command(Arc::new(move || {
             counter.fetch_add(1, Ordering::SeqCst);
             let mut cmd = tokio::process::Command::new("sh");
-            cmd.args(["-c", "exit 0"]);
+            cmd.args(["-c", "read -r _; exit 0"]);
             cmd
         })));
         let factory = build_transport(&cfg).unwrap();
