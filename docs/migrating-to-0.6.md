@@ -179,13 +179,12 @@ This result is an `Option` too, but it is always `Some`, because chrono holds ev
 ### YAML
 
 This concerns you if you use `GoValue` from `gadk-goyaml`, or from `gadk-configurable`, which
-re-exports it. `GoValue::Timestamp` now holds a `gadk_goyaml::YamlTimestamp` instead of a
-`chrono::DateTime<FixedOffset>`. To name that type, add `gadk-goyaml` to your manifest;
-`gadk-configurable` does not re-export it. `YamlTimestamp` keeps the date, time and offset as
-written, including dates up to `9999-12-31`, and compares by instant. Create one with
-`YamlTimestamp::new` and read it with `datetime()`, `offset()` and `to_rfc3339_nano()`.
-`to_timestamp()` returns `None` when a `Timestamp` cannot hold the instant. It has no `Display`,
-`Default` or `Hash`.
+re-exports it; the `gadk` crate does not expose it. `GoValue::Timestamp` now holds a `YamlTimestamp`
+instead of a `chrono::DateTime<FixedOffset>`. `gadk-goyaml` and `gadk-configurable` both export that
+type. It keeps the date, time and offset as written, including dates up to `9999-12-31`, and
+compares by instant. Create one with `YamlTimestamp::new` and read it with `datetime()`, `offset()`
+and `to_rfc3339_nano()`. `to_timestamp()` returns `None` when a `Timestamp` cannot hold the instant.
+It has no `Display`, `Default` or `Hash`.
 
 ## MCP
 

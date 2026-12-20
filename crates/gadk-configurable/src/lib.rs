@@ -61,7 +61,7 @@ use serde_json::Value;
 use crate::config::BaseAgentConfig;
 
 pub use error::ConfigError;
-pub use gadk_goyaml::GoValue;
+pub use gadk_goyaml::{GoValue, YamlTimestamp};
 pub use govalue::GoMap;
 
 /// Builds an agent from a config file's bytes and the absolute path of its directory. The

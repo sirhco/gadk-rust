@@ -78,7 +78,7 @@ the public API.
   `Timestamp`.
 - `gadk-platform`: `go_format_rfc3339_nano_offset` writes a time with an offset, and
   `go_parse_rfc3339_unix` reads RFC 3339 text as Unix seconds and nanoseconds.
-- `gadk-goyaml`: `YamlTimestamp`.
+- `gadk-goyaml`: `YamlTimestamp`. `gadk-configurable` re-exports it next to `GoValue`.
 
 ### Changed
 

@@ -113,7 +113,7 @@ async fn every_session(client: &Client) -> Result<(), Error> {
     let mut pages = client.list_sessions_pages(&ListSessionsQuery::new().range(Range::D7));
     while let Some(page) = pages.next_page().await? {
         for s in &page.data {
-            println!("{} {}", s.session_id, s.last);
+            println!("{} {}", s.session_id, gadk_platform::time_text::format(s.last));
         }
     }
     // Or collect the rows of at most 5 pages:
@@ -122,6 +122,9 @@ async fn every_session(client: &Client) -> Result<(), Error> {
     Ok(())
 }
 ```
+
+Times are `jiff::Timestamp`. The example writes them as the console does, with the `gadk-platform`
+crate; add it to your dependencies to do the same.
 
 After the page without `next`, or after a page fails (the error is returned once),
 `next_page` returns `Ok(None)`.
