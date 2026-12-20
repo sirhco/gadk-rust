@@ -1652,4 +1652,29 @@ ORDER BY last DESC, user_id, model";
             SourceError::bigquery(None, None, "row without a valid invocation_id")
         );
     }
+
+    /// Turn times read as Unix nanoseconds, recorded from gadk 0.5.x. Do not edit the data
+    /// file.
+    #[test]
+    fn turn_times_match_the_recording() {
+        let got: Value = [
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05+02:30",
+            "1969-12-31T23:59:58.9999995Z",
+            "x",
+        ]
+        .into_iter()
+        .map(|completed| {
+            let row = json!({
+                "invocation_id": "i", "start": "2026-01-02T03:04:05Z", "completed": completed,
+            });
+            let turn = turn_row(row.as_object().unwrap()).unwrap();
+            let nanos = [Some(turn.start), turn.end].map(|t| t?.timestamp_nanos_opt());
+            (completed, json!(nanos))
+        })
+        .collect();
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/turn_row.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }
