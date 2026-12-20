@@ -420,3 +420,37 @@ impl GcsArtifactService {
         Ok(Self::from_bucket(bucket, Arc::new(rest)))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// `timeCreated` read as Unix nanoseconds (`null` when absent, `"error"` when the object
+    /// does not decode), recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn time_created_matches_the_recording() {
+        let got: Value = [
+            r#"{"timeCreated":"2026-01-02T03:04:05.123456789Z"}"#,
+            r#"{"timeCreated":"2026-01-02T03:04:05.123Z"}"#,
+            r#"{"timeCreated":"2026-01-02T03:04:05+02:30"}"#,
+            r#"{"timeCreated":"1969-12-31T23:59:58.9999995Z"}"#,
+            r#"{"timeCreated":null}"#,
+            "{}",
+            r#"{"timeCreated":"x"}"#,
+        ]
+        .into_iter()
+        .map(|text| match serde_json::from_str::<RawObject>(text) {
+            Ok(o) => (
+                text,
+                json!(o.time_created.and_then(|t| t.timestamp_nanos_opt())),
+            ),
+            Err(_) => (text, "error".into()),
+        })
+        .collect();
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/object.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
+}

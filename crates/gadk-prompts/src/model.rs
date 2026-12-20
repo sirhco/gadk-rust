@@ -317,4 +317,26 @@ mod tests {
         assert_eq!(Selector::Version(3).to_string(), "v3");
         assert_eq!(Selector::Latest.to_string(), "latest");
     }
+
+    /// The JSON written after reading each key, recorded from gadk 0.5.x. Do not edit the data
+    /// file.
+    #[test]
+    fn version_meta_json_matches_the_recording() {
+        let got: Value = [
+            r#"{"created_at":"2026-01-02T03:04:05.123456789Z","author":"a","message":"m","hash":"h"}"#,
+            r#"{"created_at":"2026-01-02T03:04:05Z","hash":"h"}"#,
+            r#"{"created_at":"1969-12-31T23:59:58.9999995Z","hash":"h"}"#,
+            r#"{"created_at":"2026-01-02 03:04:05.1+02:30","hash":"h"}"#,
+            r#"{"hash":"h"}"#,
+        ]
+        .into_iter()
+        .map(|text| match serde_json::from_str::<VersionMeta>(text) {
+            Ok(meta) => (text, serde_json::to_string(&meta).unwrap()),
+            Err(_) => (text, "error".to_owned()),
+        })
+        .collect();
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/version_meta.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

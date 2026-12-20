@@ -366,4 +366,32 @@ mod tests {
         assert_eq!(View::RootSpan.as_str(), "ROOTSPAN");
         assert_eq!(View::Complete.as_str(), "COMPLETE");
     }
+
+    /// Span times read as Unix nanoseconds (`null` when the span does not decode), recorded
+    /// from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn span_times_match_the_recording() {
+        let got: serde_json::Value = [
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05.5+02:30",
+            "1969-12-31T23:59:58.9999995Z",
+            "2026-01-02 03:04:05 +0000",
+            "2026-01-02T03:04:05",
+            "x",
+        ]
+        .into_iter()
+        .map(|text| {
+            let span = serde_json::json!({ "spanId": "1", "startTime": text, "endTime": text });
+            let nanos = match serde_json::from_value::<V1Span>(span) {
+                Ok(s) => s.start_time.timestamp_nanos_opt(),
+                Err(_) => None,
+            };
+            (text, serde_json::json!(nanos))
+        })
+        .collect();
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../testdata/time/span.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

@@ -840,4 +840,21 @@ mod tests {
             assert_eq!(s.headers["authorization"], "Bearer t0k");
         }
     }
+
+    /// Query times, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn query_times_match_the_recording() {
+        let got = json!(
+            [
+                (1_767_323_045, 123_456_789),
+                (1_767_323_045, 120_000_000),
+                (1_767_323_045, 0),
+                (-2, 999_999_500),
+            ]
+            .map(|(secs, nanos)| rfc3339(DateTime::from_timestamp(secs, nanos).unwrap()))
+        );
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/query.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }
