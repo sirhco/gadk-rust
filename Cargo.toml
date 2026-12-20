@@ -117,6 +117,7 @@ thiserror = "2.0.21"
 tracing = "0.1.44"
 uuid = { version = "1.29.0", features = ["v4"] }
 chrono = { version = "0.4.45", features = ["serde"] }
+jiff = { version = "1.1.1", features = ["serde"] }
 bytes = { version = "1.12.1", features = ["serde"] }
 base64 = "0.23.1"
 http = "1.5.0"

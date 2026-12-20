@@ -13,16 +13,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 /// A source of the current time that tests can replace.
 pub trait TimeProvider: Send + Sync {
     /// Returns the current time.
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> Timestamp;
 }
 
-impl<F: Fn() -> DateTime<Utc> + Send + Sync> TimeProvider for F {
-    fn now(&self) -> DateTime<Utc> {
+impl<F: Fn() -> Timestamp + Send + Sync> TimeProvider for F {
+    fn now(&self) -> Timestamp {
         self()
     }
 }
@@ -31,7 +31,7 @@ impl<F: Fn() -> DateTime<Utc> + Send + Sync> TimeProvider for F {
 pub(crate) struct SystemTime;
 
 impl TimeProvider for SystemTime {
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now(&self) -> Timestamp {
+        Timestamp::now()
     }
 }

@@ -18,7 +18,8 @@
 //! formats: double-quoted strings ([`go_quote`]), shortest round-trip floats
 //! ([`go_format_float_g`]), simple one-rune casing ([`go_to_lower`], [`go_to_upper`]), query
 //! escaping ([`go_query_escape`]), `%v`-style rendering of a JSON value ([`go_sprint_value`]),
-//! RFC 3339 parsing ([`go_parse_rfc3339`]), lexical path functions ([`go_path_clean`],
+//! RFC 3339 parsing ([`go_parse_rfc3339`]), timestamp text ([`time_text`]) and Unix-time
+//! conversions ([`time_unix`]), lexical path functions ([`go_path_clean`],
 //! [`go_path_join`], [`go_path_dir`], [`go_path_base`]), Unix [`go_filepath_rel`] and
 //! [`go_filepath_is_local`], safe resolution of an untrusted relative path ([`safe_subpath`]),
 //! URL parsing ([`go_url`]), error wrapping with a prefix ([`GoWrapped`]), a built-in MIME
@@ -38,6 +39,8 @@ pub mod go_url;
 mod json_kind;
 mod safe_subpath;
 mod time;
+pub mod time_text;
+pub mod time_unix;
 mod tracking;
 mod uuid;
 
@@ -52,7 +55,8 @@ pub use go_path::{
     go_filepath_is_local, go_filepath_rel, go_path_base, go_path_clean, go_path_dir, go_path_join,
 };
 pub use go_time::{
-    GoDuration, go_format_duration, go_format_rfc3339_nano, go_parse_duration, go_parse_rfc3339,
+    GoDuration, go_format_duration, go_format_rfc3339_nano, go_format_rfc3339_nano_offset,
+    go_parse_duration, go_parse_rfc3339, go_parse_rfc3339_unix,
 };
 pub use json_kind::{json_expected_found, json_kind, json_kind_article, json_text_kind_article};
 pub use safe_subpath::{
@@ -63,7 +67,7 @@ pub use time::TimeProvider;
 pub use tracking::tracking_header;
 pub use uuid::UuidProvider;
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use jiff::Timestamp;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -93,7 +97,7 @@ impl std::fmt::Debug for Platform {
 
 impl Platform {
     /// Current time from the configured [`TimeProvider`].
-    pub fn now(&self) -> DateTime<Utc> {
+    pub fn now(&self) -> Timestamp {
         self.time.now()
     }
 
@@ -132,19 +136,16 @@ impl Platform {
     /// Time starts at 2000-01-01T00:00:00Z + `seed` seconds and advances 1 ms per call;
     /// UUIDs are v4-formatted strings derived from a seeded counter.
     pub fn deterministic(seed: u64) -> Self {
-        let base = Utc
-            .with_ymd_and_hms(2000, 1, 1, 0, 0, 0)
-            .single()
-            .unwrap_or_default()
-            + Duration::seconds(i64::try_from(seed % 1_000_000_000).unwrap_or(0));
+        // 2000-01-01T00:00:00Z.
+        let base = 946_684_800 + i64::try_from(seed % 1_000_000_000).unwrap_or(0);
         let ticks = Arc::new(AtomicU64::new(0));
         let ids = Arc::new(AtomicU64::new(0));
         Self::default()
             .with_time(move || {
-                let ms = i64::try_from(ticks.fetch_add(1, Ordering::SeqCst)).unwrap_or(i64::MAX);
-                Duration::try_milliseconds(ms)
-                    .and_then(|d| base.checked_add_signed(d))
-                    .unwrap_or(DateTime::<Utc>::MAX_UTC)
+                let ms = ticks.fetch_add(1, Ordering::SeqCst);
+                let secs = i64::try_from(ms / 1_000).unwrap_or(i64::MAX);
+                let nanos = u32::try_from(ms % 1_000).unwrap_or(0) * 1_000_000;
+                time_unix::from_unix(base.saturating_add(secs), nanos).unwrap_or(Timestamp::MAX)
             })
             .with_uuid(move || {
                 let n = ids.fetch_add(1, Ordering::SeqCst);

@@ -15,42 +15,40 @@
 //! Time text and Unix conversions recorded from gadk 0.5.x. The data files are frozen: do not
 //! edit them to make a test pass.
 #![allow(clippy::unwrap_used)]
-use chrono::{DateTime, SecondsFormat, Utc};
-use gadk_platform::{go_format_rfc3339_nano, go_parse_rfc3339};
+use gadk_platform::time_text::{Fraction, format_with, parse, parse_relaxed};
+use gadk_platform::{go_format_rfc3339_nano, go_parse_rfc3339, time_unix};
 
-type Time = DateTime<Utc>;
+type Time = jiff::Timestamp;
 
 fn nanos(t: Time) -> String {
-    (i128::from(t.timestamp()) * 1_000_000_000 + i128::from(t.timestamp_subsec_nanos())).to_string()
+    t.as_nanosecond().to_string()
 }
 fn from_unix(secs: i64, nanos: u32) -> Option<Time> {
-    DateTime::from_timestamp(secs, nanos)
+    time_unix::from_unix(secs, nanos)
 }
 fn strict(s: &str) -> Option<Time> {
-    DateTime::parse_from_rfc3339(s)
-        .ok()
-        .map(|t| t.with_timezone(&Utc))
+    parse(s).ok()
 }
 fn relaxed(s: &str) -> Option<Time> {
-    s.parse().ok()
+    parse_relaxed(s).ok()
 }
 fn formats(t: Time) -> [String; 6] {
-    let f = |p| t.to_rfc3339_opts(p, true);
+    let f = |p| format_with(t, p);
     [
-        f(SecondsFormat::AutoSi),
-        f(SecondsFormat::Secs),
-        f(SecondsFormat::Millis),
-        f(SecondsFormat::Micros),
-        f(SecondsFormat::Nanos),
-        go_format_rfc3339_nano(&t),
+        f(Fraction::Auto),
+        f(Fraction::Secs),
+        f(Fraction::Millis),
+        f(Fraction::Micros),
+        f(Fraction::Nanos),
+        go_format_rfc3339_nano(t),
     ]
 }
 fn floors(t: Time) -> [String; 4] {
     [
-        t.timestamp().to_string(),
-        t.timestamp_millis().to_string(),
-        t.timestamp_micros().to_string(),
-        t.timestamp_subsec_nanos().to_string(),
+        time_unix::secs(t).to_string(),
+        time_unix::millis(t).to_string(),
+        time_unix::micros(t).to_string(),
+        time_unix::subsec_nanos(t).to_string(),
     ]
 }
 
@@ -97,4 +95,52 @@ fn unix_conversions_match_the_recording() {
             assert_eq!(floors(t).as_slice(), &row[3..], "{row:?}");
         }
     }
+}
+
+#[test]
+fn late_dates_cap_and_leap_seconds_read_as_59() {
+    let max = jiff::Timestamp::MAX;
+    for s in ["9999-12-31T23:59:59Z", "9999-12-30T23:00:00Z"] {
+        assert_eq!(parse(s).unwrap(), max, "{s}");
+        assert_eq!(go_parse_rfc3339(s), Some(max), "{s}");
+    }
+    assert_eq!(parse_relaxed("+12026-01-02T03:04:05Z").unwrap(), max);
+    let leap = parse("2026-01-02T03:04:60.5Z").unwrap();
+    assert_eq!(
+        format_with(leap, Fraction::Auto),
+        "2026-01-02T03:04:59.500Z"
+    );
+    assert_eq!(time_unix::from_micros(i64::MIN), None);
+    // The first and last seconds 0.5.x accepted.
+    assert_eq!(
+        time_unix::from_unix(-8_334_601_228_800, 0),
+        Some(jiff::Timestamp::MIN)
+    );
+    assert_eq!(time_unix::from_unix(8_210_266_876_799, 0), Some(max));
+}
+
+#[test]
+fn serde_fields_keep_the_0_5_encoding() {
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Row {
+        #[serde(with = "gadk_platform::time_text")]
+        at: jiff::Timestamp,
+        #[serde(
+            default,
+            with = "gadk_platform::time_text::option",
+            skip_serializing_if = "Option::is_none"
+        )]
+        end: Option<jiff::Timestamp>,
+    }
+    let round = |s: &str| serde_json::to_string(&serde_json::from_str::<Row>(s).unwrap()).unwrap();
+    assert_eq!(
+        round(r#"{"at":"2026-01-02T03:04:05.1Z"}"#),
+        r#"{"at":"2026-01-02T03:04:05.100Z"}"#
+    );
+    let both = r#"{"at":"2026-01-02T03:04:05Z","end":"2026-01-02T03:04:06.000001Z"}"#;
+    assert_eq!(round(both), both);
+    assert_eq!(
+        round(r#"{"at":"2026-01-02T03:04:05Z","end":null}"#),
+        r#"{"at":"2026-01-02T03:04:05Z"}"#
+    );
 }

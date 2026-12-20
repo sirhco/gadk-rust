@@ -14,13 +14,15 @@
 // limitations under the License.
 
 //! Time parsing and formatting shared by the gadk crates: RFC 3339 parsing
-//! ([`go_parse_rfc3339`]) and formatting ([`go_format_rfc3339_nano`]), a signed nanosecond
-//! duration ([`GoDuration`]), duration-string parsing ([`go_parse_duration`]) and formatting
-//! ([`go_format_duration`]).
+//! ([`go_parse_rfc3339`], [`go_parse_rfc3339_unix`]) and formatting ([`go_format_rfc3339_nano`],
+//! [`go_format_rfc3339_nano_offset`]), a signed nanosecond duration ([`GoDuration`]),
+//! duration-string parsing ([`go_parse_duration`]) and formatting ([`go_format_duration`]).
 
 use std::fmt;
 
-use chrono::{DateTime, NaiveDate, TimeDelta, TimeZone, Timelike, Utc};
+use jiff::{Timestamp, civil, tz::Offset};
+
+use crate::{time_text, time_unix};
 
 /// A duration as signed nanoseconds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -306,7 +308,9 @@ fn fmt_frac(v: &mut u64, prec: u32) -> String {
 /// - an optional fraction after '.' or ',' (digits past the ninth are dropped);
 /// - 'Z', or ±hh:mm with hh ≤ 24 and mm ≤ 60. 'T' and 'Z' are case-sensitive, and nothing may
 ///   follow the zone.
-pub fn go_parse_rfc3339(s: &str) -> Option<DateTime<Utc>> {
+///
+/// Returns Unix seconds and nanoseconds, so it also reads instants past `Timestamp::MAX`.
+pub fn go_parse_rfc3339_unix(s: &str) -> Option<(i64, u32)> {
     let s = s.as_bytes();
     let digits = |at: usize, n: usize| -> Option<u32> {
         s.get(at..at + n)?.iter().try_fold(0u32, |acc, &b| {
@@ -372,28 +376,49 @@ pub fn go_parse_rfc3339(s: &str) -> Option<DateTime<Utc>> {
     if i != s.len() || !(1..=12).contains(&month) || hour > 23 || min > 59 || sec > 59 {
         return None;
     }
-    let date = NaiveDate::from_ymd_opt(i32::try_from(year).ok()?, month, day)?;
-    let at = date.and_hms_nano_opt(hour, min, sec, nanos)?.and_utc();
-    at.checked_sub_signed(TimeDelta::try_seconds(offset)?)
+    let date = civil::Date::new(
+        i16::try_from(year).ok()?,
+        i8::try_from(month).ok()?,
+        i8::try_from(day).ok()?,
+    )
+    .ok()?;
+    let days = date.duration_since(civil::date(1970, 1, 1)).as_hours() / 24;
+    let clock = i64::from(hour * 3600 + min * 60 + sec);
+    Some((days * 86_400 + clock - offset, nanos))
 }
 
-/// Formats `t` as RFC 3339 with up to nanosecond precision, in its own
-/// zone: the fraction's trailing zeros trimmed (the fraction dropped when zero), `Z` for a zero
-/// offset, `±hh:mm` otherwise. Callers that marshal to JSON must check for themselves that the
-/// year is within 0..=9999.
-pub fn go_format_rfc3339_nano<Tz: TimeZone>(t: &DateTime<Tz>) -> String {
-    let t = t.fixed_offset();
-    let mut s = t.format("%Y-%m-%dT%H:%M:%S").to_string();
-    let nanos = t.nanosecond() % 1_000_000_000;
+/// [`go_parse_rfc3339_unix`] as a [`Timestamp`]; an instant past [`Timestamp::MAX`] reads as it.
+pub fn go_parse_rfc3339(s: &str) -> Option<Timestamp> {
+    let (secs, nanos) = go_parse_rfc3339_unix(s)?;
+    time_unix::from_unix(secs, nanos)
+}
+
+/// Formats `t` in UTC as RFC 3339 with up to nanosecond precision: the fraction's trailing zeros
+/// are trimmed and it is dropped when zero. Callers that marshal to JSON must check for
+/// themselves that the year is within 0..=9999.
+pub fn go_format_rfc3339_nano(t: Timestamp) -> String {
+    go_format_rfc3339_nano_offset(t, Offset::UTC)
+}
+
+/// [`go_format_rfc3339_nano`] in the zone `offset` from UTC: `Z` for a zero offset, `±hh:mm`
+/// otherwise.
+pub fn go_format_rfc3339_nano_offset(t: Timestamp, offset: Offset) -> String {
+    let mut s = time_text::civil_text(offset.to_datetime(t));
+    let nanos = time_unix::subsec_nanos(t);
     if nanos != 0 {
-        let frac = format!("{nanos:09}");
         s.push('.');
-        s.push_str(frac.trim_end_matches('0'));
+        s.push_str(format!("{nanos:09}").trim_end_matches('0'));
     }
-    if t.offset().local_minus_utc() == 0 {
+    if offset.is_zero() {
         s.push('Z');
     } else {
-        s.push_str(&t.format("%:z").to_string());
+        let minutes = offset.seconds() / 60;
+        let sign = if minutes < 0 { '-' } else { '+' };
+        s.push_str(&format!(
+            "{sign}{:02}:{:02}",
+            minutes.abs() / 60,
+            minutes.abs() % 60
+        ));
     }
     s
 }
@@ -401,7 +426,7 @@ pub fn go_format_rfc3339_nano<Tz: TimeZone>(t: &DateTime<Tz>) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use chrono::FixedOffset;
+    use jiff::SignedDuration;
 
     use super::*;
 
@@ -427,26 +452,27 @@ mod tests {
     /// Go `time.RFC3339Nano`: trimmed fraction, `Z` for UTC, `±hh:mm` otherwise.
     #[test]
     fn go_format_rfc3339_nano_matches_go() {
-        let utc = FixedOffset::east_opt(0).unwrap();
-        let cst = FixedOffset::west_opt(6 * 3600).unwrap();
-        let at = |o: FixedOffset, ns: u32| {
-            o.with_ymd_and_hms(2026, 1, 2, 3, 4, 5)
-                .unwrap()
-                .with_nanosecond(ns)
+        let cst = Offset::constant(-6);
+        // 03:04:05 on 2026-01-02 in the zone `o`.
+        let at = |o: Offset, ns: i32| {
+            o.to_timestamp(civil::date(2026, 1, 2).at(3, 4, 5, ns))
                 .unwrap()
         };
-        assert_eq!(go_format_rfc3339_nano(&at(utc, 0)), "2026-01-02T03:04:05Z");
         assert_eq!(
-            go_format_rfc3339_nano(&at(cst, 256_916_000)),
+            go_format_rfc3339_nano(at(Offset::UTC, 0)),
+            "2026-01-02T03:04:05Z"
+        );
+        assert_eq!(
+            go_format_rfc3339_nano_offset(at(cst, 256_916_000), cst),
             "2026-01-02T03:04:05.256916-06:00"
         );
         assert_eq!(
-            go_format_rfc3339_nano(&at(utc, 1)),
+            go_format_rfc3339_nano(at(Offset::UTC, 1)),
             "2026-01-02T03:04:05.000000001Z"
         );
-        let t = Utc.with_ymd_and_hms(2026, 7, 17, 10, 0, 0).unwrap();
+        let t = time_text::parse("2026-07-17T10:00:00Z").unwrap();
         assert_eq!(
-            go_format_rfc3339_nano(&(t + TimeDelta::microseconds(1500))),
+            go_format_rfc3339_nano(t + SignedDuration::from_micros(1500)),
             "2026-07-17T10:00:00.0015Z"
         );
     }
@@ -495,7 +521,7 @@ mod tests {
             ("not-a-time", None),
         ];
         for (input, want) in cases {
-            let want = want.map(|w| DateTime::parse_from_rfc3339(w).unwrap().with_timezone(&Utc));
+            let want = want.map(|w| time_text::parse(w).unwrap());
             assert_eq!(go_parse_rfc3339(input), want, "go_parse_rfc3339({input:?})");
         }
     }
