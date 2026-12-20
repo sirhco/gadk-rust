@@ -401,7 +401,7 @@ pub fn go_format_rfc3339_nano(t: Timestamp) -> String {
 }
 
 /// [`go_format_rfc3339_nano`] in the zone `offset` from UTC: `Z` for a zero offset, `±hh:mm`
-/// otherwise.
+/// otherwise, rounded to the nearest minute.
 pub fn go_format_rfc3339_nano_offset(t: Timestamp, offset: Offset) -> String {
     let mut s = time_text::civil_text(offset.to_datetime(t));
     let nanos = time_unix::subsec_nanos(t);
@@ -412,13 +412,9 @@ pub fn go_format_rfc3339_nano_offset(t: Timestamp, offset: Offset) -> String {
     if offset.is_zero() {
         s.push('Z');
     } else {
-        let minutes = offset.seconds() / 60;
-        let sign = if minutes < 0 { '-' } else { '+' };
-        s.push_str(&format!(
-            "{sign}{:02}:{:02}",
-            minutes.abs() / 60,
-            minutes.abs() % 60
-        ));
+        let sign = if offset.seconds() < 0 { '-' } else { '+' };
+        let minutes = (offset.seconds().abs() + 30) / 60;
+        s.push_str(&format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60));
     }
     s
 }
@@ -466,6 +462,15 @@ mod tests {
             go_format_rfc3339_nano_offset(at(cst, 256_916_000), cst),
             "2026-01-02T03:04:05.256916-06:00"
         );
+        // An offset with seconds is rounded to the minute and keeps its sign.
+        for (secs, want) in [(-30, "-00:01"), (-2670, "-00:45"), (5025, "+01:24")] {
+            let o = Offset::from_seconds(secs).unwrap();
+            assert_eq!(
+                go_format_rfc3339_nano_offset(at(o, 0), o),
+                format!("2026-01-02T03:04:05{want}"),
+                "{secs}"
+            );
+        }
         assert_eq!(
             go_format_rfc3339_nano(at(Offset::UTC, 1)),
             "2026-01-02T03:04:05.000000001Z"

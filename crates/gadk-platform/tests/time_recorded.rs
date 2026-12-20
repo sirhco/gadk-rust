@@ -144,3 +144,34 @@ fn serde_fields_keep_the_0_5_encoding() {
         r#"{"at":"2026-01-02T03:04:05Z"}"#
     );
 }
+
+#[test]
+fn auto_writes_three_digits_for_any_whole_millisecond() {
+    let t = from_unix(1_767_323_045, 123_000_000).unwrap();
+    assert_eq!(format_with(t, Fraction::Auto), "2026-01-02T03:04:05.123Z");
+}
+
+#[test]
+fn from_micros_rounds_toward_negative_infinity() {
+    let t = time_unix::from_micros(-1_000_001).unwrap();
+    assert_eq!(time_unix::secs(t), -2);
+    assert_eq!(time_unix::subsec_nanos(t), 999_999_000);
+}
+
+#[test]
+fn duration_accepts_up_to_i64_max_milliseconds() {
+    let max = i64::MAX / 1_000;
+    for secs in [max, -max] {
+        let want = jiff::SignedDuration::from_secs(secs);
+        assert_eq!(time_unix::duration(secs, 1), Some(want), "{secs}");
+    }
+    assert_eq!(time_unix::duration(max + 1, 1), None);
+    assert_eq!(time_unix::duration(-max - 1, 1), None);
+    // The multiplication overflows.
+    assert_eq!(time_unix::duration(i64::MAX, 86_400), None);
+    assert_eq!(time_unix::duration(i64::MIN, 86_400), None);
+    assert_eq!(
+        time_unix::duration(-2, 86_400),
+        Some(jiff::SignedDuration::from_hours(-48))
+    );
+}
