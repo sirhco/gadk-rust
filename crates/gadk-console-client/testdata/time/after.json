@@ -1,0 +1,6 @@
+[
+  "/api/v1/sessions?after=2026-01-02T03%3A04%3A05.123456789Z",
+  "/api/v1/sessions?after=2026-01-02T03%3A04%3A05.120Z",
+  "/api/v1/sessions?after=2026-01-02T03%3A04%3A05Z",
+  "/api/v1/sessions?after=1969-12-31T23%3A59%3A58.999999500Z"
+]

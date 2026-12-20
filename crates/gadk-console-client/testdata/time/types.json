@@ -1,0 +1,35 @@
+{
+  "SessionRow": {
+    "{\"session_id\":\"s\",\"user\":\"u\",\"agent\":\"a\",\"first\":\"2026-01-02T03:04:05Z\",\"last\":\"2026-01-02T03:04:05.123456789Z\",\"turns\":1,\"errors\":0,\"ups\":0,\"downs\":0,\"tokens\":[]}": "{\"session_id\":\"s\",\"user\":\"u\",\"agent\":\"a\",\"first\":\"2026-01-02T03:04:05Z\",\"last\":\"2026-01-02T03:04:05.123456789Z\",\"turns\":1,\"errors\":0,\"ups\":0,\"downs\":0,\"tokens\":[]}",
+    "{\"session_id\":\"s\",\"user\":\"u\",\"agent\":\"a\",\"first\":\"1969-12-31T23:59:58.999999500Z\",\"last\":\"2026-01-02T03:04:05Z\",\"turns\":1,\"errors\":0,\"ups\":0,\"downs\":0,\"tokens\":[]}": "{\"session_id\":\"s\",\"user\":\"u\",\"agent\":\"a\",\"first\":\"1969-12-31T23:59:58.999999500Z\",\"last\":\"2026-01-02T03:04:05Z\",\"turns\":1,\"errors\":0,\"ups\":0,\"downs\":0,\"tokens\":[]}",
+    "{\"session_id\":\"s\",\"user\":\"u\",\"agent\":\"a\",\"first\":\"2026-01-02 03:04:05+02:30\",\"last\":\"2026-01-02T03:04:05.5Z\",\"turns\":1,\"errors\":0,\"ups\":0,\"downs\":0,\"tokens\":[]}": "{\"session_id\":\"s\",\"user\":\"u\",\"agent\":\"a\",\"first\":\"2026-01-02T00:34:05Z\",\"last\":\"2026-01-02T03:04:05.500Z\",\"turns\":1,\"errors\":0,\"ups\":0,\"downs\":0,\"tokens\":[]}"
+  },
+  "PricedSessionRow": {
+    "{\"session_id\":\"s\",\"user\":\"u\",\"agent\":\"a\",\"first\":\"2026-01-02T03:04:05Z\",\"last\":\"2026-01-02T03:04:05.123456789Z\",\"turns\":1,\"errors\":0,\"ups\":0,\"downs\":0,\"tokens\":[],\"cost_usd\":null,\"cost_partial\":false}": "{\"session_id\":\"s\",\"user\":\"u\",\"agent\":\"a\",\"first\":\"2026-01-02T03:04:05Z\",\"last\":\"2026-01-02T03:04:05.123456789Z\",\"turns\":1,\"errors\":0,\"ups\":0,\"downs\":0,\"tokens\":[],\"cost_usd\":null,\"cost_partial\":false}"
+  },
+  "TurnRow": {
+    "{\"invocation_id\":\"i\",\"trace_id\":null,\"start\":\"2026-01-02T03:04:05Z\",\"end\":\"2026-01-02T03:04:05.123456789Z\",\"errors\":0,\"tools\":[],\"tokens\":[],\"scores\":[]}": "{\"invocation_id\":\"i\",\"trace_id\":null,\"start\":\"2026-01-02T03:04:05Z\",\"end\":\"2026-01-02T03:04:05.123456789Z\",\"errors\":0,\"tools\":[],\"tokens\":[],\"scores\":[]}",
+    "{\"invocation_id\":\"i\",\"trace_id\":null,\"start\":\"1969-12-31T23:59:58.999999500Z\",\"end\":null,\"errors\":0,\"tools\":[],\"tokens\":[],\"scores\":[]}": "{\"invocation_id\":\"i\",\"trace_id\":null,\"start\":\"1969-12-31T23:59:58.999999500Z\",\"end\":null,\"errors\":0,\"tools\":[],\"tokens\":[],\"scores\":[]}",
+    "{\"invocation_id\":\"i\",\"trace_id\":null,\"start\":\"2026-01-02T03:04:05Z\",\"errors\":0,\"tools\":[],\"tokens\":[],\"scores\":[]}": "{\"invocation_id\":\"i\",\"trace_id\":null,\"start\":\"2026-01-02T03:04:05Z\",\"end\":null,\"errors\":0,\"tools\":[],\"tokens\":[],\"scores\":[]}"
+  },
+  "PricedTurnRow": {
+    "{\"invocation_id\":\"i\",\"trace_id\":null,\"start\":\"2026-01-02T03:04:05Z\",\"end\":\"2026-01-02T03:04:05.123456789Z\",\"errors\":0,\"tools\":[],\"tokens\":[],\"scores\":[],\"cost_usd\":null,\"cost_partial\":false}": "{\"invocation_id\":\"i\",\"trace_id\":null,\"start\":\"2026-01-02T03:04:05Z\",\"end\":\"2026-01-02T03:04:05.123456789Z\",\"errors\":0,\"tools\":[],\"tokens\":[],\"scores\":[],\"cost_usd\":null,\"cost_partial\":false}",
+    "{\"invocation_id\":\"i\",\"trace_id\":null,\"start\":\"1969-12-31T23:59:58.999999500Z\",\"end\":null,\"errors\":0,\"tools\":[],\"tokens\":[],\"scores\":[],\"cost_usd\":null,\"cost_partial\":false}": "{\"invocation_id\":\"i\",\"trace_id\":null,\"start\":\"1969-12-31T23:59:58.999999500Z\",\"end\":null,\"errors\":0,\"tools\":[],\"tokens\":[],\"scores\":[],\"cost_usd\":null,\"cost_partial\":false}",
+    "{\"invocation_id\":\"i\",\"trace_id\":null,\"start\":\"2026-01-02T03:04:05Z\",\"errors\":0,\"tools\":[],\"tokens\":[],\"scores\":[],\"cost_usd\":null,\"cost_partial\":false}": "{\"invocation_id\":\"i\",\"trace_id\":null,\"start\":\"2026-01-02T03:04:05Z\",\"end\":null,\"errors\":0,\"tools\":[],\"tokens\":[],\"scores\":[],\"cost_usd\":null,\"cost_partial\":false}"
+  },
+  "UserRow": {
+    "{\"user\":\"u\",\"sessions\":1,\"turns\":1,\"errors\":0,\"ups\":0,\"downs\":0,\"last\":\"2026-01-02T03:04:05.123456789Z\",\"tokens\":[]}": "{\"user\":\"u\",\"sessions\":1,\"turns\":1,\"errors\":0,\"ups\":0,\"downs\":0,\"last\":\"2026-01-02T03:04:05.123456789Z\",\"tokens\":[]}"
+  },
+  "PricedUserRow": {
+    "{\"user\":\"u\",\"sessions\":1,\"turns\":1,\"errors\":0,\"ups\":0,\"downs\":0,\"last\":\"1969-12-31T23:59:58.999999500Z\",\"tokens\":[],\"cost_usd\":null,\"cost_partial\":false}": "{\"user\":\"u\",\"sessions\":1,\"turns\":1,\"errors\":0,\"ups\":0,\"downs\":0,\"last\":\"1969-12-31T23:59:58.999999500Z\",\"tokens\":[],\"cost_usd\":null,\"cost_partial\":false}"
+  },
+  "ScoreRow": {
+    "{\"timestamp\":\"2026-01-02T03:04:05.123456789Z\",\"source\":\"\",\"author\":\"\",\"name\":\"n\",\"data_type\":\"\",\"value\":\"\",\"comment\":\"\",\"judge_model\":null,\"p_pass\":null}": "{\"timestamp\":\"2026-01-02T03:04:05.123456789Z\",\"source\":\"\",\"author\":\"\",\"name\":\"n\",\"data_type\":\"\",\"value\":\"\",\"comment\":\"\",\"judge_model\":null,\"p_pass\":null}"
+  },
+  "PendingTrace": {
+    "{\"trace_id\":\"t\",\"first\":\"2026-01-02T03:04:05.123456789Z\",\"prompts\":[],\"thumbs_down\":0,\"judge\":null}": "{\"trace_id\":\"t\",\"first\":\"2026-01-02T03:04:05.123456789Z\",\"prompts\":[],\"thumbs_down\":0,\"judge\":null}"
+  },
+  "UsageTrend": {
+    "{\"start\":\"2026-01-02T03:04:05.100Z\",\"bucket_seconds\":60,\"cells\":[]}": "{\"start\":\"2026-01-02T03:04:05.100Z\",\"bucket_seconds\":60,\"cells\":[]}"
+  }
+}

@@ -752,3 +752,54 @@ fn a_pending_trace_from_an_older_console_has_no_judge() {
     .unwrap();
     assert_eq!(p.judge, Some(vec![]));
 }
+
+/// The `after` cursor as sent, recorded from gadk 0.5.x. Do not edit the data file.
+#[tokio::test]
+async fn after_matches_the_recording() {
+    let times = [
+        (1_767_323_045, 123_456_789),
+        (1_767_323_045, 120_000_000),
+        (1_767_323_045, 0),
+        (-2, 999_999_500),
+    ]
+    .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+    let (base, server) = serve(vec![]).await;
+    let client = Client::new(&base).unwrap();
+    for t in times {
+        let query = ListSessionsQuery::default().after(t);
+        client.list_sessions(&query).await.unwrap_err();
+    }
+
+    let got = json!(seen(&server));
+    let recorded: Value =
+        serde_json::from_str(include_str!("../testdata/time/after.json")).unwrap();
+    assert_eq!(got, recorded);
+}
+
+/// JSON of every type with a time field, recorded from gadk 0.5.x: the text read and the text
+/// written back. Do not edit the data file.
+#[test]
+fn types_match_the_recording() {
+    use gadk_console_client as types;
+
+    fn check<T: serde::Serialize + serde::de::DeserializeOwned>(recorded: &Value, name: &str) {
+        for (text, want) in recorded[name].as_object().unwrap() {
+            let value: T = serde_json::from_str(text).unwrap();
+            let got = serde_json::to_string(&value).unwrap();
+            assert_eq!(Some(got.as_str()), want.as_str(), "{name} {text}");
+        }
+    }
+
+    let recorded: Value =
+        serde_json::from_str(include_str!("../testdata/time/types.json")).unwrap();
+    assert_eq!(recorded.as_object().unwrap().len(), 9);
+    check::<types::SessionRow>(&recorded, "SessionRow");
+    check::<types::PricedSessionRow>(&recorded, "PricedSessionRow");
+    check::<types::TurnRow>(&recorded, "TurnRow");
+    check::<types::PricedTurnRow>(&recorded, "PricedTurnRow");
+    check::<types::UserRow>(&recorded, "UserRow");
+    check::<types::PricedUserRow>(&recorded, "PricedUserRow");
+    check::<types::ScoreRow>(&recorded, "ScoreRow");
+    check::<types::PendingTrace>(&recorded, "PendingTrace");
+    check::<types::UsageTrend>(&recorded, "UsageTrend");
+}
