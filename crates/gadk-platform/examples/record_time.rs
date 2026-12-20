@@ -61,6 +61,19 @@ const INPUTS: &[&str] = &[
     "x",
     "2026",
 ];
+/// Further parser inputs, recorded in parse_extra.tsv.
+const EXTRA_INPUTS: &[&str] = &[
+    "2026-01-02T03:04:05 utc",
+    "2026-01-02T03:04:05 Z",
+    "2026-01-02  03:04:05Z",
+    "2026-01-02T03:04:05+05::30",
+    "2026-01-02T03:04:05\u{2212}0500",
+    "2026-01-02T03:04:05\u{a0}Z",
+    "26-01-02T03:04:05Z",
+    "+2026-01-02T03:04:05Z",
+    "2026-01-02T03:04:05-00:00",
+    "0000-01-01T00:00:00+05:00",
+];
 /// Inputs whose jiff result differs by design (R5); tested in Task 4, not recorded.
 const R5_INPUTS: &[&str] = &[
     "2026-01-02T03:04:60Z",
@@ -96,12 +109,11 @@ fn nanos(t: DateTime<Utc>) -> String {
     (i128::from(t.timestamp()) * 1_000_000_000 + i128::from(t.timestamp_subsec_nanos())).to_string()
 }
 
-fn main() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/testdata/time");
-    std::fs::create_dir_all(dir).unwrap();
+/// One row per input: the JSON text, then the strict, relaxed and `go_parse_rfc3339` results.
+fn parse_rows(inputs: &[&str]) -> String {
     let cell = |t: Option<DateTime<Utc>>| t.map_or_else(|| "-".to_owned(), nanos);
     let mut out = String::new();
-    for s in INPUTS {
+    for s in inputs {
         let strict = DateTime::parse_from_rfc3339(s)
             .ok()
             .map(|t| t.with_timezone(&Utc));
@@ -116,7 +128,14 @@ fn main() {
         )
         .unwrap();
     }
-    std::fs::write(format!("{dir}/parse.tsv"), &out).unwrap();
+    out
+}
+
+fn main() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/testdata/time");
+    std::fs::create_dir_all(dir).unwrap();
+    std::fs::write(format!("{dir}/parse.tsv"), parse_rows(INPUTS)).unwrap();
+    std::fs::write(format!("{dir}/parse_extra.tsv"), parse_rows(EXTRA_INPUTS)).unwrap();
     let (mut text, mut unix) = (String::new(), String::new());
     for &(s, n) in INSTANTS {
         let t = DateTime::<Utc>::from_timestamp(s, n).unwrap();

@@ -54,8 +54,10 @@ fn floors(t: Time) -> [String; 4] {
     ]
 }
 
-fn rows(text: &str) -> impl Iterator<Item = Vec<&str>> {
-    text.lines().map(|l| l.split('\t').collect())
+fn rows(text: &str, count: usize) -> Vec<Vec<&str>> {
+    let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split('\t').collect()).collect();
+    assert_eq!(rows.len(), count);
+    rows
 }
 fn cell(t: Option<Time>) -> String {
     t.map_or_else(|| "-".to_owned(), nanos)
@@ -63,7 +65,9 @@ fn cell(t: Option<Time>) -> String {
 
 #[test]
 fn parsers_match_the_recording() {
-    for row in rows(include_str!("testdata/time/parse.tsv")) {
+    let parse = rows(include_str!("testdata/time/parse.tsv"), 39);
+    let extra = rows(include_str!("testdata/time/parse_extra.tsv"), 10);
+    for row in parse.into_iter().chain(extra) {
         let input: String = serde_json::from_str(row[0]).unwrap();
         assert_eq!(cell(strict(&input)), row[1], "strict {input:?}");
         assert_eq!(cell(relaxed(&input)), row[2], "relaxed {input:?}");
@@ -73,7 +77,7 @@ fn parsers_match_the_recording() {
 
 #[test]
 fn formats_match_the_recording() {
-    for row in rows(include_str!("testdata/time/format.tsv")) {
+    for row in rows(include_str!("testdata/time/format.tsv"), 14) {
         let n: i128 = row[0].parse().unwrap();
         let t = from_unix(
             i64::try_from(n.div_euclid(1_000_000_000)).unwrap(),
@@ -86,7 +90,7 @@ fn formats_match_the_recording() {
 
 #[test]
 fn unix_conversions_match_the_recording() {
-    for row in rows(include_str!("testdata/time/unix.tsv")) {
+    for row in rows(include_str!("testdata/time/unix.tsv"), 19) {
         let t = from_unix(row[0].parse().unwrap(), row[1].parse().unwrap());
         assert_eq!(cell(t), row[2], "{row:?}");
         if let Some(t) = t {
