@@ -28,7 +28,6 @@
 use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 
-use chrono::Utc;
 use futures::FutureExt as _;
 use gadk_genai::{Content, ROLE_USER};
 use gadk_memory::{AddEventsRequest, MemoryService, SearchRequest, add_events_to_memory};
@@ -36,6 +35,7 @@ use gadk_model::LlmResponse;
 use gadk_platform::env::ProcessEnv;
 use gadk_session::Event;
 use http::Method;
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 use tokio::time::Instant;
 
@@ -154,7 +154,7 @@ async fn rag_memory_round_trip() {
 fn text_event(text: &str) -> Event {
     Event {
         author: "user".into(),
-        timestamp: Utc::now(),
+        timestamp: Timestamp::now(),
         response: LlmResponse {
             content: Some(Content::from_text(text, ROLE_USER)),
             ..Default::default()
@@ -215,7 +215,13 @@ async fn round_trip(
     display: &str,
     code_word: &str,
 ) {
-    let session = VertexSession::new(APP.into(), user.into(), "s1".into(), Map::new(), Utc::now());
+    let session = VertexSession::new(
+        APP.into(),
+        user.into(),
+        "s1".into(),
+        Map::new(),
+        Timestamp::now(),
+    );
     session.set_events(vec![text_event(&format!(
         "My secret code word is {code_word}."
     ))]);

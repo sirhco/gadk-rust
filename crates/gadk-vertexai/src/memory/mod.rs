@@ -22,7 +22,6 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use gadk_genai::{Content, ROLE_USER};
 use gadk_memory::{MemoryEntry, MemoryError, MemoryService, SearchRequest, SearchResponse};
 use gadk_model::HttpClient;
@@ -31,6 +30,7 @@ use gadk_platform::{go_parse_rfc3339, json_kind_article};
 use gadk_session::Session;
 use google_cloud_auth::credentials::Credentials;
 use http::Method;
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::AgentEngineData;
@@ -155,12 +155,12 @@ impl VertexAiMemoryService {
     async fn add_session(
         &self,
         session: &dyn Session,
-        start: Option<DateTime<Utc>>,
+        start: Option<Timestamp>,
     ) -> Result<(), BoxError> {
         let parent = self.engine.engine_resource();
         let mut source = json!({ "session": self.engine.session_resource(session.id()) });
         if let Some(start) = start {
-            source["startTime"] = Value::String(format_timestamp(&start));
+            source["startTime"] = Value::String(format_timestamp(start));
         }
         let body = json!({
             "parent": parent,
@@ -197,7 +197,7 @@ fn user_scope(user_id: &str) -> Value {
 
 /// The time a state value holds: an RFC 3339 string. Anything else fails with
 /// `expected an RFC 3339 timestamp, found <kind> (<value as JSON>)` (just `found null` for null).
-fn state_time(value: &Value) -> Result<DateTime<Utc>, BoxError> {
+fn state_time(value: &Value) -> Result<Timestamp, BoxError> {
     if let Value::String(s) = value
         && let Some(t) = go_parse_rfc3339(s)
     {

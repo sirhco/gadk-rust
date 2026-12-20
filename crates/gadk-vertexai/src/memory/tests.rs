@@ -80,7 +80,7 @@ fn session(state: Value) -> VertexSession {
         "u1".into(),
         "s1".into(),
         state,
-        chrono::DateTime::UNIX_EPOCH,
+        jiff::Timestamp::UNIX_EPOCH,
     )
 }
 
@@ -571,7 +571,7 @@ fn state_times_match_the_recording() {
     .into_iter()
     .map(
         |raw| match super::state_time(&serde_json::from_str(raw).unwrap()) {
-            Ok(t) => (raw, json!(t.timestamp_nanos_opt())),
+            Ok(t) => (raw, json!(i64::try_from(t.as_nanosecond()).ok())),
             Err(e) => (raw, e.to_string().into()),
         },
     )

@@ -27,7 +27,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use gadk_genai::{Content, ROLE_USER};
 use gadk_memory::{
     AddEventsRequest, EventAdder, MemoryEntry, MemoryError, MemoryService, SearchRequest,
@@ -35,9 +34,11 @@ use gadk_memory::{
 };
 use gadk_model::HttpClient;
 use gadk_platform::env::{EnvProvider, ProcessEnv};
+use gadk_platform::time_unix;
 use gadk_session::{Event, Session, zero_time};
 use google_cloud_auth::credentials::Credentials;
 use http::Method;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -502,21 +503,21 @@ pub(super) fn session_file(events: &[Event]) -> String {
 }
 
 /// Fractional seconds since the Unix epoch; `0` for [`zero_time`].
-fn unix_seconds(t: DateTime<Utc>) -> f64 {
+fn unix_seconds(t: Timestamp) -> f64 {
     if t == zero_time() {
         return 0.0;
     }
-    t.timestamp() as f64 + f64::from(t.timestamp_subsec_nanos()) / 1e9
+    time_unix::secs(t) as f64 + f64::from(time_unix::subsec_nanos(t)) / 1e9
 }
 
 /// The time `secs` seconds after the Unix epoch; `None` for `0` (or a value out of range).
-fn time_from_seconds(secs: f64) -> Option<DateTime<Utc>> {
+fn time_from_seconds(secs: f64) -> Option<Timestamp> {
     if secs == 0.0 || !secs.is_finite() {
         return None;
     }
     let whole = secs.floor();
     let nanos = ((secs - whole) * 1e9).round().min(999_999_999.0) as u32;
-    DateTime::from_timestamp(whole as i64, nanos)
+    time_unix::from_unix(whole as i64, nanos)
 }
 
 /// The memories in a `retrieveContexts` reply: the contexts whose `sourceDisplayName` starts
@@ -587,7 +588,7 @@ mod tests {
             (-2, 999_999_500),
             (-62_135_596_800, 0),
         ]
-        .map(|(secs, nanos)| unix_seconds(DateTime::from_timestamp(secs, nanos).unwrap()));
+        .map(|(secs, nanos)| unix_seconds(time_unix::from_unix(secs, nanos).unwrap()));
         let read: Map<String, Value> = [
             1_767_323_045.123_456_7,
             1_767_323_045.0,
@@ -601,7 +602,7 @@ mod tests {
         ]
         .into_iter()
         .map(|secs| {
-            let nanos = time_from_seconds(secs).and_then(|t| t.timestamp_nanos_opt());
+            let nanos = time_from_seconds(secs).and_then(|t| i64::try_from(t.as_nanosecond()).ok());
             (format!("{secs:?}"), json!(nanos))
         })
         .collect();

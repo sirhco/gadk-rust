@@ -50,6 +50,7 @@ use gadk_platform::env::{EnvProvider, ProcessEnv};
 use gadk_tools::example::{Example, Provider};
 use google_cloud_auth::credentials::Credentials;
 use http::Method;
+use jiff::SignedDuration;
 use regex::Regex;
 use serde_json::{Value, json};
 
@@ -440,8 +441,8 @@ fn convert_part(src: &Value) -> Result<Option<Part>, String> {
     Ok(Some(part))
 }
 
-/// A protojson `google.protobuf.Duration` field as a [`chrono::TimeDelta`]; an absent or `null`
+/// A protojson `google.protobuf.Duration` field as a [`SignedDuration`]; an absent or `null`
 /// one is zero.
-fn duration_field(v: &Value, key: &str) -> Result<chrono::TimeDelta, String> {
-    field(v, key).map_or(Ok(chrono::TimeDelta::zero()), parse_duration)
+fn duration_field(v: &Value, key: &str) -> Result<SignedDuration, String> {
+    field(v, key).map_or(Ok(SignedDuration::ZERO), parse_duration)
 }

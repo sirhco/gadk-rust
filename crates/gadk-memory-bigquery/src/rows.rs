@@ -18,11 +18,12 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, Utc};
 use gadk_bigquery::BigQueryError;
 use gadk_genai::Content;
 use gadk_memory::{MemoryEntry, memory_content};
+use gadk_platform::time_text;
 use gadk_session::{Event, zero_time};
+use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 /// The most bytes of encoded row values one statement carries: 8 MiB, below BigQuery's request
@@ -38,7 +39,7 @@ pub(crate) struct MemoryRow {
     pub(crate) event_id: String,
     pub(crate) author: String,
     /// `None` for an event at the zero time.
-    pub(crate) timestamp: Option<DateTime<Utc>>,
+    pub(crate) timestamp: Option<Timestamp>,
     /// The searched text: the non-empty text parts joined by `" "`.
     pub(crate) text: String,
     /// The visible content (thought parts dropped).
@@ -145,7 +146,7 @@ pub(crate) fn row_value(row: &MemoryRow, with_embedding: bool) -> Value {
     fields.insert(
         "timestamp".into(),
         match row.timestamp {
-            Some(t) => scalar(&t.format("%Y-%m-%d %H:%M:%S%.6f+00:00").to_string()),
+            Some(t) => scalar(&time_text::format_pattern(t, "%Y-%m-%d %H:%M:%S%.6f+00:00")),
             None => json!({ "value": null }),
         },
     );
@@ -246,11 +247,9 @@ pub(crate) fn entry_from_row(row: &Map<String, Value>) -> Result<MemoryEntry, Bi
             .to_owned()
     };
     let timestamp = match row.get("timestamp") {
-        Some(Value::String(s)) => Some(
-            DateTime::parse_from_rfc3339(s)
-                .map_err(|e| decode(format!("timestamp {s:?}: {e}")))?
-                .with_timezone(&Utc),
-        ),
+        Some(Value::String(s)) => {
+            Some(time_text::parse(s).map_err(|e| decode(format!("timestamp {s:?}: {e}")))?)
+        }
         _ => None,
     };
     let content = match row.get("content") {
@@ -285,14 +284,13 @@ pub(crate) fn entry_from_row(row: &Map<String, Value>) -> Result<MemoryEntry, Bi
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use gadk_genai::Part;
+    use gadk_platform::time_unix;
     use serde_json::json;
 
     use super::*;
 
-    fn ts() -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339("2026-01-02T03:04:05.123456Z")
-            .unwrap()
-            .with_timezone(&Utc)
+    fn ts() -> Timestamp {
+        time_text::parse("2026-01-02T03:04:05.123456Z").unwrap()
     }
 
     fn event(id: &str, parts: Vec<Part>) -> Event {
@@ -615,7 +613,7 @@ mod tests {
         ]
         .map(|(secs, nanos)| {
             let row = MemoryRow {
-                timestamp: Some(DateTime::from_timestamp(secs, nanos).unwrap()),
+                timestamp: Some(time_unix::from_unix(secs, nanos).unwrap()),
                 ..row("e", "t")
             };
             row_value(&row, false)["structValues"]["timestamp"].clone()
@@ -632,7 +630,7 @@ mod tests {
                 .unwrap()
                 .timestamp
                 .unwrap();
-            (text.into(), t.timestamp_nanos_opt().into())
+            (text.into(), i64::try_from(t.as_nanosecond()).ok().into())
         })
         .collect();
 

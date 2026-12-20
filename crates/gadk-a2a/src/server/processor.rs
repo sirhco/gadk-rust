@@ -61,6 +61,11 @@ pub(crate) fn flag(value: bool) -> Option<bool> {
     value.then_some(true)
 }
 
+/// The current time in the type a2a-lf's messages use.
+fn a2a_now() -> chrono::DateTime<chrono::Utc> {
+    chrono::Utc::now()
+}
+
 /// A status update stamped with the current time.
 pub(crate) fn new_status_update(
     task: &TaskInfo,
@@ -73,7 +78,7 @@ pub(crate) fn new_status_update(
         status: a2a::TaskStatus {
             state,
             message,
-            timestamp: Some(chrono::Utc::now()),
+            timestamp: Some(a2a_now()),
         },
         metadata: None,
     }

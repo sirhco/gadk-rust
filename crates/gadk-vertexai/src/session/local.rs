@@ -18,9 +18,9 @@
 
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use chrono::{DateTime, Utc};
 use gadk_session::state_util::trim_temp_delta_state;
 use gadk_session::{Event, Session, SessionError, State};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 /// A session read from or created in an Agent Engine: a local copy of
@@ -39,7 +39,7 @@ struct LocalData(RwLock<Inner>);
 struct Inner {
     events: Vec<Event>,
     state: Map<String, Value>,
-    updated_at: DateTime<Utc>,
+    updated_at: Timestamp,
 }
 
 impl LocalData {
@@ -60,7 +60,7 @@ impl VertexSession {
         user_id: String,
         session_id: String,
         state: Map<String, Value>,
-        updated_at: DateTime<Utc>,
+        updated_at: Timestamp,
     ) -> Self {
         Self {
             app_name,
@@ -121,7 +121,7 @@ impl Session for VertexSession {
         self.data.read().events.clone()
     }
 
-    fn last_update_time(&self) -> DateTime<Utc> {
+    fn last_update_time(&self) -> Timestamp {
         self.data.read().updated_at
     }
 
@@ -156,9 +156,9 @@ impl State for LocalData {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use chrono::TimeZone;
     use gadk_genai::Content;
     use gadk_model::LlmResponse;
+    use gadk_platform::time_text;
     use gadk_session::{EventActions, zero_time};
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -205,7 +205,7 @@ mod tests {
     #[test]
     fn append_event_applies_whole_delta_and_stores_trimmed_event() {
         let s = session();
-        let ts = Utc.with_ymd_and_hms(2025, 1, 2, 3, 4, 5).unwrap();
+        let ts = time_text::parse("2025-01-02T03:04:05Z").unwrap();
         let event = Event {
             id: "e1".into(),
             timestamp: ts,
@@ -257,7 +257,7 @@ mod tests {
     fn append_event_ignores_partial_events() {
         let s = session();
         let event = Event {
-            timestamp: Utc.with_ymd_and_hms(2025, 1, 2, 3, 4, 5).unwrap(),
+            timestamp: time_text::parse("2025-01-02T03:04:05Z").unwrap(),
             actions: EventActions {
                 state_delta: Some(json!({"k": "new"}).as_object().unwrap().clone()),
                 ..Default::default()
