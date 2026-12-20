@@ -151,7 +151,7 @@ mod tests {
         assert_eq!(got, recorded);
     }
 
-    /// The parse library's own message follows the recorded text.
+    /// The message of `TimeTextError` follows the recorded text.
     #[test]
     fn a_bad_timestamp_names_the_field() {
         for text in ["", "x", "2026-01-02"] {

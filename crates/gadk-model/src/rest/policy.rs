@@ -450,8 +450,9 @@ fn parse_rfc1123(v: &str) -> Option<Timestamp> {
 /// reads as 59, and a date [`Timestamp`] cannot hold as [`Timestamp::MIN`] or
 /// [`Timestamp::MAX`].
 ///
-/// jiff's `strptime` refuses signed years of more than four digits and accepts a space after the
-/// sign, so it is not used here.
+/// These are the forms gadk 0.5.x accepted. jiff's `strptime` is not used because it refuses signed
+/// years of more than four digits, accepts a space after the sign, and gives no instant for the
+/// last hours of 9999, which must read as [`Timestamp::MAX`].
 fn parse_stamp(text: &str) -> Option<Timestamp> {
     const MONTHS: [&str; 12] = [
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
