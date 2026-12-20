@@ -1,0 +1,24 @@
+{
+  "out_of_range": [
+    "google.protobuf.Timestamp value out of range: \"0000-12-31T23:59:59Z\"",
+    "google.protobuf.Timestamp value out of range: \"0001-01-01T00:00:00+01:00\""
+  ],
+  "read": {
+    "": "invalid google.protobuf.Timestamp value \"\"",
+    "1969-12-31T23:59:58.9999995Z": -1000000500,
+    "2026-01-02T03:04:05": "invalid google.protobuf.Timestamp value \"2026-01-02T03:04:05\"",
+    "2026-01-02T03:04:05,5+02:30": 1767314045500000000,
+    "2026-01-02T03:04:05.1234567891Z": "invalid google.protobuf.Timestamp value \"2026-01-02T03:04:05.1234567891Z\"",
+    "2026-01-02T03:04:05.123456789Z": 1767323045123456789,
+    "2026-01-02T03:04:05Z": 1767323045000000000,
+    "x": "invalid google.protobuf.Timestamp value \"x\""
+  },
+  "written": [
+    "2026-01-02T03:04:05.123456789Z",
+    "2026-01-02T03:04:05.123456Z",
+    "2026-01-02T03:04:05.120Z",
+    "2026-01-02T03:04:05Z",
+    "1969-12-31T23:59:58.999999500Z",
+    "0001-01-01T00:00:00Z"
+  ]
+}

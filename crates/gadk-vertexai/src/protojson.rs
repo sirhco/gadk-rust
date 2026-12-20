@@ -731,4 +731,44 @@ mod tests {
             assert_eq!(int64_value(&v), want, "{v}");
         }
     }
+
+    /// Timestamps written, and read as Unix nanoseconds or the error text, recorded from gadk
+    /// 0.5.x. Do not edit the data file.
+    #[test]
+    fn timestamps_match_the_recording() {
+        let written = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 123_456_000),
+            (1_767_323_045, 120_000_000),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| format_timestamp(&DateTime::from_timestamp(secs, nanos).unwrap()));
+        let read: Value = [
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05,5+02:30",
+            "1969-12-31T23:59:58.9999995Z",
+            "2026-01-02T03:04:05.1234567891Z",
+            "2026-01-02T03:04:05",
+            "x",
+            "",
+        ]
+        .into_iter()
+        .map(|text| match parse_timestamp(text) {
+            Ok(t) => (text, json!(t.timestamp_nanos_opt())),
+            Err(e) => (text, e.into()),
+        })
+        .collect();
+        // Outside years 1 to 9999: the year-0 end only, as a later instant than 9999 is not
+        // recorded.
+        let out_of_range = ["0000-12-31T23:59:59Z", "0001-01-01T00:00:00+01:00"]
+            .map(|text| parse_timestamp(text).unwrap_err());
+
+        let got = json!({ "written": written, "read": read, "out_of_range": out_of_range });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/protojson.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

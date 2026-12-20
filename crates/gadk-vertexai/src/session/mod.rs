@@ -912,4 +912,40 @@ mod tests {
         assert_eq!(http.hits(), 1, "a partial event is not sent");
         assert!(local.events().is_empty(), "a partial event is not stored");
     }
+
+    /// The event filter sent for `after`, recorded from gadk 0.5.x. Do not edit the data file.
+    #[tokio::test]
+    async fn after_filters_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ]
+        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+        let mut urls = Vec::new();
+        for t in times {
+            let http = ScriptedClient::new(|req: &RecordedRequest| {
+                if route(req).1.ends_with("/events") {
+                    FakeResponse::json("{}")
+                } else {
+                    session_json("u")
+                }
+            });
+            service(&http)
+                .get(GetRequest {
+                    after: Some(t),
+                    ..get_request()
+                })
+                .await
+                .unwrap();
+            let sent = http.requests();
+            let list = sent.iter().find(|r| route(r).1.ends_with("/events"));
+            urls.push(list.unwrap().url.clone());
+        }
+
+        let got = json!(urls);
+        let recorded: Value =
+            serde_json::from_str(include_str!("../../testdata/time/after.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

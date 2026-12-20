@@ -570,3 +570,45 @@ pub(super) fn memories_from_contexts(resp: &Value, prefix: &str) -> Vec<MemoryEn
     }
     memories
 }
+
+#[cfg(test)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    /// Seconds written, and read as Unix nanoseconds (`null` for no time), recorded from gadk
+    /// 0.5.x. Do not edit the data file.
+    #[test]
+    fn line_times_match_the_recording() {
+        let written = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| unix_seconds(DateTime::from_timestamp(secs, nanos).unwrap()));
+        let read: Map<String, Value> = [
+            1_767_323_045.123_456_7,
+            1_767_323_045.0,
+            -1.000_000_5,
+            1.999_999_999_9,
+            0.0,
+            1e300,
+            -1e300,
+            f64::NAN,
+            f64::INFINITY,
+        ]
+        .into_iter()
+        .map(|secs| {
+            let nanos = time_from_seconds(secs).and_then(|t| t.timestamp_nanos_opt());
+            (format!("{secs:?}"), json!(nanos))
+        })
+        .collect();
+
+        let got = json!({ "written": written, "read": read });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../../testdata/time/rag.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
+}

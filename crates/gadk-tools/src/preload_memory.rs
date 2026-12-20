@@ -133,3 +133,35 @@ fn extract_text(mem: &MemoryEntry) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+
+#[cfg(test)]
+mod tests {
+    use gadk_genai::Content;
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// The instruction lines of memories with a time, recorded from gadk 0.5.x. Do not edit the
+    /// data file.
+    #[test]
+    fn times_match_the_recording() {
+        let entry = |secs, nanos| MemoryEntry {
+            content: Some(Content::from_text("t", "user")),
+            timestamp: Some(DateTime::from_timestamp(secs, nanos).unwrap()),
+            ..Default::default()
+        };
+        let got = json!(
+            [
+                entry(1_767_323_045, 123_456_789),
+                entry(1_767_323_045, 0),
+                entry(-2, 999_999_500),
+                entry(GO_ZERO_UNIX_SECONDS, 0),
+                entry(GO_ZERO_UNIX_SECONDS, 1),
+            ]
+            .map(|e| format_memories(&[e]))
+        );
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/preload_memory.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
+}

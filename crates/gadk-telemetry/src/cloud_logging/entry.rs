@@ -484,4 +484,21 @@ mod tests {
         assert!(serde_json::to_vec(&line).unwrap().len() <= ENTRY_LIMIT);
         assert_eq!(line["gadk.truncated"], json!(true));
     }
+
+    /// Entry timestamps, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn timestamps_match_the_recording() {
+        let times = [
+            at(1_767_323_045, 123_456_789),
+            at(1_767_323_045, 0),
+            UNIX_EPOCH - Duration::from_nanos(1_000_000_500),
+        ];
+        let got = json!(times.map(|t| {
+            let (r, _) = record(|r| r.set_timestamp(t));
+            timestamp(&r, UNIX_EPOCH)
+        }));
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/time/entry.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

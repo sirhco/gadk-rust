@@ -1117,4 +1117,29 @@ mod tests {
             assert_eq!(err.kind(), Some(ErrorKind::ConsentRejected));
         }
     }
+
+    /// Expiry times read as Unix nanoseconds (`null` when refused), recorded from gadk 0.5.x.
+    /// Do not edit the data file.
+    #[test]
+    fn expire_times_match_the_recording() {
+        let got: serde_json::Value = [
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05,5+02:30",
+            "1969-12-31T23:59:58.9999995Z",
+            "2026-01-02t03:04:05Z",
+            "2026-01-02 03:04:05Z",
+            "x",
+            "",
+        ]
+        .into_iter()
+        .map(|text| {
+            let nanos = parse_expire_time(text).and_then(|t| t.timestamp_nanos_opt());
+            (text, serde_json::Value::from(nanos))
+        })
+        .collect();
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/time/expire_time.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

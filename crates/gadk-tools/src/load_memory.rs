@@ -225,4 +225,25 @@ mod tests {
             })
         );
     }
+
+    /// Entry timestamps, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn timestamps_match_the_recording() {
+        let entry = |secs, nanos| MemoryEntry {
+            timestamp: Some(chrono::DateTime::from_timestamp(secs, nanos).unwrap()),
+            ..Default::default()
+        };
+        let got = json!(
+            [
+                entry(1_767_323_045, 123_456_789),
+                entry(1_767_323_045, 0),
+                entry(-2, 999_999_500),
+                MemoryEntry::default(),
+            ]
+            .map(|e| go_json_entry(&e)["Timestamp"].clone())
+        );
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/load_memory.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

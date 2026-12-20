@@ -1,0 +1,9 @@
+{
+  "\"1969-12-31T23:59:58.9999995Z\"": -1000000500,
+  "\"2026-01-02 03:04:05Z\"": "expected an RFC 3339 timestamp, found a string (\"2026-01-02 03:04:05Z\")",
+  "\"2026-01-02T03:04:05+02:30\"": 1767314045000000000,
+  "\"2026-01-02T03:04:05.123456789Z\"": 1767323045123456789,
+  "\"x\"": "expected an RFC 3339 timestamp, found a string (\"x\")",
+  "1767323045": "expected an RFC 3339 timestamp, found a number (1767323045)",
+  "null": "expected an RFC 3339 timestamp, found null"
+}

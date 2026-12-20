@@ -554,3 +554,29 @@ fn config_debug_hides_secrets() {
     assert!(text.contains("without_authentication: true"), "{text}");
     assert!(text.contains("credentials: false"), "{text}");
 }
+
+/// State times read as Unix nanoseconds or the error text, recorded from gadk 0.5.x. Do not
+/// edit the data file.
+#[test]
+fn state_times_match_the_recording() {
+    let got: Value = [
+        r#""2026-01-02T03:04:05.123456789Z""#,
+        r#""2026-01-02T03:04:05+02:30""#,
+        r#""1969-12-31T23:59:58.9999995Z""#,
+        r#""2026-01-02 03:04:05Z""#,
+        r#""x""#,
+        "null",
+        "1767323045",
+    ]
+    .into_iter()
+    .map(
+        |raw| match super::state_time(&serde_json::from_str(raw).unwrap()) {
+            Ok(t) => (raw, json!(t.timestamp_nanos_opt())),
+            Err(e) => (raw, e.to_string().into()),
+        },
+    )
+    .collect();
+    let recorded: Value =
+        serde_json::from_str(include_str!("../../testdata/time/state_time.json")).unwrap();
+    assert_eq!(got, recorded);
+}

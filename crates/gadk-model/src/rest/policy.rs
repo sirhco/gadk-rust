@@ -1138,4 +1138,35 @@ mod tests {
             }
         );
     }
+
+    /// Dates read as Unix seconds (`null` when refused), recorded from gadk 0.5.x. Do not edit
+    /// the data file.
+    #[test]
+    fn rfc1123_dates_match_the_recording() {
+        let got: serde_json::Value = [
+            "Fri, 02 Jan 2026 03:04:05 GMT",
+            "Mon, 02 Jan 2026 03:04:05 pst",
+            "Fri, 2 Jan 2026 03:04:05 GMT",
+            "Fri,  2 Jan 2026 03:04:05 GMT",
+            "Fri, 02 jan 2026 03:04:05 GMT",
+            "Fri, 02 January 2026 03:04:05 GMT",
+            "Fri, 02 Jan 26 03:04:05 GMT",
+            "Fri, 02 Jan 2026 3:4:5 GMT",
+            "Wed, 31 Dec 1969 23:59:58 GMT",
+            "Thu, 29 Feb 2024 00:00:00 GMT",
+            "Sun, 29 Feb 2026 00:00:00 GMT",
+            "Fri, 02 Jan 2026 24:00:00 GMT",
+            "Fri, 02 Jan 2026 03:04:05 +0000",
+            "Fri, 02 Jan 2026 03:04 GMT",
+            "fri, 02 Jan 2026 03:04:05 GMT",
+            "",
+        ]
+        .into_iter()
+        .map(|text| (text, parse_rfc1123(text).map(|t| t.timestamp())))
+        .map(|(text, secs)| (text, serde_json::Value::from(secs)))
+        .collect();
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/time/rfc1123.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }
