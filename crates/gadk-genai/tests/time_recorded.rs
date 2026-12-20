@@ -25,8 +25,7 @@ use serde_json::{Map, Value};
 
 fn check<T: Serialize + DeserializeOwned>(recorded: &Map<String, Value>, name: &str) {
     for (text, want) in recorded[name].as_object().unwrap() {
-        let value: T =
-            serde_json::from_str(text).unwrap_or_else(|e| panic!("{name} {text}: {e}"));
+        let value: T = serde_json::from_str(text).unwrap_or_else(|e| panic!("{name} {text}: {e}"));
         let got = serde_json::to_string(&value).unwrap();
         assert_eq!(Some(got.as_str()), want.as_str(), "{name} {text}");
     }

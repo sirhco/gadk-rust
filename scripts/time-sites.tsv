@@ -1,0 +1,145 @@
+crates/gadk-agentanalytics/src/config.rs	chrono::Local::now().format("%Y/%m/%d %H:%M:%S")	exempt: wall clock; the pattern is asserted at a fixed instant in config.rs
+crates/gadk-agentanalytics/src/events.rs	Some(Value::String(s)) if !s.is_empty() => match DateTime::parse_from_rfc3339(s) {	crates/gadk-agentanalytics/testdata/time/events.json
+crates/gadk-agentanalytics/src/offload/uploads.rs	ts.format("%Y-%m-%d"),	crates/gadk-agentanalytics/testdata/time/object_path.json
+crates/gadk-agentanalytics/src/row.rs	RowValue::Timestamp(t) => Value::String(gadk_platform::go_format_rfc3339_nano(t)),	crates/gadk-agentanalytics/testdata/time/row.json
+crates/gadk-agentanalytics/src/write/stream_writer.rs	gadk_platform::go_format_rfc3339_nano(&at_wall)	exempt: wall clock; the layout is asserted at a fixed instant in stream_writer.rs
+crates/gadk-analytics/src/review.rs	let at = DateTime::parse_from_rfc3339(at)	crates/gadk-analytics/testdata/time/text.json
+crates/gadk-analytics/src/review.rs	t.to_rfc3339_opts(SecondsFormat::Micros, true)	crates/gadk-analytics/testdata/time/text.json
+crates/gadk-analytics/src/review.rs	pub at: DateTime<Utc>,	crates/gadk-analytics/testdata/time/types.json
+crates/gadk-analytics/src/review.rs	pub first: DateTime<Utc>,	crates/gadk-analytics/testdata/time/types.json
+crates/gadk-analytics/src/row.rs	.and_then(|s| DateTime::parse_from_rfc3339(s).ok())	crates/gadk-analytics/testdata/time/text.json
+crates/gadk-analytics/src/row.rs	t.format("%Y-%m-%d %H:%M:%S%.6f+00:00").to_string()	crates/gadk-analytics/testdata/time/text.json
+crates/gadk-analytics/src/scores.rs	pub timestamp: DateTime<Utc>,	crates/gadk-analytics/testdata/time/types.json
+crates/gadk-analytics/src/sessions.rs	.and_then(|s| DateTime::parse_from_rfc3339(s).ok())	crates/gadk-analytics/testdata/time/turn_row.json
+crates/gadk-analytics/src/sessions.rs	let at = DateTime::parse_from_rfc3339(after)	crates/gadk-analytics/testdata/time/text.json
+crates/gadk-analytics/src/sessions.rs	pub at: DateTime<Utc>,	crates/gadk-analytics/testdata/time/types.json
+crates/gadk-analytics/src/sessions.rs	pub end: DateTime<Utc>,	crates/gadk-analytics/testdata/time/types.json
+crates/gadk-analytics/src/sessions.rs	pub end: DateTime<Utc>,	crates/gadk-analytics/testdata/time/types.json
+crates/gadk-analytics/src/sessions.rs	pub first: DateTime<Utc>,	crates/gadk-analytics/testdata/time/types.json
+crates/gadk-analytics/src/sessions.rs	pub last: DateTime<Utc>,	crates/gadk-analytics/testdata/time/types.json
+crates/gadk-analytics/src/sessions.rs	pub last: DateTime<Utc>,	crates/gadk-analytics/testdata/time/types.json
+crates/gadk-analytics/src/sessions.rs	pub start: DateTime<Utc>,	crates/gadk-analytics/testdata/time/types.json
+crates/gadk-analytics/src/sessions.rs	pub end: Option<DateTime<Utc>>,	crates/gadk-analytics/testdata/time/types.json
+crates/gadk-artifact-gcs/src/rest.rs	time_created: Option<DateTime<Utc>>,	crates/gadk-artifact-gcs/testdata/time/object.json
+crates/gadk-auth/src/gcp/client.rs	go_parse_rfc3339(v)	crates/gadk-auth/testdata/time/expire_time.json
+crates/gadk-bigquery/src/rows.rs	.and_then(DateTime::from_timestamp_micros)	crates/gadk-bigquery/testdata/time/rows.json
+crates/gadk-bigquery/src/rows.rs	|t| Value::from(t.to_rfc3339_opts(SecondsFormat::AutoSi, true)),	crates/gadk-bigquery/testdata/time/rows.json
+crates/gadk-cli/src/deploy/agentengine.rs	.to_rfc3339_opts(SecondsFormat::Secs, true);	exempt: wall clock; the layout is asserted at a fixed instant in deploy/agentengine/tests.rs
+crates/gadk-cli/src/stage.rs	let stamp = now.with_timezone(&Local).format("%Y%m%d_%H%M%S__");	exempt: wall clock; the pattern is asserted at a fixed instant in stage.rs
+crates/gadk-cloudtrace/src/client.rs	t.to_rfc3339_opts(SecondsFormat::AutoSi, true)	crates/gadk-cloudtrace/testdata/time/query.json
+crates/gadk-cloudtrace/src/types.rs	start_time: DateTime<Utc>,	crates/gadk-cloudtrace/testdata/time/span.json
+crates/gadk-cloudtrace/src/types.rs	end_time: DateTime<Utc>,	crates/gadk-cloudtrace/testdata/time/span.json
+crates/gadk-configurable/src/conformance/gonode/fixups.rs	Category::Time => match v.as_str().and_then(gadk_platform::go_parse_rfc3339) {	crates/gadk-configurable/testdata/time/time_field.json
+crates/gadk-configurable/src/govalue.rs	Value::String(gadk_platform::go_format_rfc3339_nano(t))	crates/gadk-configurable/testdata/time/govalue.json
+crates/gadk-configurable/src/govalue.rs	let mut s = t.format("%Y-%m-%d %H:%M:%S").to_string();	crates/gadk-configurable/testdata/time/govalue.json
+crates/gadk-configurable/src/govalue.rs	let offset = t.format("%z").to_string();	crates/gadk-configurable/testdata/time/govalue.json
+crates/gadk-console-client/src/generated.rs	v.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),	crates/gadk-console-client/testdata/time/after.json
+crates/gadk-console-client/src/generated.rs	pub first: chrono::DateTime<chrono::Utc>,	crates/gadk-console-client/testdata/time/types.json
+crates/gadk-console-client/src/generated.rs	pub last: chrono::DateTime<chrono::Utc>,	crates/gadk-console-client/testdata/time/types.json
+crates/gadk-console-client/src/generated.rs	pub first: chrono::DateTime<chrono::Utc>,	crates/gadk-console-client/testdata/time/types.json
+crates/gadk-console-client/src/generated.rs	pub last: chrono::DateTime<chrono::Utc>,	crates/gadk-console-client/testdata/time/types.json
+crates/gadk-console-client/src/generated.rs	pub start: chrono::DateTime<chrono::Utc>,	crates/gadk-console-client/testdata/time/types.json
+crates/gadk-console-client/src/generated.rs	pub end: Option<chrono::DateTime<chrono::Utc>>,	crates/gadk-console-client/testdata/time/types.json
+crates/gadk-console-client/src/generated.rs	pub start: chrono::DateTime<chrono::Utc>,	crates/gadk-console-client/testdata/time/types.json
+crates/gadk-console-client/src/generated.rs	pub end: Option<chrono::DateTime<chrono::Utc>>,	crates/gadk-console-client/testdata/time/types.json
+crates/gadk-console-client/src/generated.rs	pub last: chrono::DateTime<chrono::Utc>,	crates/gadk-console-client/testdata/time/types.json
+crates/gadk-console-client/src/generated.rs	pub last: chrono::DateTime<chrono::Utc>,	crates/gadk-console-client/testdata/time/types.json
+crates/gadk-console-client/src/generated.rs	pub timestamp: chrono::DateTime<chrono::Utc>,	crates/gadk-console-client/testdata/time/types.json
+crates/gadk-console-client/src/generated.rs	pub first: chrono::DateTime<chrono::Utc>,	crates/gadk-console-client/testdata/time/types.json
+crates/gadk-console-client/src/generated.rs	pub start: chrono::DateTime<chrono::Utc>,	crates/gadk-console-client/testdata/time/types.json
+crates/gadk-console/src/csv.rs	.push_str(&t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()),	crates/gadk-console/testdata/time/csv.json
+crates/gadk-console/src/csv.rs	end.format("%Y%m%dT%H%MZ"),	crates/gadk-console/testdata/time/csv.json
+crates/gadk-console/src/traces/cloud.rs	timestamp: DateTime<Utc>,	crates/gadk-console/testdata/time/log_entry.json
+crates/gadk-console/src/web/pages/eval_report.rs	t.to_rfc3339_opts(SecondsFormat::Secs, true)	crates/gadk-console/testdata/time/pages.json
+crates/gadk-console/src/web/pages/evals.rs	r.generated_at.to_rfc3339_opts(SecondsFormat::Secs, true)	crates/gadk-console/testdata/time/pages.json
+crates/gadk-console/src/web/pages/experiment.rs	(x.generated_at.to_rfc3339_opts(SecondsFormat::Secs, true))	crates/gadk-console/testdata/time/pages.json
+crates/gadk-console/src/web/pages/experiments.rs	(x.generated_at.to_rfc3339_opts(SecondsFormat::Secs, true))	crates/gadk-console/testdata/time/pages.json
+crates/gadk-console/src/web/pages/mod.rs	t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()	crates/gadk-console/testdata/time/pages.json
+crates/gadk-console/src/web/pages/prompt.rs	(v.created_at.to_rfc3339_opts(SecondsFormat::Secs, true))	crates/gadk-console/testdata/time/pages.json
+crates/gadk-console/src/web/pages/prompts.rs	(r.created_at.to_rfc3339_opts(SecondsFormat::Secs, true))	crates/gadk-console/testdata/time/pages.json
+crates/gadk-console/src/web/pages/traces.rs	td class="mono" { (t.start.to_rfc3339_opts(SecondsFormat::Secs, true)) }	crates/gadk-console/testdata/time/pages.json
+crates/gadk-console/src/web/pages/usage.rs	text x="592" y="116" text-anchor="end" { (last.format(format)) }	crates/gadk-console/testdata/time/usage_axis.json
+crates/gadk-console/src/web/pages/usage.rs	text x="8" y="116" text-anchor="start" { (start.format(format)) }	crates/gadk-console/testdata/time/usage_axis.json
+crates/gadk-engine/src/compaction/summary_event.rs	gadk_platform::go_format_rfc3339_nano(&truncate_to_ref(ev.timestamp))	crates/gadk-engine/testdata/time/ref_key.json
+crates/gadk-eval-monitor/src/batch_vertex.rs	let stamp = DateTime::<Utc>::from(now).format("%Y%m%dT%H%M%SZ");	crates/gadk-eval-monitor/src/testdata/time/batch_vertex.json
+crates/gadk-eval-monitor/src/cli.rs	r.generated_at.format("%Y-%m-%dT%H:%M:%SZ"),	crates/gadk-eval-monitor/src/testdata/time/cli.json
+crates/gadk-eval-monitor/src/experiment.rs	pub generated_at: DateTime<Utc>,	crates/gadk-eval-monitor/src/testdata/time/experiment.json
+crates/gadk-eval-monitor/src/export.rs	run.started_at.to_rfc3339_opts(SecondsFormat::Secs, true)	crates/gadk-eval-monitor/src/testdata/time/export.json
+crates/gadk-eval-monitor/src/metrics.rs	"interval": {"endTime": point.time.to_rfc3339_opts(SecondsFormat::Nanos, true)},	crates/gadk-eval-monitor/src/testdata/time/metrics.json
+crates/gadk-eval-monitor/src/report.rs	t.to_rfc3339_opts(SecondsFormat::Secs, true)	crates/gadk-eval-monitor/src/testdata/time/report.json
+crates/gadk-eval-monitor/src/report.rs	pub generated_at: DateTime<Utc>,	crates/gadk-eval-monitor/src/testdata/time/report.json
+crates/gadk-eval-monitor/src/source/bigquery.rs	.and_then(DateTime::from_timestamp_micros)	crates/gadk-eval-monitor/src/testdata/time/bigquery.json
+crates/gadk-eval-monitor/src/source/bigquery.rs	t.format("%Y-%m-%d %H:%M:%S%.6f+00:00").to_string(),	crates/gadk-eval-monitor/src/testdata/time/bigquery.json
+crates/gadk-eval-monitor/src/source/mapping.rs	row.timestamp.to_rfc3339_opts(SecondsFormat::Micros, true)	crates/gadk-eval-monitor/src/testdata/time/mapping.json
+crates/gadk-eval-monitor/src/store/mod.rs	NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%SZ").ok()?;	crates/gadk-eval-monitor/src/testdata/time/store.json
+crates/gadk-eval-monitor/src/store/mod.rs	report.generated_at.format("%Y%m%dT%H%M%SZ")	crates/gadk-eval-monitor/src/testdata/time/store.json
+crates/gadk-eval-monitor/src/store/mod.rs	report.generated_at.format("%Y%m%dT%H%M%SZ")	crates/gadk-eval-monitor/src/testdata/time/store.json
+crates/gadk-eval-monitor/src/store/mod.rs	report.generated_at.format("%Y%m%dT%H%M%SZ")	crates/gadk-eval-monitor/src/testdata/time/store.json
+crates/gadk-eval-monitor/src/store/mod.rs	pub generated_at: DateTime<Utc>,	crates/gadk-eval-monitor/src/testdata/time/store.json
+crates/gadk-firestore/src/value.rs	DateTime::parse_from_rfc3339(text)	crates/gadk-firestore/testdata/time/value.json
+crates/gadk-firestore/src/value.rs	json!({ "timestampValue": t.to_rfc3339_opts(SecondsFormat::Micros, true) })	crates/gadk-firestore/testdata/time/value.json
+crates/gadk-genai/src/content.rs	pub end_offset: TimeDelta,	crates/gadk-genai/testdata/time/types.json
+crates/gadk-genai/src/content.rs	pub start_offset: TimeDelta,	crates/gadk-genai/testdata/time/types.json
+crates/gadk-genai/src/content.rs	pub start_offset: TimeDelta,	crates/gadk-genai/testdata/time/types.json
+crates/gadk-genai/src/content.rs	pub end_offset: TimeDelta,	crates/gadk-genai/testdata/time/types.json
+crates/gadk-genai/src/live.rs	pub time_left: TimeDelta,	crates/gadk-genai/testdata/time/types.json
+crates/gadk-genai/src/live.rs	pub audio_offset: TimeDelta,	crates/gadk-genai/testdata/time/types.json
+crates/gadk-genai/src/media.rs	pub create_time: Option<DateTime<Utc>>,	crates/gadk-genai/testdata/time/types.json
+crates/gadk-genai/src/media.rs	pub expiration_time: Option<DateTime<Utc>>,	crates/gadk-genai/testdata/time/types.json
+crates/gadk-genai/src/media.rs	pub update_time: Option<DateTime<Utc>>,	crates/gadk-genai/testdata/time/types.json
+crates/gadk-genai/src/response.rs	pub duration: TimeDelta,	crates/gadk-genai/testdata/time/types.json
+crates/gadk-genai/src/response.rs	pub retirement_time: Option<DateTime<Utc>>,	crates/gadk-genai/testdata/time/types.json
+crates/gadk-genai/src/response.rs	pub create_time: Option<DateTime<Utc>>,	crates/gadk-genai/testdata/time/types.json
+crates/gadk-genai/src/tool.rs	pub end_time: Option<DateTime<Utc>>,	crates/gadk-genai/testdata/time/types.json
+crates/gadk-genai/src/tool.rs	pub start_time: Option<DateTime<Utc>>,	crates/gadk-genai/testdata/time/types.json
+crates/gadk-genai/src/tool.rs	pub sse_read_timeout: TimeDelta,	crates/gadk-genai/testdata/time/types.json
+crates/gadk-genai/src/tool.rs	pub timeout: TimeDelta,	crates/gadk-genai/testdata/time/types.json
+crates/gadk-goyaml/src/encode.rs	let s = gadk_platform::go_format_rfc3339_nano(t);	crates/gadk-goyaml/testdata/time/value.json
+crates/gadk-goyaml/src/ser.rs	Handoff::Time(t) => serializer.serialize_str(&gadk_platform::go_format_rfc3339_nano(t)),	crates/gadk-goyaml/testdata/time/value.json
+crates/gadk-goyaml/src/value.rs	GoValue::Timestamp(t) => out.push_str(&gadk_platform::go_format_rfc3339_nano(t)),	crates/gadk-goyaml/testdata/time/value.json
+crates/gadk-goyaml/src/value.rs	visitor.visit_string(gadk_platform::go_format_rfc3339_nano(&t))	crates/gadk-goyaml/testdata/time/value.json
+crates/gadk-guard/src/guard_report.rs	self.window.from.format("%Y-%m-%d %H:%M UTC"),	crates/gadk-guard/testdata/time/guard_report.json
+crates/gadk-guard/src/guard_report.rs	pub generated_at: DateTime<Utc>,	crates/gadk-guard/testdata/time/guard_report.json
+crates/gadk-guard/src/guard_report.rs	pub lookback: TimeDelta,	crates/gadk-guard/testdata/time/guard_report.json
+crates/gadk-guard/src/run.rs	pub started_at: DateTime<Utc>,	crates/gadk-guard/testdata/time/run.json
+crates/gadk-guard/src/run.rs	pub from: DateTime<Utc>,	crates/gadk-guard/testdata/time/run.json
+crates/gadk-guard/src/run.rs	pub to: DateTime<Utc>,	crates/gadk-guard/testdata/time/run.json
+crates/gadk-launcher/src/golog.rs	.format("%Y/%m/%d %H:%M:%S ")	exempt: wall clock; the pattern is asserted at a fixed instant in golog.rs
+crates/gadk-memory-bigquery/src/rows.rs	DateTime::parse_from_rfc3339(s)	crates/gadk-memory-bigquery/testdata/time/rows.json
+crates/gadk-memory-bigquery/src/rows.rs	Some(t) => scalar(&t.format("%Y-%m-%d %H:%M:%S%.6f+00:00").to_string()),	crates/gadk-memory-bigquery/testdata/time/rows.json
+crates/gadk-model/src/rest/policy.rs	let naive = NaiveDateTime::parse_from_str(stamp, "%d %b %Y %H:%M:%S").ok()?;	crates/gadk-model/testdata/time/rfc1123.json
+crates/gadk-platform/src/go_time.rs	let mut s = t.format("%Y-%m-%dT%H:%M:%S").to_string();	crates/gadk-platform/tests/testdata/time/format.tsv
+crates/gadk-platform/src/go_time.rs	s.push_str(&t.format("%:z").to_string());	crates/gadk-platform/tests/testdata/time/format.tsv
+crates/gadk-prompts-cli/src/commands.rs	.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),	crates/gadk-prompts-cli/testdata/time/show.json
+crates/gadk-prompts-firestore/src/value.rs	"created_at": { "timestampValue": v.meta.created_at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true) },	crates/gadk-prompts-firestore/testdata/time/value.json
+crates/gadk-prompts-firestore/src/value.rs	let created_at: DateTime<Utc> = DateTime::parse_from_rfc3339(ts)	crates/gadk-prompts-firestore/testdata/time/value.json
+crates/gadk-prompts/src/model.rs	pub created_at: DateTime<Utc>,	crates/gadk-prompts/testdata/time/version_meta.json
+crates/gadk-server/src/agentengine/encode.rs	Some(Value::String(s)) => chrono::DateTime::parse_from_rfc3339(s)	crates/gadk-server/testdata/time/encode.json
+crates/gadk-server/src/rest/debug_telemetry.rs	let observed = go_format_rfc3339_nano(&Local::now());	exempt: wall clock; the layout is asserted at a fixed instant in debug_telemetry.rs
+crates/gadk-server/src/rest/models/event.rs	DateTime::from_timestamp_micros(micros as i64).ok_or_else(implausible)	crates/gadk-server/testdata/time/rest_event.json
+crates/gadk-session-database/src/sqlite.rs	&& let Ok(t) = DateTime::parse_from_str(rest, "%Y-%m-%d %H:%M:%S%.f %z")	crates/gadk-session-database/testdata/time/sqlite_decode.json
+crates/gadk-session-database/src/sqlite.rs	if let Ok(t) = DateTime::parse_from_str(ts, f) {	crates/gadk-session-database/testdata/time/sqlite_decode.json
+crates/gadk-session-database/src/sqlite.rs	if let Ok(t) = NaiveDateTime::parse_from_str(ts, f) {	crates/gadk-session-database/testdata/time/sqlite_decode.json
+crates/gadk-session-database/src/sqlite.rs	if let Some(t) = NaiveDate::parse_from_str(ts, "%Y-%m-%d")	crates/gadk-session-database/testdata/time/sqlite_decode.json
+crates/gadk-session-database/src/sqlite.rs	let mut s = t.format("%Y-%m-%d %H:%M:%S").to_string();	crates/gadk-session-database/testdata/time/sqlite_encode.json
+crates/gadk-session-firestore/src/service.rs	let latest = DateTime::<Utc>::from_timestamp(253_402_300_799, 999_999_000)	exempt: a constant, the latest expiry Firestore accepts; service.rs tests compare it with its text
+crates/gadk-session/src/event.rs	DateTime::from_timestamp(ZERO_TIME_SECS, 0).unwrap_or(DateTime::<Utc>::MIN_UTC)	exempt: a constant, the zero time; its text is in crates/gadk-session/testdata/time/event.json
+crates/gadk-session/src/event.rs	DateTime::from_timestamp_micros(micros as i64).ok_or_else(implausible)	crates/gadk-session/testdata/time/event.json
+crates/gadk-session/src/event.rs	Some(gadk_platform::go_format_rfc3339_nano(t))	crates/gadk-session/testdata/time/event.json
+crates/gadk-session/src/event.rs	Some(s) => DateTime::parse_from_rfc3339(&s)	crates/gadk-session/testdata/time/event.json
+crates/gadk-session/src/event.rs	Value::String(s) => DateTime::parse_from_rfc3339(s)	crates/gadk-session/testdata/time/event.json
+crates/gadk-session/src/event.rs	pub timestamp: DateTime<Utc>,	crates/gadk-session/testdata/time/event.json
+crates/gadk-session/src/event.rs	pub start_timestamp: DateTime<Utc>,	crates/gadk-session/testdata/time/event.json
+crates/gadk-session/src/event.rs	pub end_timestamp: DateTime<Utc>,	crates/gadk-session/testdata/time/event.json
+crates/gadk-session/src/event.rs	pub timestamp: DateTime<Utc>,	crates/gadk-session/testdata/time/event.json
+crates/gadk-session/src/state_util.rs	DateTime::from_timestamp_micros(t.timestamp_micros()).unwrap_or(t)	crates/gadk-session/testdata/time/state_util.json
+crates/gadk-session/src/state_util.rs	DateTime::from_timestamp_micros(us)	crates/gadk-session/testdata/time/state_util.json
+crates/gadk-session/src/state_util.rs	crate::event::go_time::format(t).unwrap_or_else(|| t.to_rfc3339())	crates/gadk-session/testdata/time/state_util.json
+crates/gadk-telemetry/src/cloud_logging/entry.rs	DateTime::<Utc>::from(t).to_rfc3339_opts(SecondsFormat::Nanos, true)	crates/gadk-telemetry/testdata/time/entry.json
+crates/gadk-tools/src/load_memory.rs	gadk_platform::go_format_rfc3339_nano,	crates/gadk-tools/testdata/time/load_memory.json
+crates/gadk-tools/src/preload_memory.rs	lines.push(format!("Time: {}", ts.format("%Y-%m-%dT%H:%M:%SZ")));	crates/gadk-tools/testdata/time/preload_memory.json
+crates/gadk-vertexai/src/memory/mod.rs	&& let Some(t) = go_parse_rfc3339(s)	crates/gadk-vertexai/testdata/time/state_time.json
+crates/gadk-vertexai/src/memory/rag.rs	DateTime::from_timestamp(whole as i64, nanos)	crates/gadk-vertexai/testdata/time/rag.json
+crates/gadk-vertexai/src/protojson.rs	let base = t.format("%Y-%m-%dT%H:%M:%S");	crates/gadk-vertexai/testdata/time/protojson.json
+crates/gadk-vertexai/src/protojson.rs	let t = gadk_platform::go_parse_rfc3339(s).ok_or_else(invalid)?;	crates/gadk-vertexai/testdata/time/protojson.json
+crates/gadk-vertexai/src/session/client.rs	let formatted = after.format("%Y-%m-%dT%H:%M:%S+00:00").to_string();	crates/gadk-vertexai/testdata/time/after.json

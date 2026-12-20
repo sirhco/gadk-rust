@@ -15,6 +15,8 @@
 //! Time text and JSON of the public types, recorded from gadk 0.5.x. Do not edit the data
 //! files to make a test pass.
 
+#![allow(clippy::unwrap_used)]
+
 use chrono::{DateTime, Utc};
 use gadk_analytics::TimeRange;
 use gadk_analytics::review::{Cursor, PendingTrace, at_text};
