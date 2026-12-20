@@ -7,7 +7,7 @@ the public API.
 
 ## [Unreleased]
 
-[Migrating to gadk 0.6](docs/migrating-to-0.6.md) shows how to change your code.
+[Migrating to gadk 0.6](https://github.com/sirhco/gadk-rust/blob/main/docs/migrating-to-0.6.md) shows how to change your code.
 
 ### Changed (breaking)
 
@@ -19,7 +19,8 @@ the public API.
   time with an offset, use the new `go_format_rfc3339_nano_offset`. `gadk-session`:
   `state_util::go_rfc3339_nano` takes its time by value too.
 - `gadk-goyaml`: `GoValue::Timestamp` holds the new `YamlTimestamp` instead of a
-  `DateTime<FixedOffset>`. It keeps the date, time and offset as written, through `9999-12-31`.
+  `DateTime<FixedOffset>`. It keeps the date, time and offset as written, through `9999-12-31`. This
+  also applies to the `GoValue` that `gadk-configurable` re-exports.
 - Times later than `9999-12-30T22:00:00.999999999Z` or earlier than `-9999-01-02T01:59:59Z` read as
   that limit (`Timestamp::MAX`, `Timestamp::MIN`), and expiry times are capped there, the
   `expire_at` of a Firestore session included. `+` and `-` on a `Timestamp` panic outside this
@@ -31,22 +32,27 @@ the public API.
   `:` in the date or time, and a lowercase `t`, are now accepted.
 - `gadk-session-database`: a PostgreSQL session or event row dated after year 9999, which 0.5.x could
   write, now fails to load. SQLite reads such a row as `Timestamp::MAX`.
-- The errors for a time that cannot be read, for example in `gadk-session`, `gadk-firestore` and
-  `gadk-cloudtrace`, now say `invalid timestamp "<text>"` instead of chrono's wording.
+- Errors for a time that cannot be read, where they contained chrono's wording, now say
+  `invalid timestamp "<text>"` instead, for example in `gadk-session`, `gadk-firestore` and
+  `gadk-cloudtrace`.
 - The `Debug` text of public types that hold a time, such as `UserToken`, shows jiff's form. So do
   the Agent Engine log lines of `gadk-server` that print an event (`Processing event: …`,
   `Failed to convert: …`).
 - When the environment variable `TZ` names an unknown time zone, or is `localtime`, local times (for
   example deploy folder names, the default Agent Engine display name and the launcher's log stamps)
   are in UTC. 0.5.x used the zone of the machine.
-- gadk's default build no longer turns on chrono's `serde` feature, and `gadk-session-database` turns
-  on sqlx's `time` feature instead of its `chrono` feature. If your own code needs one of these, turn
-  it on in your manifest.
+- gadk's default build no longer turns on chrono's `serde` feature or its default features (such as
+  `clock` and `std`), and `gadk-session-database` turns on sqlx's `time` feature instead of its
+  `chrono` feature. If your own code needs one of these, turn it on in your manifest.
 - `gadk-mcp` uses rmcp 3.16 (3.9 before), which changes this:
   - Connecting to an MCP server that answers `initialize` with a protocol version rmcp does not list
     fails with `no compatible protocol version`. Listed are `2024-11-05`, `2025-03-26`,
     `2025-06-18`, `2025-11-25` and `2026-07-28`; a server that answers `2024-10-07`, for example,
     worked before.
+  - An HTTP server must answer requests with the content type `application/json` or
+    `text/event-stream`. Parameters such as `charset` are fine. Other types that only start with one
+    of these, such as `application/json-rpc`, worked before and now fail with
+    `Unexpected content type`.
   - rmcp sends no session id at protocol version `2026-07-28`, which `ClientConfig::new` asks for. If
     you set `Config::client_info`, give it `ProtocolVersion::LATEST_WITH_INITIALIZE` with
     `with_protocol_version`; otherwise a server that accepts `2026-07-28` and requires its session id
@@ -85,9 +91,14 @@ the public API.
 - `gadk-mcp`: the default client does not declare elicitation. A server that asks for it anyway gets
   an error instead of the answer `decline`.
 - `gadk-mcp`: a 404 while the event stream of a tool call is being resumed fails the call at once.
-  Before, the client retried without limit.
+  Before, the client retried without limit. A 404 also ends the reconnecting of a session's own event
+  stream.
 - `gadk-mcp`: an answer over 16 MiB from a child-process server fails the call when its request id
   can be read. Before, the call kept waiting.
+- `gadk-mcp`: a server may answer a notification with status 200 and a text body; connecting to such
+  a server failed before. The content type of an answer may be in upper case.
+- `gadk-mcp`: a JSON-RPC error sent with an HTTP error status is read up to 16 MiB; the limit was
+  64 KiB.
 - `gadk-mcp`: the error for a malformed `initialize` or list answer names the field that is wrong.
 - `gadk-mcp`: rmcp logs the content of the requests, responses and notifications it receives only at
   level `trace`; before, at `debug` and `info`.
@@ -95,7 +106,9 @@ the public API.
 ### Removed
 
 - chrono from the default build. The features `a2a`, `launcher`, `agentengine`, `agentregistry` and
-  `agentanalytics` still bring it in, because the A2A and Arrow crates require it.
+  `agentanalytics` still bring it in, because the A2A and Arrow crates require it. Used on their own,
+  `gadk-a2a`, `gadk-agentanalytics`, `gadk-agentregistry`, `gadk-configurable` and `gadk-launcher`
+  bring it in by default.
 
 ## [0.5.61] - 2026-12-19
 

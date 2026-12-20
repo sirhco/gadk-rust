@@ -164,9 +164,9 @@ This result is an `Option` too, but it is always `Some`, because chrono holds ev
 
 ### Text
 
-- **Errors about a time that cannot be read** now say `invalid timestamp "<the text>"`, for
-  example in `gadk-session`, `gadk-firestore` and `gadk-cloudtrace`. 0.5.x used chrono's wording
-  there. Change any code that matches on it.
+- **Errors that contained chrono's wording** for a time that cannot be read now say
+  `invalid timestamp "<the text>"` instead, for example in `gadk-session`, `gadk-firestore` and
+  `gadk-cloudtrace`. Change any code that matches on the old wording.
 - **`SignedDuration` prints differently.** 90 seconds is `PT1M30S` with `{}`; chrono wrote `PT90S`.
   If you print a duration for a person or another program, format it yourself, for example from
   `as_secs()`.
@@ -178,8 +178,10 @@ This result is an `Option` too, but it is always `Some`, because chrono holds ev
 
 ### YAML
 
-If you use `gadk-goyaml` directly, `GoValue::Timestamp` now holds a `gadk_goyaml::YamlTimestamp`
-instead of a `chrono::DateTime<FixedOffset>`. It keeps the date, time and offset as written,
+This concerns you if you use `GoValue` from `gadk-goyaml`, or from `gadk-configurable`, which
+re-exports it. `GoValue::Timestamp` now holds a `gadk_goyaml::YamlTimestamp` instead of a
+`chrono::DateTime<FixedOffset>`. To name that type, add `gadk-goyaml` to your manifest;
+`gadk-configurable` does not re-export it. It keeps the date, time and offset as written,
 including dates up to `9999-12-31`, and compares by instant. Create one with `YamlTimestamp::new`
 and read it with `datetime()`, `offset()` and `to_rfc3339_nano()`. `to_timestamp()` returns `None`
 when a `Timestamp` cannot hold the instant. It has no `Display`, `Default` or `Hash`.
@@ -191,7 +193,13 @@ when a `Timestamp` cannot hold the instant. It has no `Display`, `Default` or `H
   `2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25` and `2026-07-28`. A server that answers
   `2024-10-07`, for example, worked before. Update such a server. If you cannot, ask for exactly the
   version it answers: deserialize that text to a `ProtocolVersion` and set it in
-  `Config::client_info`.
+  `Config::client_info`. Over HTTP this works for dated versions before `2026-07-28`. For a later
+  date, or a name such as `draft`, rmcp sends no session id, so a server that requires its session id
+  still cannot be used.
+- **The HTTP content type must match.** A server must answer requests with
+  `application/json` or `text/event-stream`. Parameters such as `charset` are fine. Other types that
+  only start with one of these, such as `application/json-rpc`, worked before and now fail with
+  `Unexpected content type`. Correct the content type on the server.
 - **Set the protocol version in your own `client_info`.** If you fill in `Config::client_info`, add
   `.with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE)`. `ClientConfig::new` alone asks
   for `2026-07-28`. rmcp 3.16 sends no session id at that version, so a server that accepts it and
@@ -208,10 +216,14 @@ when a `Timestamp` cannot hold the instant. It has no `Display`, `Default` or `H
 
 ## Cargo features you may have to turn on
 
-Cargo turns on a feature of a shared dependency when any crate in the build asks for it. gadk no
-longer asks for these, so turn on the ones your own code uses:
+Cargo turns on a feature of a shared dependency when any crate in the build asks for it. With 0.5.x
+your code could use the following without asking for it. Now turn on the features that your own code
+uses:
 
-- chrono's `serde`. Only gadk's A2A features, listed below, still turn it on.
+- chrono's `serde`, and chrono's default features, such as `clock` (for `Utc::now()` and
+  `Local::now()`) and `std`, if your manifest lists chrono with `default-features = false`. Some of
+  the features listed under [Where chrono remains](#where-chrono-remains) still turn these on, but do
+  not rely on it.
 - sqlx's `chrono`, if you use gadk's `database` feature and your own queries use chrono types. gadk
   now turns on sqlx's `time` feature, and with both on, sqlx's `query!` macros prefer `time`. To
   keep chrono there, set `date-time = "chrono"` under `[macros.preferred-crates]` in `sqlx.toml`,
@@ -236,6 +248,9 @@ These gadk features still bring chrono into the build, because libraries they ne
 |---|---|
 | `a2a`, `launcher`, `agentengine`, `agentregistry` | the A2A crates (`a2a-lf` and its companions) |
 | `agentanalytics` | Arrow (`arrow-array`) |
+
+If you use gadk's crates on their own, without the `gadk` crate, these bring chrono in by default:
+`gadk-a2a`, `gadk-agentanalytics`, `gadk-agentregistry`, `gadk-configurable` and `gadk-launcher`.
 
 The message types of the A2A crates keep their chrono fields, so you still need chrono to set or read
 a time in them. gadk's own types in these features use jiff.
