@@ -2256,6 +2256,24 @@ pub(crate) mod tests {
         writer.wait_finalizations().await;
     }
 
+    /// The time in [`rotation_cooldown_error`] is now plus the time left, or now minus the time
+    /// since the cooldown ended.
+    #[test]
+    fn the_cooldown_error_names_the_end_of_the_cooldown() {
+        const AWAY: Duration = Duration::from_secs(60);
+        let now = Instant::now();
+        let ahead = now.checked_add(AWAY).unwrap();
+        let past = now.checked_sub(AWAY).unwrap();
+        for (at, want_secs) in [(ahead, 60), (past, -60)] {
+            let wall = Timestamp::now();
+            let message = rotation_cooldown_error(at).to_string();
+            let (_, text) = message.rsplit_once(' ').unwrap();
+            let away = time_text::parse(text).unwrap().duration_since(wall);
+            let off = (away - SignedDuration::from_secs(want_secs)).abs();
+            assert!(off < SignedDuration::from_secs(20), "{message}: {away:?}");
+        }
+    }
+
     /// The layout of [`rotation_cooldown_error`]'s local time, at a fixed instant and offsets.
     #[test]
     fn the_cooldown_time_is_rfc3339_with_its_offset() {

@@ -81,9 +81,8 @@
   façade depends on it, optionally (feature `agentanalytics`).
 - prompts: `gadk-prompts` depends on exactly `gadk-agent`, `gadk-engine` (the tenth crate that
   may depend on `gadk-engine`) and `gadk-platform` (timestamp text); `gadk-prompts-firestore` on
-  exactly `gadk-prompts`,
-  `gadk-firestore` (the shared Firestore REST client), `gadk-model` and `gadk-platform`;
-  `gadk-prompts-cli` on `gadk-prompts` and, optionally (feature `firestore`),
+  exactly `gadk-prompts`, `gadk-firestore` (the shared Firestore REST client), `gadk-model` and
+  `gadk-platform`; `gadk-prompts-cli` on `gadk-prompts` and, optionally (feature `firestore`),
   `gadk-prompts-firestore`. The façade depends on `gadk-prompts` and `gadk-prompts-firestore`
   optionally (features `prompts`, `prompts-firestore`); nothing depends on `gadk-prompts-cli`
   except `gadk-console` (B2) and `gadk-eval-monitor` (its `experiment` command opens prompt
