@@ -17,7 +17,7 @@
 
 use crate::schema::Schema;
 use crate::serde_util::{go_duration, is_zero};
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -601,11 +601,19 @@ pub struct SearchTypes {
 #[serde(rename_all = "camelCase")]
 pub struct Interval {
     /// Exclusive end of the interval.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub end_time: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        with = "gadk_platform::time_text::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub end_time: Option<Timestamp>,
     /// Inclusive start of the interval.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub start_time: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        with = "gadk_platform::time_text::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub start_time: Option<Timestamp>,
 }
 
 /// GoogleSearch tool type. Tool to support Google Search in Model. Powered by Google.
@@ -733,20 +741,20 @@ pub struct StreamableHTTPTransport {
     /// Read timeout for server-sent events; zero is omitted.
     #[serde(
         default,
-        skip_serializing_if = "TimeDelta::is_zero",
+        skip_serializing_if = "SignedDuration::is_zero",
         with = "go_duration"
     )]
-    pub sse_read_timeout: TimeDelta,
+    pub sse_read_timeout: SignedDuration,
     /// Whether to close the session when the transport closes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminate_on_close: Option<bool>,
     /// Timeout of HTTP requests; zero is omitted.
     #[serde(
         default,
-        skip_serializing_if = "TimeDelta::is_zero",
+        skip_serializing_if = "SignedDuration::is_zero",
         with = "go_duration"
     )]
-    pub timeout: TimeDelta,
+    pub timeout: SignedDuration,
     /// URL of the MCP server endpoint.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub url: String,

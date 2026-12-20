@@ -46,6 +46,7 @@ mod resolve;
 mod scanner;
 mod ser;
 mod sorter;
+mod timestamp;
 mod value;
 mod writer;
 mod yamlh;
@@ -59,6 +60,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub use error::{Error, TypeError};
 pub use inline::{INLINE_FIELD, InlineMap};
 pub use node::{Document, Kind, NodeData, NodeId, Style};
+pub use timestamp::YamlTimestamp;
 pub use value::GoValue;
 
 /// How serde names map to YAML keys (yaml.v3 reads struct tags, which serde types do not carry).

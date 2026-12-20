@@ -1868,8 +1868,8 @@ version = "0.5.61"
 dependencies = [
  "base64 0.23.1",
  "bytes",
- "chrono",
  "gadk-platform",
+ "jiff 1.1.1",
  "pretty_assertions",
  "rstest",
  "serde",
@@ -1881,8 +1881,8 @@ name = "gadk-goyaml"
 version = "0.5.61"
 dependencies = [
  "base64 0.23.1",
- "chrono",
  "gadk-platform",
+ "jiff 1.1.1",
  "serde",
  "serde_json",
 ]

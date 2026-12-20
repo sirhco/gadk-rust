@@ -17,7 +17,7 @@
 
 use crate::serde_util::{base64_bytes, i64_string_opt, is_zero};
 use bytes::Bytes;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -258,14 +258,26 @@ pub struct File {
     )]
     pub size_bytes: Option<i64>,
     /// When the file was created.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub create_time: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        with = "gadk_platform::time_text::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub create_time: Option<Timestamp>,
     /// When the file is deleted, for files with an expiration.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expiration_time: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        with = "gadk_platform::time_text::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expiration_time: Option<Timestamp>,
     /// When the file was last updated.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub update_time: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        with = "gadk_platform::time_text::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub update_time: Option<Timestamp>,
     /// SHA-256 hash of the uploaded bytes (base64-encoded).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub sha256_hash: String,

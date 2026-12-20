@@ -20,9 +20,10 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use chrono::{DateTime, FixedOffset, NaiveDate, TimeZone};
+use jiff::{civil, tz::Offset};
 
 use crate::error::{Error, failf};
+use crate::timestamp::YamlTimestamp;
 use crate::value::GoValue;
 
 /// The class of a scalar's first byte —
@@ -379,7 +380,7 @@ const ALLOWED_TIMESTAMP_FORMATS: [&[Chunk]; 4] = [
 ];
 
 /// `Some` for the allowed timestamp layouts (no zone = UTC).
-pub(crate) fn parse_timestamp(s: &str) -> Option<DateTime<FixedOffset>> {
+pub(crate) fn parse_timestamp(s: &str) -> Option<YamlTimestamp> {
     // TODO write code to check all the formats supported by
     // http://yaml.org/type/timestamp.html instead of using the layout list.
 
@@ -839,7 +840,7 @@ fn parse_nanoseconds(value: &[u8], nbytes: usize) -> Option<u32> {
 }
 
 /// Parses `value` by a layout given as its chunks; `None` on any error.
-fn time_parse(layout: &[Chunk], value: &str) -> Option<DateTime<FixedOffset>> {
+fn time_parse(layout: &[Chunk], value: &str) -> Option<YamlTimestamp> {
     let mut value = value.as_bytes();
     let (mut year, mut month, mut day) = (0i32, 0u32, 0u32);
     let (mut hour, mut min, mut sec, mut nsec) = (0u32, 0u32, 0u32, 0u32);
@@ -966,12 +967,28 @@ fn time_parse(layout: &[Chunk], value: &str) -> Option<DateTime<FixedOffset>> {
     }
 
     // Validate the day of the month (and build the date).
-    let date = NaiveDate::from_ymd_opt(year, month, day)?;
-    let datetime = date.and_hms_nano_opt(hour, min, sec, nsec)?;
-    // yaml.v3 accepts zone offsets up to 24:60 (25h); chrono's `FixedOffset` must be under
-    // 24h, so such a timestamp does not resolve here.
-    let offset = FixedOffset::east_opt(zone_offset.unwrap_or(0))?;
-    offset.from_local_datetime(&datetime).single()
+    let date = civil::Date::new(
+        i16::try_from(year).ok()?,
+        i8::try_from(month).ok()?,
+        i8::try_from(day).ok()?,
+    )
+    .ok()?;
+    let time = civil::Time::new(
+        i8::try_from(hour).ok()?,
+        i8::try_from(min).ok()?,
+        i8::try_from(sec).ok()?,
+        i32::try_from(nsec).ok()?,
+    )
+    .ok()?;
+    // yaml.v3 accepts zone offsets up to 24:60 (25h); offsets of 24h or more do not resolve here.
+    let offset = zone_offset.unwrap_or(0);
+    if offset.abs() >= 86_400 {
+        return None;
+    }
+    Some(YamlTimestamp::new(
+        date.to_datetime(time),
+        Offset::from_seconds(offset).ok()?,
+    ))
 }
 
 #[cfg(test)]
@@ -990,7 +1007,7 @@ mod tests {
             GoValue::Float(f) if f.is_nan() => "float NaN".to_string(),
             GoValue::Float(f) => format!("float {:016x}", f.to_bits()),
             GoValue::String(s) => format!("str {s}"),
-            GoValue::Timestamp(t) => format!("ts {}", gadk_platform::go_format_rfc3339_nano(t)),
+            GoValue::Timestamp(t) => format!("ts {}", t.to_rfc3339_nano()),
             other => panic!("resolve never yields {other:?}"),
         }
     }
@@ -1419,7 +1436,7 @@ mod tests {
                 Ok(("!!timestamp", "ts 2001-12-14T23:59:59+05:00")),
             ),
             // Divergence (ledger 6c-1): Go "ts 2001-12-14T23:59:59-24:00" (a zone offset of
-            // 24h or more, which chrono cannot represent).
+            // 24h or more, which do not resolve).
             (
                 "",
                 "2001-12-14T23:59:59-24:00",
@@ -1436,14 +1453,14 @@ mod tests {
                 Ok(("!!str", "str 2001-12-14T23:59:59+05:61")),
             ),
             // Divergence (ledger 6c-1): Go "ts 2001-12-14T23:59:59+24:00" (a zone offset of
-            // 24h or more, which chrono cannot represent).
+            // 24h or more, which do not resolve).
             (
                 "",
                 "2001-12-14T23:59:59+24:00",
                 Ok(("!!str", "str 2001-12-14T23:59:59+24:00")),
             ),
             // Divergence (ledger 6c-1): Go "ts 2001-12-14T23:59:59+25:00" (a zone offset of
-            // 24h or more, which chrono cannot represent).
+            // 24h or more, which do not resolve).
             (
                 "",
                 "2001-12-14T23:59:59+24:60",
@@ -2383,17 +2400,18 @@ mod tests {
 
     #[test]
     fn parse_timestamp_offsets_and_fractions() {
+        use gadk_platform::time_unix;
         let t = parse_timestamp("2001-12-14t21:59:43.10-05:00").unwrap();
-        assert_eq!(t.offset().local_minus_utc(), -5 * 3600);
-        assert_eq!(t.timestamp(), 1_008_385_183);
-        assert_eq!(t.timestamp_subsec_nanos(), 100_000_000);
+        assert_eq!(t.offset().seconds(), -5 * 3600);
+        assert_eq!(time_unix::secs(t.to_timestamp().unwrap()), 1_008_385_183);
+        assert_eq!(t.datetime().subsec_nanosecond(), 100_000_000);
         // No zone: UTC.
         let t = parse_timestamp("2015-02-24 18:19:39").unwrap();
-        assert_eq!(t.offset().local_minus_utc(), 0);
-        assert_eq!(t.timestamp(), 1_424_801_979);
+        assert_eq!(t.offset().seconds(), 0);
+        assert_eq!(time_unix::secs(t.to_timestamp().unwrap()), 1_424_801_979);
         // A comma is a fraction separator too; digits past the ninth are dropped.
         let t = parse_timestamp("2015-2-3T3:4:5,1234567899Z").unwrap();
-        assert_eq!(t.timestamp_subsec_nanos(), 123_456_789);
+        assert_eq!(t.datetime().subsec_nanosecond(), 123_456_789);
         // Runs of spaces match the layout's single space.
         assert!(parse_timestamp("2015-02-24   18:19:39").is_some());
         assert!(parse_timestamp("2015-02-24").is_some());

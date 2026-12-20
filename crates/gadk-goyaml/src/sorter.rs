@@ -1217,12 +1217,11 @@ mod tests {
 
     #[test]
     fn sort_key_kinds_and_go_values() {
-        use chrono::DateTime;
         assert_eq!(int(1).kind(), ReflectKind::Int);
         assert_eq!(SortKey::Bool(true).kind(), ReflectKind::Bool);
         assert_eq!(string("x").kind(), ReflectKind::String);
         assert_eq!(SortKey::Other(ReflectKind::Map).kind(), ReflectKind::Map);
-        let ts = DateTime::parse_from_rfc3339("2001-12-14T21:59:43Z").unwrap();
+        let ts = crate::timestamp::timestamp("2001-12-14T21:59:43Z");
         let cases = [
             (GoValue::Null, SortKey::Other(ReflectKind::Interface)),
             (GoValue::Bool(true), SortKey::Bool(true)),

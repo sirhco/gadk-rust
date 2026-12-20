@@ -21,7 +21,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 
-use chrono::{DateTime, FixedOffset};
 use serde::de::value::StringDeserializer;
 use serde::de::{
     self, Deserialize, DeserializeSeed, Deserializer, IntoDeserializer, MapAccess, SeqAccess,
@@ -35,6 +34,7 @@ use crate::de::{
 use crate::error::{Error, failf};
 use crate::node::{Document, Kind, NodeId};
 use crate::resolve::NULL_TAG;
+use crate::timestamp::YamlTimestamp;
 
 /// The serde newtype-struct name [`GoValue`]'s `Deserialize` impl asks for: gadk-goyaml's
 /// deserializer answers it with the exact value decoded by yaml.v3's rules, handed over through a
@@ -61,8 +61,8 @@ pub enum GoValue {
     /// A string that is not valid UTF-8 (only from `!!binary`).
     // yaml.v3 yields a string here; a Rust `String` must be UTF-8, hence a separate variant.
     Bytes(Vec<u8>),
-    /// timestamp (an instant with nanoseconds and its offset).
-    Timestamp(DateTime<FixedOffset>),
+    /// timestamp (a date and time with nanoseconds and its offset).
+    Timestamp(YamlTimestamp),
     /// `[]interface{}`.
     Seq(Vec<GoValue>),
     /// `map[string]interface{}` (every key a string), in document order (encode sorts).
@@ -374,7 +374,7 @@ fn write_key_text(out: &mut String, v: &GoValue) {
         GoValue::Float(f) => out.push_str(&gadk_platform::go_format_float_g(*f, 64)),
         GoValue::String(s) => out.push_str(&gadk_platform::go_quote(s)),
         GoValue::Bytes(b) => out.push_str(&gadk_platform::go_quote_bytes(b)),
-        GoValue::Timestamp(t) => out.push_str(&gadk_platform::go_format_rfc3339_nano(t)),
+        GoValue::Timestamp(t) => out.push_str(&t.to_rfc3339_nano()),
         GoValue::Seq(items) => {
             out.push('[');
             for (i, item) in items.iter().enumerate() {
@@ -455,9 +455,7 @@ impl<'de> Deserializer<'de> for GoValueDeserializer {
             GoValue::Float(f) => visitor.visit_f64(f),
             GoValue::String(s) => visitor.visit_string(s),
             GoValue::Bytes(b) => visitor.visit_byte_buf(b),
-            GoValue::Timestamp(t) => {
-                visitor.visit_string(gadk_platform::go_format_rfc3339_nano(&t))
-            }
+            GoValue::Timestamp(t) => visitor.visit_string(t.to_rfc3339_nano()),
             GoValue::Seq(items) => visitor.visit_seq(GoSeq(items.into_iter())),
             GoValue::Map(entries) => visitor.visit_map(GoMap {
                 entries: entries
@@ -774,7 +772,7 @@ mod tests {
             ),
         ]);
         assert_eq!(key_text(&v), "{\"a\": [255, 1.5], \"b\": null}");
-        let t = DateTime::parse_from_rfc3339("2001-12-14T21:59:43.1Z").unwrap();
+        let t = crate::timestamp::timestamp("2001-12-14T21:59:43.1Z");
         assert_eq!(key_text(&GoValue::Timestamp(t)), "2001-12-14T21:59:43.1Z");
         let any = GoValue::MapAny(vec![
             (GoValue::String("x".into()), GoValue::Int(2)),

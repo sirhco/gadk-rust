@@ -33,7 +33,6 @@
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, FixedOffset};
 use serde::ser::{
     Serialize, SerializeMap, SerializeSeq, SerializeStruct, SerializeStructVariant, SerializeTuple,
     SerializeTupleStruct, SerializeTupleVariant, Serializer,
@@ -45,6 +44,7 @@ use crate::error::{Error, MAX_WALK_DEPTH, walk_depth_exceeded};
 use crate::inline::{INLINE_FIELD, INLINE_MAP_MARKER};
 use crate::node::{DOCUMENT_MARKER, Document, Kind};
 use crate::sorter::{ReflectKind, SortKey, sort_keys};
+use crate::timestamp::YamlTimestamp;
 use crate::value::GoValue;
 
 /// The newtype name a [`GoValue::Timestamp`] serializes through (→ `timev`).
@@ -60,7 +60,7 @@ const FLATTEN_UNSUPPORTED: &str = "serde flatten / maps of unknown length are un
 /// A value handed over through a marker newtype.
 enum Handed {
     Document(Document),
-    Time(DateTime<FixedOffset>),
+    Time(YamlTimestamp),
     GoString(Vec<u8>),
 }
 
@@ -75,7 +75,7 @@ thread_local! {
 /// The payload of a marker newtype.
 enum Handoff<'a> {
     Document(&'a Document),
-    Time(&'a DateTime<FixedOffset>),
+    Time(YamlTimestamp),
     GoString(&'a [u8]),
 }
 
@@ -84,7 +84,7 @@ impl Serialize for Handoff<'_> {
         if ARMED.replace(false) {
             SLOT.set(Some(match self {
                 Handoff::Document(d) => Handed::Document((*d).clone()),
-                Handoff::Time(t) => Handed::Time(**t),
+                Handoff::Time(t) => Handed::Time(*t),
                 Handoff::GoString(b) => Handed::GoString(b.to_vec()),
             }));
             return serializer.serialize_unit();
@@ -92,7 +92,7 @@ impl Serialize for Handoff<'_> {
         // Another serde format.
         match self {
             Handoff::Document(_) => serializer.serialize_unit(),
-            Handoff::Time(t) => serializer.serialize_str(&gadk_platform::go_format_rfc3339_nano(t)),
+            Handoff::Time(t) => serializer.serialize_str(&t.to_rfc3339_nano()),
             Handoff::GoString(b) => serializer.serialize_bytes(b),
         }
     }
@@ -122,7 +122,7 @@ impl Serialize for GoValue {
                 serializer.serialize_newtype_struct(GO_STRING_MARKER, &Handoff::GoString(b))
             }
             GoValue::Timestamp(t) => {
-                serializer.serialize_newtype_struct(TIMESTAMP_MARKER, &Handoff::Time(t))
+                serializer.serialize_newtype_struct(TIMESTAMP_MARKER, &Handoff::Time(*t))
             }
             GoValue::Seq(items) => {
                 let mut seq = serializer.serialize_seq(Some(items.len()))?;
@@ -165,7 +165,7 @@ enum Content {
     /// A string (any bytes) → `stringv`.
     Str(Vec<u8>),
     /// timestamp → `timev`.
-    Time(DateTime<FixedOffset>),
+    Time(YamlTimestamp),
     /// A slice → `slicev`.
     Seq(Vec<Content>),
     /// A map, entries sorted by `keyList` → `mapv`.
@@ -261,7 +261,7 @@ fn marshal(e: &mut Encoder<'_>, c: &Content) -> Result<(), Error> {
         Content::Uint(_, u) => e.uintv("", *u),
         Content::Float(k, f) => e.floatv("", *f, if *k == ReflectKind::Float32 { 32 } else { 64 }),
         Content::Str(s) => e.stringv("", s),
-        Content::Time(t) => e.timev("", t),
+        Content::Time(t) => e.timev("", *t),
         Content::Seq(items) => nested(e, |e| slicev(e, items)),
         Content::Map(entries) | Content::InlineMap(entries) => nested(e, |e| mapv(e, entries)),
         Content::Struct(s) => nested(e, |e| structv(e, s)),
@@ -1126,7 +1126,7 @@ mod tests {
 
     #[test]
     fn timestamps_use_timev() {
-        let t = DateTime::parse_from_rfc3339("2001-12-14T21:59:43.1-05:00").unwrap();
+        let t = crate::timestamp::timestamp("2001-12-14T21:59:43.1-05:00");
         assert_eq!(
             yaml(&GoValue::Timestamp(t)),
             "2001-12-14T21:59:43.1-05:00\n"

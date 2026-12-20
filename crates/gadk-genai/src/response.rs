@@ -19,7 +19,7 @@ use crate::config::{HarmBlockThreshold, HarmCategory};
 use crate::content::Content;
 use crate::serde_util::{base64_bytes, base64_bytes_opt, go_duration, is_zero};
 use bytes::Bytes;
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::de::Error as _;
 use serde::ser::SerializeMap as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -299,10 +299,10 @@ pub struct GroundingChunkMapsRoute {
     /// Estimated travel time of the route.
     #[serde(
         default,
-        skip_serializing_if = "TimeDelta::is_zero",
+        skip_serializing_if = "SignedDuration::is_zero",
         with = "go_duration"
     )]
-    pub duration: TimeDelta,
+    pub duration: SignedDuration,
     /// Route geometry as an encoded polyline.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub encoded_polyline: String,
@@ -816,8 +816,12 @@ pub struct ModelStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_stage: Option<ModelStage>,
     /// When the model is retired.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retirement_time: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        with = "gadk_platform::time_text::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub retirement_time: Option<Timestamp>,
 }
 
 /// Response message for PredictionService.GenerateContent.
@@ -828,8 +832,12 @@ pub struct GenerateContentResponse {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub candidates: Vec<Candidate>,
     /// When the request was made to the server.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub create_time: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        with = "gadk_platform::time_text::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub create_time: Option<Timestamp>,
     /// Model version used to generate the response.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub model_version: String,

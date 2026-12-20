@@ -16,7 +16,7 @@
 //! Serde helpers for the Gemini JSON wire format: zero-value omission (`is_zero`), base64
 //! `bytes`, duration strings such as `"300ms"`, and 64-bit integers encoded as quoted strings.
 use base64::engine::general_purpose::STANDARD;
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 
 /// True when `v` equals its type's default value; used with `skip_serializing_if` to omit
 /// zero-valued fields.
@@ -78,46 +78,47 @@ pub mod base64_bytes_opt {
     }
 }
 
-/// Parses a duration string (`gadk_platform::go_parse_duration`) into a [`TimeDelta`]: a signed
-/// sequence of decimal numbers with optional fraction and a unit suffix (`ns`, `us`/`µs`/`μs`,
-/// `ms`, `s`, `m`, `h`), e.g. `"300ms"`, `"-1.5h"`, `"2h45m"`. `Err` holds the parser's message.
-pub fn parse_go_duration(orig: &str) -> Result<TimeDelta, String> {
-    gadk_platform::go_parse_duration(orig).map(|d| TimeDelta::nanoseconds(d.0))
+/// Parses a duration string (`gadk_platform::go_parse_duration`) into a [`SignedDuration`]: a
+/// signed sequence of decimal numbers with optional fraction and a unit suffix (`ns`,
+/// `us`/`µs`/`μs`, `ms`, `s`, `m`, `h`), e.g. `"300ms"`, `"-1.5h"`, `"2h45m"`. `Err` holds the
+/// parser's message.
+pub fn parse_go_duration(orig: &str) -> Result<SignedDuration, String> {
+    gadk_platform::go_parse_duration(orig).map(|d| SignedDuration::from_nanos(d.0))
 }
 
 /// Formats a duration as whole seconds, e.g. `"3s"`: the value is rounded to a whole number of
 /// seconds, ties to even.
-pub fn format_go_seconds(d: TimeDelta) -> String {
-    let secs = d.num_seconds() as f64 + f64::from(d.subsec_nanos()) / 1e9;
+pub fn format_go_seconds(d: SignedDuration) -> String {
+    let secs = d.as_secs() as f64 + f64::from(d.subsec_nanos()) / 1e9;
     format!("{secs:.0}s")
 }
 
 /// Decodes an optional duration string; `None` and `""` are the zero duration.
-pub(crate) fn decode_duration<E: serde::de::Error>(s: Option<String>) -> Result<TimeDelta, E> {
+pub(crate) fn decode_duration<E: serde::de::Error>(s: Option<String>) -> Result<SignedDuration, E> {
     match s.as_deref() {
-        None | Some("") => Ok(TimeDelta::zero()),
+        None | Some("") => Ok(SignedDuration::ZERO),
         Some(s) => parse_go_duration(s).map_err(E::custom),
     }
 }
 
-/// A [`TimeDelta`] field carried on the wire as a duration string (e.g. the time-left field of
+/// A [`SignedDuration`] field carried on the wire as a duration string (e.g. the time-left field of
 /// a live go-away message): decoded with [`parse_go_duration`] (`""` and `null` are zero),
 /// encoded as whole seconds with [`format_go_seconds`]. Use with
-/// `#[serde(default, skip_serializing_if = "TimeDelta::is_zero", with = "crate::serde_util::go_duration")]`
+/// `#[serde(default, skip_serializing_if = "SignedDuration::is_zero", with = "crate::serde_util::go_duration")]`
 /// so the zero duration is omitted.
 pub mod go_duration {
-    use chrono::TimeDelta;
+    use jiff::SignedDuration;
     use serde::{Deserialize, Deserializer, Serializer};
 
     /// Encodes the duration as whole seconds with [`format_go_seconds`](super::format_go_seconds).
-    pub fn serialize<S: Serializer>(d: &TimeDelta, s: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(d: &SignedDuration, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&super::format_go_seconds(*d))
     }
     /// Decodes a duration string; `null` and `""` are zero.
     ///
     /// # Errors
     /// Fails when the string is not a valid duration.
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<TimeDelta, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<SignedDuration, D::Error> {
         super::decode_duration(Option::<String>::deserialize(d)?)
     }
 }

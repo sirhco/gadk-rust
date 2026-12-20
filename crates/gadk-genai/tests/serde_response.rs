@@ -264,7 +264,10 @@ fn serde_create_time_omitted_when_none_and_roundtrips() {
     let r: GenerateContentResponse =
         serde_json::from_value(json!({"createTime": "2026-11-04T10:20:30.5Z"})).unwrap();
     let t = r.create_time.unwrap();
-    assert_eq!(t.to_rfc3339(), "2026-11-04T10:20:30.500+00:00");
+    assert_eq!(
+        t.strftime("%Y-%m-%dT%H:%M:%S%.3f%:z").to_string(),
+        "2026-11-04T10:20:30.500+00:00"
+    );
     let back: GenerateContentResponse =
         serde_json::from_value(serde_json::to_value(&r).unwrap()).unwrap();
     assert_eq!(back, r);
@@ -276,7 +279,7 @@ fn serde_go_away_time_left_duration() {
     let m: LiveServerMessage =
         serde_json::from_value(json!({"goAway": {"timeLeft": "1.5s"}})).unwrap();
     let ga = m.go_away.clone().unwrap();
-    assert_eq!(ga.time_left, chrono::TimeDelta::milliseconds(1500));
+    assert_eq!(ga.time_left, jiff::SignedDuration::from_millis(1500));
     assert_eq!(
         serde_json::to_value(&m).unwrap(),
         json!({"goAway": {"timeLeft": "2s"}})

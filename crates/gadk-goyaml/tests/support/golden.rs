@@ -22,8 +22,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use chrono::DateTime;
-use gadk_goyaml::{Document, GoValue, Kind, NodeData, NodeId, Style};
+use gadk_goyaml::{Document, GoValue, Kind, NodeData, NodeId, Style, YamlTimestamp};
 use serde::Deserialize;
 use serde::de::Error as _;
 
@@ -33,6 +32,18 @@ pub const PARSE_GOLDEN_COUNT: usize = 625;
 pub const DIFF_GOLDEN_COUNT: usize = 640;
 /// Serde goldens over the eight shapes.
 pub const SERDE_GOLDEN_COUNT: usize = 77;
+
+/// The timestamp of RFC 3339 `text`, read without the YAML decoder, so that decode tests do not
+/// compare the decoder with itself.
+pub fn timestamp(text: &str) -> YamlTimestamp {
+    let p = jiff::fmt::temporal::Pieces::parse(text)
+        .unwrap_or_else(|e| panic!("timestamp {text:?}: {e}"));
+    let time = p.time().unwrap_or_else(|| panic!("{text:?}: no time"));
+    let offset = p
+        .to_numeric_offset()
+        .unwrap_or_else(|| panic!("{text:?}: no offset"));
+    YamlTimestamp::new(p.date().to_datetime(time), offset)
+}
 
 /// `crates/gadk-goyaml/testdata`.
 pub fn testdata_dir() -> PathBuf {
@@ -774,9 +785,7 @@ pub fn value_from_dump(dump: &ValueDump) -> GoValue {
         ValueDump::Float(s) => GoValue::Float(parse_go_float(s)),
         ValueDump::String(s) => GoValue::String(s.clone()),
         ValueDump::Bytes(b) => GoValue::Bytes(b64(b)),
-        ValueDump::Timestamp(s) => GoValue::Timestamp(
-            DateTime::parse_from_rfc3339(s).unwrap_or_else(|e| panic!("timestamp {s:?}: {e}")),
-        ),
+        ValueDump::Timestamp(s) => GoValue::Timestamp(timestamp(s)),
         ValueDump::Seq(items) => GoValue::Seq(items.iter().map(value_from_dump).collect()),
         ValueDump::Map(entries) => GoValue::Map(
             entries
@@ -816,7 +825,7 @@ pub fn value_to_dump(v: &GoValue) -> ValueDump {
         GoValue::Float(f) => ValueDump::Float(gadk_platform::go_format_float_g(*f, 64)),
         GoValue::String(s) => ValueDump::String(s.clone()),
         GoValue::Bytes(b) => ValueDump::Bytes(STANDARD.encode(b)),
-        GoValue::Timestamp(t) => ValueDump::Timestamp(gadk_platform::go_format_rfc3339_nano(t)),
+        GoValue::Timestamp(t) => ValueDump::Timestamp(t.to_rfc3339_nano()),
         GoValue::Seq(items) => ValueDump::Seq(items.iter().map(value_to_dump).collect()),
         GoValue::Map(entries) => {
             let mut out: Vec<(String, ValueDump)> = entries
