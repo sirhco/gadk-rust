@@ -1132,4 +1132,26 @@ mod tests {
             "blank name"
         );
     }
+
+    /// The comments that name a run's time, recorded from gadk 0.5.x. Do not edit the data
+    /// file.
+    #[test]
+    fn started_comments_match_the_recording() {
+        let got = json!(
+            [
+                (1_767_323_045, 123_456_789),
+                (1_767_323_045, 0),
+                (-2, 999_999_500),
+            ]
+            .map(|(secs, nanos)| {
+                let mut r = order_run();
+                r.started_at = DateTime::from_timestamp(secs, nanos).unwrap();
+                let case = run_to_case(&r, &[], &ctx(vec![]), &opts()).unwrap();
+                case.comments[3].clone()
+            })
+        );
+        let recorded: Value =
+            serde_json::from_str(include_str!("testdata/time/export.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

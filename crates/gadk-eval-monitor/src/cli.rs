@@ -7045,4 +7045,56 @@ mod tests {
             }
         }
     }
+
+    /// The report list and the windows `--since` accepts (in seconds, or the error text),
+    /// recorded from gadk 0.5.x. Do not edit the data file.
+    #[tokio::test]
+    async fn times_match_the_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = dir.path().display().to_string();
+        let store = ReportStore::open(&url).unwrap();
+        for (secs, nanos) in [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ] {
+            let t = DateTime::<Utc>::from_timestamp(secs, nanos).unwrap();
+            let r = crate::MonitorReport {
+                spec: "m".into(),
+                generated_at: t,
+                window: crate::report::Window { from: t, to: t },
+                source: "s".into(),
+                runs: vec![],
+            };
+            store.put(&r).await.unwrap();
+        }
+        let mut list = Vec::new();
+        report(&url, None, None, &mut list).await.unwrap();
+        let since: serde_json::Value = [
+            "1h",
+            "90d",
+            "2160h",
+            "91d",
+            "0h",
+            "2m",
+            "-1h",
+            "x",
+            "9223372036854775807h",
+            "9223372036854775807d",
+        ]
+        .into_iter()
+        .map(|s| match parse_since(s) {
+            Ok(d) => (s, d.num_seconds().into()),
+            Err(e) => (s, serde_json::Value::from(e)),
+        })
+        .collect();
+
+        let got = serde_json::json!({
+            "reports": String::from_utf8(list).unwrap(),
+            "parse_since": since,
+        });
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("testdata/time/cli.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

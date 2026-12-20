@@ -889,4 +889,23 @@ mod tests {
         );
         assert_eq!(TOOL_RESULT_NOTE, "TOOL_COMPLETED ");
     }
+
+    /// Notes that name a row's time, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn note_times_match_the_recording() {
+        let rows = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ]
+        .map(|(secs, nanos)| EventRow {
+            timestamp: DateTime::from_timestamp(secs, nanos).unwrap(),
+            ..row(0, "USER_MESSAGE_RECEIVED", Value::Null)
+        });
+
+        let got = json!(build_run(header(), &rows).notes);
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/mapping.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

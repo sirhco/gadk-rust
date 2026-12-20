@@ -302,4 +302,28 @@ mod tests {
             )
         );
     }
+
+    /// The summary and JSON of a report, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn report_times_match_the_recording() {
+        let at = |secs, nanos| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap();
+        let mut graded = scored("inv", 0, &[("contains", Outcome::Fail, "r")]);
+        graded.run.started_at = at(1_767_323_045, 0);
+        let r = MonitorReport {
+            generated_at: at(1_767_323_045, 123_456_789),
+            window: Window {
+                from: at(-2, 999_999_500),
+                to: at(1_767_323_045, 123_456_789),
+            },
+            ..report(vec![graded])
+        };
+        let text = serde_json::to_string(&r).unwrap();
+        let read: MonitorReport = serde_json::from_str(&text).unwrap();
+        assert_eq!(read, r);
+
+        let got = serde_json::json!({ "summary": r.summary(), "json": text });
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("testdata/time/report.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

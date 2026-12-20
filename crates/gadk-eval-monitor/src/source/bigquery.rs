@@ -1204,4 +1204,49 @@ mod tests {
             .with_max_bytes_billed(5000);
         assert!(billed.list(&q).await.unwrap().is_empty());
     }
+
+    /// Query parameters written, and cells read as Unix nanoseconds or the error text, recorded
+    /// from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn timestamps_match_the_recording() {
+        let written = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ]
+        .map(|(secs, nanos)| {
+            timestamp_param(
+                "from",
+                DateTime::<Utc>::from_timestamp(secs, nanos).unwrap(),
+            )
+        });
+        let read: Map<String, Value> = [
+            "1767323045123456",
+            "1767323045000000",
+            "-1000001",
+            "1.767323045123456E9",
+            "-1.0000005",
+            "9223372036854775807",
+            "-9223372036854775808",
+            "1e300",
+            "NaN",
+            "",
+            "x",
+        ]
+        .into_iter()
+        .map(|cell| {
+            let row = Map::from_iter([("at".to_owned(), Value::from(cell))]);
+            let got = match cell_timestamp(&row, "at") {
+                Ok(t) => t.timestamp_nanos_opt().into(),
+                Err(e) => Value::from(e.to_string()),
+            };
+            (cell.to_owned(), got)
+        })
+        .collect();
+
+        let got = json!({ "written": written, "read": read });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/bigquery.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

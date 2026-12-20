@@ -473,4 +473,23 @@ mod tests {
         let http = replay(dir.path(), &[]);
         assert!(source(http).list(&query(None, 0)).await.unwrap().is_empty());
     }
+
+    /// The list request of a query window, recorded from gadk 0.5.x. Do not edit the data file.
+    #[tokio::test]
+    async fn list_requests_match_the_recording() {
+        let time = |secs, nanos| chrono::DateTime::from_timestamp(secs, nanos).unwrap();
+        let http = gadk_model::rest::test_util::ScriptedClient::json("{}");
+        let q = TranscriptQuery {
+            from: time(-2, 999_999_500),
+            to: time(1_767_323_045, 123_456_789),
+            agent: None,
+            limit: 1,
+        };
+        source(http.clone()).list(&q).await.unwrap();
+
+        let got = json!({ "url": http.last_request().url });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/cloud_trace.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

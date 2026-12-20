@@ -1003,4 +1003,17 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.to_string(), "judge: batch: HTTP 400: model not found");
     }
+
+    /// Run ids, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn run_ids_match_the_recording() {
+        let got = json!({
+            "1767323045.123456789": run_id(UNIX_EPOCH + Duration::new(1_767_323_045, 123_456_789)),
+            "1767323045": run_id(UNIX_EPOCH + Duration::from_secs(1_767_323_045)),
+            "-1.0000005": run_id(UNIX_EPOCH - Duration::from_nanos(1_000_000_500)),
+        });
+        let recorded: Value =
+            serde_json::from_str(include_str!("testdata/time/batch_vertex.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

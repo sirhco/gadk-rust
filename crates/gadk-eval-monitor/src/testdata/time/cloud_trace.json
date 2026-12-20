@@ -1,0 +1,3 @@
+{
+  "url": "https://cloudtrace.googleapis.com/v1/projects/proj/traces?view=COMPLETE&orderBy=start%20desc&pageSize=100&startTime=1969-12-31T23%3A59%3A58.999999500Z&endTime=2026-01-02T03%3A04%3A05.123456789Z&filter=span%3A%22invoke_agent%22"
+}

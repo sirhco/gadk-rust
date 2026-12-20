@@ -1024,4 +1024,24 @@ mod tests {
         writer(client.clone()).write("my-proj", &[]).await.unwrap();
         assert_eq!(client.hits(), 0);
     }
+
+    /// Point intervals, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn end_times_match_the_recording() {
+        let got = json!(
+            [
+                (1_767_323_045, 123_456_789),
+                (1_767_323_045, 0),
+                (-2, 999_999_500),
+            ]
+            .map(|(secs, nanos)| {
+                let time = DateTime::from_timestamp(secs, nanos).unwrap();
+                let point = MetricPoint::new("m", labels(&[]), MetricValue::Int(1), time);
+                time_series("p", &point)["points"][0]["interval"].clone()
+            })
+        );
+        let recorded: Value =
+            serde_json::from_str(include_str!("testdata/time/metrics.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

@@ -1279,4 +1279,34 @@ cases:
         );
         assert!(paired.find("pairwise vs v1:").unwrap() < paired.find("judge models:").unwrap());
     }
+
+    /// The JSON of a report, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn report_times_match_the_recording() {
+        let got = serde_json::json!(
+            [
+                (1_767_323_045, 123_456_789),
+                (1_767_323_045, 0),
+                (-2, 999_999_500),
+            ]
+            .map(|(secs, nanos)| {
+                let r = ExperimentReport {
+                    generated_at: DateTime::from_timestamp(secs, nanos).unwrap(),
+                    variants: Vec::new(),
+                    report: EvalReport {
+                        set: "s".into(),
+                        variants: Vec::new(),
+                    },
+                    metrics: Vec::new(),
+                    ..report()
+                };
+                let text = serde_json::to_string(&r).unwrap();
+                assert_eq!(serde_json::from_str::<ExperimentReport>(&text).unwrap(), r);
+                text
+            })
+        );
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("testdata/time/experiment.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

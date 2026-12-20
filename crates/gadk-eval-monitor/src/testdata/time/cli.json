@@ -1,0 +1,15 @@
+{
+  "parse_since": {
+    "-1h": "expected <n>h or <n>d from 1h to 90d, got \"-1h\"",
+    "0h": "expected <n>h or <n>d from 1h to 90d, got \"0h\"",
+    "1h": 3600,
+    "2160h": 7776000,
+    "2m": "expected <n>h or <n>d from 1h to 90d, got \"2m\"",
+    "90d": 7776000,
+    "91d": "expected <n>h or <n>d from 1h to 90d, got \"91d\"",
+    "9223372036854775807d": "expected <n>h or <n>d from 1h to 90d, got \"9223372036854775807d\"",
+    "9223372036854775807h": "expected <n>h or <n>d from 1h to 90d, got \"9223372036854775807h\"",
+    "x": "expected <n>h or <n>d from 1h to 90d, got \"x\""
+  },
+  "reports": "NAME                                             SPEC                     GENERATED             RUNS PASS RATE ERRORS\nm-20260102T030405Z-2.json                        m                        2026-01-02T03:04:05Z     0       n/a      0\nm-20260102T030405Z.json                          m                        2026-01-02T03:04:05Z     0       n/a      0\nm-19691231T235958Z.json                          m                        1969-12-31T23:59:58Z     0       n/a      0\n"
+}

@@ -1165,4 +1165,65 @@ mod tests {
             None
         );
     }
+
+    /// Report names, name keys and [`ReportMeta`] JSON, recorded from gadk 0.5.x. Do not edit
+    /// the data file.
+    #[tokio::test]
+    async fn names_and_metadata_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ]
+        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let store = ReportStore::open(&dir.path().display().to_string()).unwrap();
+
+        let mut names = Vec::new();
+        for t in times {
+            let monitor = MonitorReport {
+                generated_at: t,
+                ..report("m", 0, true)
+            };
+            let experiment = ExperimentReport {
+                generated_at: t,
+                ..experiment("e", 0)
+            };
+            let mut guard = guard("g", 0);
+            guard.generated_at = t;
+            names.push([
+                store.put(&monitor).await.unwrap(),
+                store.put_experiment(&experiment).await.unwrap(),
+                store.put_guard(&guard).await.unwrap(),
+            ]);
+        }
+        let meta: Vec<String> = store
+            .list(10)
+            .await
+            .unwrap()
+            .iter()
+            .map(|m| serde_json::to_string(m).unwrap())
+            .collect();
+        let keys: serde_json::Value = [
+            "a-20260102T030405Z.json",
+            "a-b_1-20260102T030405Z-12.json",
+            "a-20240229T000000Z.json",
+            "a-20260229T000000Z.json",
+            "a-20261301T000000Z.json",
+            "a-20260100T000000Z.json",
+            "a-20260102T240000Z.json",
+            "a-20260102T036000Z.json",
+            "a-20260102T030461Z.json",
+            "a-00000101T000000Z.json",
+            "a-19691231T235958Z.json",
+        ]
+        .into_iter()
+        .map(|name| (name, serde_json::json!(name_key(name))))
+        .collect();
+
+        let got = serde_json::json!({ "names": names, "meta": meta, "name_key": keys });
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../testdata/time/store.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }
