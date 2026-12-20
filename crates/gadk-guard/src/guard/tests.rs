@@ -315,10 +315,50 @@ async fn a_window_longer_than_the_time_before_now_starts_at_the_minimum() {
                 to: now,
             };
             assert_eq!(report.window, want, "{extra} {window:?}");
-            assert!(!report.summary().is_empty());
+            let queries = source.queries.lock().unwrap().clone();
+            assert_eq!(queries.len(), if extra.is_empty() { 1 } else { 2 });
+            for q in &queries {
+                let (from, to) = (q.from, q.to);
+                assert_eq!(Window { from, to }, want, "{extra} {window:?}");
+            }
+            let summary = report.summary();
+            let header = summary.lines().next().unwrap();
+            let span = match extra {
+                "" => format!(
+                    "(10%), window {}",
+                    duration_text(now.duration_since(want.from))
+                ),
+                _ => format!(
+                    "(10%), since -9999-01-02 01:59 UTC ({}), lookback {}",
+                    age_text(now.duration_since(want.from)),
+                    duration_text(window)
+                ),
+            };
+            assert!(header.ends_with(&span), "{header}");
             let back = GuardReport::from_json(&report.to_json().unwrap()).unwrap();
             assert_eq!(back.window, want, "{extra} {window:?}");
         }
+    }
+}
+
+/// A very negative window, which only code can set, is after `now`, not before it.
+#[tokio::test]
+async fn a_very_negative_window_starts_at_the_maximum() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_in(dir.path(), Some(10)).await;
+    for (extra, start, from) in [
+        ("", None, Timestamp::MAX),
+        (SEQUENTIAL, None, Timestamp::MAX),
+        (SEQUENTIAL, Some(at(NOW - 60)), at(NOW)),
+    ] {
+        let mut spec = spec(extra, ERROR_RATE);
+        spec.window = SignedDuration::from_secs(i64::MIN / 1_000);
+        let mut source = FakeGuard::new(plenty());
+        source.start = start;
+        let report = dry(&spec, &store, &source).await;
+        let want = Window { from, to: at(NOW) };
+        assert_eq!(report.window, want, "{extra} {start:?}");
+        assert_eq!(source.queries.lock().unwrap().last().unwrap().from, from);
     }
 }
 

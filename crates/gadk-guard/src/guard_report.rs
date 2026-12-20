@@ -337,7 +337,8 @@ pub struct GuardStats {
     /// The interval checks the error budget is split across.
     pub interval_checks: u32,
     /// The spec's `window`: with `sequential`, how far back the rollout's first call was
-    /// looked for. Stored in JSON as whole seconds.
+    /// looked for. Stored in JSON as whole seconds; a report whose lookback is longer than
+    /// `i64::MAX` milliseconds, which no spec text can give, is written but not read back.
     #[serde(with = "lookback_seconds")]
     pub lookback: SignedDuration,
 }

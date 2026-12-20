@@ -182,8 +182,9 @@ impl Guard {
         };
         let (rule, stats) = z_rule(spec);
         let now = self.now.unwrap_or_else(Timestamp::now);
-        // A window longer than the time before `now` starts at the earliest time there is.
-        let lookback = now.checked_sub(spec.window).unwrap_or(Timestamp::MIN);
+        // A window longer than the time before `now` starts at the earliest time there is, and a
+        // very negative one at the latest. (The error is for calendar spans only.)
+        let lookback = now.saturating_sub(spec.window).unwrap_or(Timestamp::MIN);
         let from = if spec.sequential {
             let probe = GuardQuery::new(
                 spec.prompt.clone(),
@@ -196,7 +197,8 @@ impl Guard {
             source
                 .rollout_start(&probe)
                 .await?
-                .map(|t| t.clamp(lookback, now))
+                // Not `clamp`, which panics when a negative window puts `lookback` after `now`.
+                .map(|t| t.max(lookback).min(now))
                 .unwrap_or(lookback)
         } else {
             lookback
