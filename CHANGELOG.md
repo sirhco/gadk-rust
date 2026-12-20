@@ -7,6 +7,11 @@ the public API.
 
 ## [Unreleased]
 
+### Security
+
+- Minimum `serde_json` is now 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659)
+  and minimum `url` 2.5.9 (RUSTSEC-2026-0592).
+
 ## [0.5.60] - 2026-12-11
 
 ### Added
