@@ -34,10 +34,12 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use chrono::{Local, SecondsFormat};
 use clap::{ArgMatches, Command};
-use gadk_platform::{GoDuration, go_path_clean, go_path_join, go_quote};
+use gadk_platform::{
+    GoDuration, go_format_rfc3339_nano_offset, go_path_clean, go_path_join, go_quote, time_unix,
+};
 use gadk_vertexai::reasoning_engine::{ReasoningEngineClient, ReasoningEngineOptions};
+use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 
 use crate::Env;
@@ -317,6 +319,12 @@ fn relative_to(path: &Path, root: &Path) -> Option<PathBuf> {
     path.strip_prefix(root).ok().map(Path::to_path_buf)
 }
 
+/// `now` in `zone` as RFC 3339 in whole seconds, with `Z` at offset zero.
+fn local_time_text(now: Timestamp, zone: TimeZone) -> String {
+    let seconds = time_unix::from_unix(time_unix::secs(now), 0).unwrap_or(now);
+    go_format_rfc3339_nano_offset(seconds, zone.to_offset(now))
+}
+
 /// A `google.protobuf.Duration` in its JSON form: seconds with 0, 3, 6 or 9 fractional digits and
 /// an `s` suffix (`86400s`, `1.500s`, `-0.000000001s`).
 fn protojson_duration(d: GoDuration) -> String {
@@ -425,11 +433,7 @@ impl AgentEngineFlags {
                     go_path_join(&[self.build.temp_dir.as_str(), "Dockerfile"]);
                 self.build.archive_path = go_path_join(&[self.build.temp_dir.as_str(), "archive.tgz"]);
 
-                let date_time = env
-                    .time
-                    .now()
-                    .with_timezone(&Local)
-                    .to_rfc3339_opts(SecondsFormat::Secs, true);
+                let date_time = local_time_text(env.time.now(), TimeZone::system());
                 self.agent_engine.display_name = self.agent_engine.name.clone();
                 if self.agent_engine.display_name.is_empty() {
                     self.agent_engine.display_name = format!("ADK Agent: {date_time}");

@@ -82,8 +82,8 @@
 - prompts: `gadk-prompts` depends on exactly `gadk-agent`, `gadk-engine` (the tenth crate that
   may depend on `gadk-engine`) and `gadk-platform` (timestamp text); `gadk-prompts-firestore` on
   exactly `gadk-prompts`, `gadk-firestore` (the shared Firestore REST client), `gadk-model` and
-  `gadk-platform`; `gadk-prompts-cli` on `gadk-prompts` and, optionally (feature `firestore`),
-  `gadk-prompts-firestore`. The façade depends on `gadk-prompts` and `gadk-prompts-firestore`
+  `gadk-platform`; `gadk-prompts-cli` on `gadk-platform`, `gadk-prompts` and, optionally
+  (feature `firestore`), `gadk-prompts-firestore`. The façade depends on `gadk-prompts` and `gadk-prompts-firestore`
   optionally (features `prompts`, `prompts-firestore`); nothing depends on `gadk-prompts-cli`
   except `gadk-console` (B2) and `gadk-eval-monitor` (its `experiment` command opens prompt
   stores), and nothing depends on `gadk-console`.
@@ -100,8 +100,8 @@
   depends on it.
 - guard: `gadk-guard` (rollout guards: specs, checks, verdicts, the `GuardSource` trait, price
   tables, and the spec types and run scoring shared with the eval monitors) depends on exactly
-  `gadk-eval`, `gadk-model` and `gadk-prompts`; `gadk-eval-monitor` depends on it (it re-exports
-  the guard at its old paths), and the façade depends on it optionally (feature `guard`).
+  `gadk-eval`, `gadk-model`, `gadk-platform` (timestamp text) and `gadk-prompts`;
+  `gadk-eval-monitor` depends on it (it re-exports the guard at its old paths), and the façade depends on it optionally (feature `guard`).
 - eval-monitor: `gadk-eval-monitor` (production eval monitors, experiments and the `gadk-eval`
   binary) depends on exactly `gadk-agent` (the agent type of `run_experiment`'s build closure),
   `gadk-cloudtrace` (the Cloud Trace transcript source), `gadk-decide` (the sampling backend of
@@ -189,7 +189,7 @@ ALLOWED = {
     "gadk-prompts": {"gadk-agent", "gadk-engine", "gadk-platform"},
     "gadk-firestore": {"gadk-model", "gadk-platform"},
     "gadk-prompts-firestore": {"gadk-prompts", "gadk-firestore", "gadk-model", "gadk-platform"},
-    "gadk-prompts-cli": {"gadk-prompts", "gadk-prompts-firestore"},
+    "gadk-prompts-cli": {"gadk-platform", "gadk-prompts", "gadk-prompts-firestore"},
     "gadk-cloudtrace": {"gadk-model", "gadk-platform"},
     "gadk-bigquery": {"gadk-agent", "gadk-engine", "gadk-model", "gadk-platform", "gadk-session"},
     "gadk-memory-bigquery": {"gadk-memory", "gadk-session", "gadk-genai", "gadk-bigquery",
@@ -201,7 +201,7 @@ ALLOWED = {
                      "gadk-eval", "gadk-eval-monitor", "gadk-bigquery", "gadk-analytics"},
     "gadk-eval": {"gadk-agent", "gadk-decide", "gadk-engine", "gadk-genai", "gadk-model",
                   "gadk-platform", "gadk-prompts", "gadk-session"},
-    "gadk-guard": {"gadk-eval", "gadk-model", "gadk-prompts"},
+    "gadk-guard": {"gadk-eval", "gadk-model", "gadk-platform", "gadk-prompts"},
     "gadk-eval-monitor": {"gadk-agent", "gadk-cloudtrace", "gadk-decide", "gadk-engine",
                           "gadk-eval", "gadk-gemini", "gadk-guard", "gadk-model",
                           "gadk-platform", "gadk-prompts", "gadk-prompts-cli"},

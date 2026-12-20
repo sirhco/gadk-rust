@@ -513,6 +513,8 @@ mod tests {
     use std::sync::Arc;
 
     use gadk_genai::{FunctionCall, FunctionDeclaration, Part, Schema, Tool};
+    use gadk_goyaml::YamlTimestamp;
+    use jiff::{civil, tz::Offset};
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -948,8 +950,8 @@ mod tests {
     /// `time.Time` compares with `Equal` (same instant, any offset); NaN never equals itself.
     #[test]
     fn go_value_eq_semantics() {
-        let t1 = chrono::DateTime::parse_from_rfc3339("2024-01-02T03:04:05Z").unwrap();
-        let t2 = chrono::DateTime::parse_from_rfc3339("2024-01-02T05:04:05+02:00").unwrap();
+        let t1 = YamlTimestamp::new(civil::date(2024, 1, 2).at(3, 4, 5, 0), Offset::UTC);
+        let t2 = YamlTimestamp::new(civil::date(2024, 1, 2).at(5, 4, 5, 0), Offset::constant(2));
         assert!(go_value_eq(
             &GoValue::Timestamp(t1),
             &GoValue::Timestamp(t2)

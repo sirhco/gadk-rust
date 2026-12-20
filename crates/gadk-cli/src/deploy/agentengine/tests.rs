@@ -27,14 +27,15 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use chrono::{Local, SecondsFormat};
 use flate2::read::GzDecoder;
 use gadk_model::rest::test_util::{FakeResponse, FakeServer, ScriptedClient};
 use gadk_platform::GoDuration;
+use jiff::tz::Offset;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::stage::local_stamp;
 use crate::testutil::{
     Canned, RecordingRunner, TestEnv, cargo_metadata_json, cargo_metadata_runner, default_now,
     write_cargo_workspace,
@@ -145,9 +146,7 @@ fn printed_temp_dir(out: &str) -> String {
 
 /// Go `time.Now().Format(time.RFC3339)` of the fixed clock, in local time.
 pub(crate) fn local_rfc3339() -> String {
-    default_now()
-        .with_timezone(&Local)
-        .to_rfc3339_opts(SecondsFormat::Secs, true)
+    local_time_text(default_now(), TimeZone::system())
 }
 
 /// A done operation whose response is the engine `ENGINE` named `my-agent`.
@@ -362,10 +361,10 @@ async fn compute_flags_sets_the_derived_fields() {
     f.compute_flags(&t.env).await.unwrap();
 
     let tmp = f.build.temp_dir.clone();
-    let stamp = default_now()
-        .with_timezone(&Local)
-        .format("agentEngine_%Y%m%d_%H%M%S__")
-        .to_string();
+    let stamp = format!(
+        "agentEngine_{}",
+        local_stamp(default_now(), TimeZone::system())
+    );
     assert!(
         tmp.starts_with(&format!("{}/{stamp}", temp.display())),
         "{tmp}"
@@ -1028,11 +1027,10 @@ async fn operation_wait_is_bounded_by_45_minutes() {
 /// The layout of the local time in a default display name, at a fixed instant and offsets.
 #[test]
 fn the_display_name_time_is_rfc3339_in_seconds() {
-    let t = chrono::DateTime::from_timestamp(1_767_323_045, 999_999_999).unwrap();
+    let t = time_unix::from_unix(1_767_323_045, 999_999_999).unwrap();
     let text = |offset_secs| {
-        let offset = chrono::FixedOffset::east_opt(offset_secs).unwrap();
-        t.with_timezone(&offset)
-            .to_rfc3339_opts(SecondsFormat::Secs, true)
+        let zone = Offset::from_seconds(offset_secs).unwrap().to_time_zone();
+        local_time_text(t, zone)
     };
     assert_eq!(text(19_800), "2026-01-02T08:34:05+05:30");
     assert_eq!(text(-12_600), "2026-01-01T23:34:05-03:30");

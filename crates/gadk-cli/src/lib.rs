@@ -43,11 +43,11 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use chrono::Utc;
 use gadk_platform::TimeProvider;
 use gadk_platform::env::{EnvProvider, ProcessEnv};
 use gadk_platform::{go_path_clean, go_path_join};
 use gadk_vertexai::reasoning_engine::ReasoningEngineOptions;
+use jiff::Timestamp;
 
 use crate::runner::{Cmd, CommandRunner, TokioRunner};
 
@@ -149,7 +149,7 @@ impl Env {
             SharedWriter::new(io::stderr()),
             std::env::current_dir().unwrap_or_default(),
             Arc::new(ProcessEnv),
-            Arc::new(Utc::now),
+            Arc::new(Timestamp::now),
         )
     }
 

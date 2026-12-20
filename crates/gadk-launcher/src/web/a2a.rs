@@ -665,7 +665,7 @@ mod tests {
             normalize_at(&mut got, &want, path, is_uuid);
         }
         normalize_at(&mut got, &want, "/result/task/status/timestamp", |t| {
-            chrono::DateTime::parse_from_rfc3339(t).is_ok()
+            gadk_platform::time_text::parse(t).is_ok()
         });
         assert_eq!(got, want);
         assert!(

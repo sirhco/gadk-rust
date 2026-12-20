@@ -23,7 +23,7 @@
 //! `gadk_eval_monitor::BigQueryGuardSource` reads them from the agent-analytics
 //! table; tests use a fake.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::error::MonitorError;
 use crate::guard_spec::FeedbackSource;
@@ -44,9 +44,9 @@ pub struct GuardQuery {
     /// The rollout version.
     pub rollout: u32,
     /// The window start (inclusive).
-    pub from: DateTime<Utc>,
+    pub from: Timestamp,
     /// The window end (exclusive).
-    pub to: DateTime<Utc>,
+    pub to: Timestamp,
 }
 
 impl GuardQuery {
@@ -56,8 +56,8 @@ impl GuardQuery {
         label: impl Into<String>,
         baseline: u32,
         rollout: u32,
-        from: DateTime<Utc>,
-        to: DateTime<Utc>,
+        from: Timestamp,
+        to: Timestamp,
     ) -> Self {
         Self {
             prompt: prompt.into(),
@@ -206,7 +206,7 @@ pub trait GuardSource: Send + Sync {
     /// [`Guard::run`](crate::Guard::run) clamps any other value into `[q.from, q.to]`. The
     /// default returns `Ok(None)`, so a source without an override measures over the whole
     /// window.
-    async fn rollout_start(&self, q: &GuardQuery) -> Result<Option<DateTime<Utc>>, MonitorError> {
+    async fn rollout_start(&self, q: &GuardQuery) -> Result<Option<Timestamp>, MonitorError> {
         let _ = q;
         Ok(None)
     }

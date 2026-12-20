@@ -1014,11 +1014,12 @@ mod tests {
     use std::path::Path;
     use std::sync::{Arc, Mutex};
 
-    use chrono::Local;
+    use jiff::tz::TimeZone;
     use pretty_assertions::assert_eq;
 
     use super::fixture::{CHANNEL, Workspace, receiver};
     use super::*;
+    use crate::stage::local_stamp;
     use crate::testutil::{Canned, TestEnv, default_now};
 
     fn parse(args: &[&str]) -> CloudRunFlags {
@@ -1267,10 +1268,10 @@ CMD ["/app/agent-bin", "web", "-host", "0.0.0.0", "-port", "8080", "api", "-webu
         let temp = Path::new(&f.build.temp_dir);
         assert_eq!(temp.parent(), Some(ws.temp_parent().as_path()));
         let name = temp.file_name().unwrap().to_string_lossy().into_owned();
-        let stamp = default_now()
-            .with_timezone(&Local)
-            .format("cloudrun_%Y%m%d_%H%M%S__")
-            .to_string();
+        let stamp = format!(
+            "cloudrun_{}",
+            local_stamp(default_now(), TimeZone::system())
+        );
         let suffix = name
             .strip_prefix(&stamp)
             .unwrap_or_else(|| panic!("{name}"));

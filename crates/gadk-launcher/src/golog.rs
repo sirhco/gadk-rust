@@ -21,6 +21,8 @@
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
+use jiff::{Timestamp, tz::TimeZone};
+
 type Sink = Arc<Mutex<Box<dyn Write + Send>>>;
 type Clock = Arc<dyn Fn() -> String + Send + Sync>;
 
@@ -39,8 +41,13 @@ impl std::fmt::Debug for Logger {
 
 /// The `YYYY/MM/DD HH:MM:SS ` prefix for the current local time.
 fn local_prefix() -> String {
-    chrono::Local::now()
-        .format("%Y/%m/%d %H:%M:%S ")
+    prefix(Timestamp::now(), TimeZone::system())
+}
+
+/// `t` in `zone` as `YYYY/MM/DD HH:MM:SS `.
+fn prefix(t: Timestamp, zone: TimeZone) -> String {
+    t.to_zoned_datetime(zone)
+        .strftime("%Y/%m/%d %H:%M:%S ")
         .to_string()
 }
 
@@ -120,6 +127,8 @@ impl Write for Captured {
 
 #[cfg(test)]
 mod tests {
+    use jiff::{ZonedDateTime, civil, tz::Offset};
+
     use super::*;
 
     fn fixed(logger: Logger) -> Logger {
@@ -181,28 +190,24 @@ mod tests {
         let text = out.contents();
         let (prefix, rest) = text.split_at(20);
         assert_eq!(rest, "x\n");
-        let parsed = chrono::NaiveDateTime::parse_from_str(prefix, "%Y/%m/%d %H:%M:%S ");
+        let parsed = civil::DateTime::strptime("%Y/%m/%d %H:%M:%S ", prefix);
         assert!(
             parsed.is_ok(),
             "prefix {prefix:?} is not YYYY/MM/DD HH:MM:SS "
         );
-        let now = chrono::Local::now().naive_local();
-        let delta = now - parsed.unwrap_or(now);
+        let now = ZonedDateTime::now().datetime();
+        let delta = now.duration_since(parsed.unwrap_or(now));
         assert!(
-            delta.num_seconds().abs() < 60,
+            delta.as_secs().abs() < 60,
             "prefix {prefix:?} is not local now"
         );
     }
 
-    /// The pattern of [`local_prefix`], at a fixed instant and offset.
+    /// The text of [`prefix()`], at a fixed instant and offset.
     #[test]
     fn the_prefix_pattern_is_the_date_and_time() {
-        let offset = chrono::FixedOffset::east_opt(19_800).unwrap();
-        let t = chrono::DateTime::from_timestamp(1_767_323_045, 123_456_789).unwrap();
-        let local = t.with_timezone(&offset);
-        assert_eq!(
-            local.format("%Y/%m/%d %H:%M:%S ").to_string(),
-            "2026/01/02 08:34:05 "
-        );
+        let zone = Offset::from_seconds(19_800).unwrap().to_time_zone();
+        let t = gadk_platform::time_unix::from_unix(1_767_323_045, 123_456_789).unwrap();
+        assert_eq!(prefix(t, zone), "2026/01/02 08:34:05 ");
     }
 }

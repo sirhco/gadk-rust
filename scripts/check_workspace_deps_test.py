@@ -490,8 +490,9 @@ class EdgeTest(unittest.TestCase):
         # The `experiment` command builds LlmAgents, so it may depend on the engine.
         self.assertIn("gadk-eval-monitor", cwd.ENGINE_DEPENDENTS)
 
-    def test_guard_edges_are_exactly_eval_model_prompts(self):
-        self.assertEqual(cwd.ALLOWED["gadk-guard"], {"gadk-eval", "gadk-model", "gadk-prompts"})
+    def test_guard_edges_are_exactly_eval_model_platform_prompts(self):
+        self.assertEqual(cwd.ALLOWED["gadk-guard"],
+                         {"gadk-eval", "gadk-model", "gadk-platform", "gadk-prompts"})
         self.assertNotIn("gadk-guard", cwd.ENGINE_DEPENDENTS)
         self.edit("gadk-guard", "gadk-prompts = { workspace = true }\n", "")
         errs = cwd.check(self.repo)

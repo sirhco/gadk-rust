@@ -27,8 +27,8 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use chrono::{DateTime, FixedOffset, Utc};
-use gadk_goyaml::{Document, GoValue, Kind, NodeData, NodeId, Options, Style};
+use gadk_goyaml::{Document, GoValue, Kind, NodeData, NodeId, Options, Style, YamlTimestamp};
+use jiff::{civil, tz::Offset};
 use serde_json::{Map, Value};
 
 use crate::govalue::json_to_go_value;
@@ -457,10 +457,13 @@ impl Builder {
         match f.category {
             Category::Bytes => self.bytes_node(v),
             Category::Duration => self.duration_node(v),
-            // gadk stores `DateTime<Utc>`, so a non-UTC timestamp encodes with `Z`
+            // gadk stores the instant, so a non-UTC timestamp encodes with `Z`
             // rather than keeping the source offset (the same instant).
             Category::Time => match v.as_str().and_then(gadk_platform::go_parse_rfc3339) {
-                Some(t) => self.leaf(&GoValue::Timestamp(t.fixed_offset())),
+                Some(t) => self.leaf(&GoValue::Timestamp(YamlTimestamp::new(
+                    Offset::UTC.to_datetime(t),
+                    Offset::UTC,
+                ))),
                 None => self.zero(Zero::Time),
             },
             Category::TextMarshaler => self.date_node(v),
@@ -978,8 +981,8 @@ impl Inverse<'_> {
 }
 
 /// Whether the timestamp is January 1, year 1, 00:00:00 UTC (the zero timestamp).
-fn is_go_zero_time(t: &DateTime<FixedOffset>) -> bool {
-    t.with_timezone(&Utc).timestamp() == -62_135_596_800 && t.timestamp_subsec_nanos() == 0
+fn is_go_zero_time(t: &YamlTimestamp) -> bool {
+    *t == YamlTimestamp::new(civil::date(1, 1, 1).at(0, 0, 0, 0), Offset::UTC)
 }
 
 /// The line of a yaml.v3 type-error message (`line N: …`).

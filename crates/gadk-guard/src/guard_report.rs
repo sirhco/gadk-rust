@@ -17,7 +17,8 @@
 
 use std::fmt::Write as _;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use gadk_platform::time_text;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::error::MonitorError;
@@ -178,7 +179,8 @@ pub struct GuardReport {
     /// The guard spec's name.
     pub spec: String,
     /// When the report was made (the end of the window).
-    pub generated_at: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub generated_at: Timestamp,
     /// The window the calls were made in.
     pub window: Window,
     /// The source, for example `bigquery:<project>.<dataset>.<table>`.
@@ -219,11 +221,11 @@ impl GuardReport {
     /// `since <start> (<age>), lookback <window>`, where `<age>` is rounded down to two units
     /// (`1d 4h`).
     pub fn summary(&self) -> String {
-        let length = self.window.to - self.window.from;
+        let length = self.window.to.duration_since(self.window.from);
         let span = match &self.stats {
             Some(stats) if stats.sequential => format!(
                 "since {} ({}), lookback {}",
-                self.window.from.format("%Y-%m-%d %H:%M UTC"),
+                time_text::format_pattern(self.window.from, "%Y-%m-%d %H:%M UTC"),
                 age_text(length),
                 duration_text(stats.lookback)
             ),
@@ -337,7 +339,7 @@ pub struct GuardStats {
     /// The spec's `window`: with `sequential`, how far back the rollout's first call was
     /// looked for. Stored in JSON as whole seconds.
     #[serde(with = "lookback_seconds")]
-    pub lookback: TimeDelta,
+    pub lookback: SignedDuration,
 }
 
 impl GuardStats {
@@ -347,7 +349,7 @@ impl GuardStats {
         sequential: bool,
         confidence: f64,
         interval_checks: u32,
-        lookback: TimeDelta,
+        lookback: SignedDuration,
     ) -> Self {
         Self {
             sequential,
@@ -389,16 +391,17 @@ fn percent_text(confidence: f64) -> String {
 
 /// [`GuardStats::lookback`] as a JSON integer of seconds.
 mod lookback_seconds {
-    use chrono::TimeDelta;
+    use gadk_platform::time_unix;
+    use jiff::SignedDuration;
     use serde::{Deserialize, Deserializer, Serializer};
 
-    pub(super) fn serialize<S: Serializer>(d: &TimeDelta, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_i64(d.num_seconds())
+    pub(super) fn serialize<S: Serializer>(d: &SignedDuration, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_i64(d.as_secs())
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<TimeDelta, D::Error> {
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<SignedDuration, D::Error> {
         let secs = i64::deserialize(d)?;
-        TimeDelta::try_seconds(secs).ok_or_else(|| {
+        time_unix::duration(secs, 1).ok_or_else(|| {
             serde::de::Error::custom(format!("a lookback of {secs} seconds is out of range"))
         })
     }
@@ -406,8 +409,8 @@ mod lookback_seconds {
 
 /// A duration in whole minutes (rounded down): `<n>d` when whole days, else `<n>h` when
 /// whole hours, else `<n>m`.
-pub(crate) fn duration_text(d: TimeDelta) -> String {
-    let minutes = d.num_minutes();
+pub(crate) fn duration_text(d: SignedDuration) -> String {
+    let minutes = d.as_mins();
     if minutes != 0 && minutes % (24 * 60) == 0 {
         format!("{}d", minutes / (24 * 60))
     } else if minutes != 0 && minutes % 60 == 0 {
@@ -420,8 +423,8 @@ pub(crate) fn duration_text(d: TimeDelta) -> String {
 /// A measured age in whole minutes (rounded down; negative counts as 0): the largest non-zero
 /// unit of days, hours and minutes, then the next lower unit when it is non-zero (`4d 3h`,
 /// `1h 30m`, `45m`, `1d`, `0m`).
-pub(crate) fn age_text(d: TimeDelta) -> String {
-    let minutes = d.num_minutes().max(0);
+pub(crate) fn age_text(d: SignedDuration) -> String {
+    let minutes = d.as_mins().max(0);
     let (days, hours, mins) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
     let pair = |big: i64, big_unit: &str, small: i64, small_unit: &str| {
         if small == 0 {
@@ -446,10 +449,12 @@ fn side(unit: Unit, v: &SideValue) -> String {
 
 #[cfg(test)]
 mod tests {
+    use gadk_platform::time_unix;
+
     use super::*;
 
-    fn at(secs: i64) -> DateTime<Utc> {
-        DateTime::from_timestamp(secs, 0).unwrap()
+    fn at(secs: i64) -> Timestamp {
+        time_unix::from_unix(secs, 0).unwrap()
     }
 
     fn sv(value: Option<f64>, n: u64) -> SideValue {
@@ -484,7 +489,7 @@ mod tests {
             spec: "support-guard".into(),
             generated_at: to,
             window: Window {
-                from: to - TimeDelta::hours(24),
+                from: to - SignedDuration::from_hours(24),
                 to,
             },
             source: "bigquery:my-proj.agent_analytics.agent_events".into(),
@@ -582,12 +587,12 @@ action: would abort
     #[test]
     fn durations_print_in_the_largest_whole_unit() {
         for (d, text) in [
-            (TimeDelta::days(7), "7d"),
-            (TimeDelta::hours(36), "36h"),
-            (TimeDelta::minutes(90), "90m"),
-            (TimeDelta::minutes(45), "45m"),
-            (TimeDelta::seconds(179), "2m"),
-            (TimeDelta::seconds(59), "0m"),
+            (SignedDuration::from_hours(24 * 7), "7d"),
+            (SignedDuration::from_hours(36), "36h"),
+            (SignedDuration::from_mins(90), "90m"),
+            (SignedDuration::from_mins(45), "45m"),
+            (SignedDuration::from_secs(179), "2m"),
+            (SignedDuration::from_secs(59), "0m"),
         ] {
             assert_eq!(duration_text(d), text);
         }
@@ -596,17 +601,20 @@ action: would abort
     #[test]
     fn ages_print_in_two_units_rounded_down() {
         for (d, text) in [
-            (TimeDelta::zero(), "0m"),
-            (TimeDelta::minutes(-5), "0m"),
-            (TimeDelta::seconds(59), "0m"),
-            (TimeDelta::minutes(45), "45m"),
-            (TimeDelta::minutes(60), "1h"),
-            (TimeDelta::minutes(90), "1h 30m"),
-            (TimeDelta::hours(3), "3h"),
-            (TimeDelta::days(1) + TimeDelta::minutes(30), "1d"),
-            (TimeDelta::hours(28), "1d 4h"),
-            (TimeDelta::days(2), "2d"),
-            (TimeDelta::minutes(5974), "4d 3h"),
+            (SignedDuration::ZERO, "0m"),
+            (SignedDuration::from_mins(-5), "0m"),
+            (SignedDuration::from_secs(59), "0m"),
+            (SignedDuration::from_mins(45), "45m"),
+            (SignedDuration::from_mins(60), "1h"),
+            (SignedDuration::from_mins(90), "1h 30m"),
+            (SignedDuration::from_hours(3), "3h"),
+            (
+                SignedDuration::from_hours(24) + SignedDuration::from_mins(30),
+                "1d",
+            ),
+            (SignedDuration::from_hours(28), "1d 4h"),
+            (SignedDuration::from_hours(24 * 2), "2d"),
+            (SignedDuration::from_mins(5974), "4d 3h"),
         ] {
             assert_eq!(age_text(d), text, "{d:?}");
         }
@@ -617,10 +625,10 @@ action: would abort
         let mut r = report();
         let to = r.window.to;
         for (length, text) in [
-            (TimeDelta::days(7), "window 7d"),
-            (TimeDelta::hours(36), "window 36h"),
-            (TimeDelta::minutes(90), "window 90m"),
-            (TimeDelta::minutes(45), "window 45m"),
+            (SignedDuration::from_hours(24 * 7), "window 7d"),
+            (SignedDuration::from_hours(36), "window 36h"),
+            (SignedDuration::from_mins(90), "window 90m"),
+            (SignedDuration::from_mins(45), "window 45m"),
         ] {
             r.window.from = to - length;
             let summary = r.summary();
@@ -795,8 +803,8 @@ action: would abort
         }
     }
 
-    fn utc(text: &str) -> DateTime<Utc> {
-        text.parse().unwrap()
+    fn utc(text: &str) -> Timestamp {
+        time_text::parse(text).unwrap()
     }
 
     /// The lines of `report()`'s summary after its header.
@@ -816,7 +824,12 @@ action: would abort
             from: utc("2026-11-24T08:00:00Z"),
             to: utc("2026-11-25T12:00:00Z"),
         };
-        r.stats = Some(GuardStats::new(true, 0.95, 2, TimeDelta::days(30)));
+        r.stats = Some(GuardStats::new(
+            true,
+            0.95,
+            2,
+            SignedDuration::from_hours(24 * 30),
+        ));
         let summary = r.summary();
         let lines: Vec<String> = summary.lines().map(str::to_owned).collect();
         assert_eq!(
@@ -831,7 +844,12 @@ action: would abort
     #[test]
     fn a_fixed_summary_keeps_the_window_and_adds_the_stats_line() {
         let mut r = report();
-        r.stats = Some(GuardStats::new(false, 0.995, 3, TimeDelta::days(1)));
+        r.stats = Some(GuardStats::new(
+            false,
+            0.995,
+            3,
+            SignedDuration::from_hours(24),
+        ));
         let summary = r.summary();
         let lines: Vec<String> = summary.lines().map(str::to_owned).collect();
         assert_eq!(
@@ -852,12 +870,12 @@ action: would abort
             (0.9, "90%"),
         ] {
             assert_eq!(
-                GuardStats::new(false, confidence, 1, TimeDelta::hours(1)).summary(),
+                GuardStats::new(false, confidence, 1, SignedDuration::from_hours(1)).summary(),
                 format!("fixed, {text} across 1 interval check")
             );
         }
         assert_eq!(
-            GuardStats::new(true, 0.95, 4, TimeDelta::days(30)).summary(),
+            GuardStats::new(true, 0.95, 4, SignedDuration::from_hours(24 * 30)).summary(),
             "sequential, 95% across 4 interval checks"
         );
     }
@@ -865,7 +883,12 @@ action: would abort
     #[test]
     fn stats_and_z_round_trip_through_json() {
         let mut r = report();
-        r.stats = Some(GuardStats::new(true, 0.95, 2, TimeDelta::days(30)));
+        r.stats = Some(GuardStats::new(
+            true,
+            0.95,
+            2,
+            SignedDuration::from_hours(24 * 30),
+        ));
         r.checks[0].z = Some(3.0351224130285512);
         let json = r.to_json().unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
@@ -898,7 +921,12 @@ action: would abort
     #[test]
     fn an_out_of_range_lookback_is_invalid_data() {
         let mut r = report();
-        r.stats = Some(GuardStats::new(true, 0.95, 2, TimeDelta::days(30)));
+        r.stats = Some(GuardStats::new(
+            true,
+            0.95,
+            2,
+            SignedDuration::from_hours(24 * 30),
+        ));
         let mut v: serde_json::Value = serde_json::from_str(&r.to_json().unwrap()).unwrap();
         v["stats"]["lookback"] = serde_json::json!(i64::MAX);
         assert!(matches!(
@@ -911,7 +939,7 @@ action: would abort
     /// not edit the data file.
     #[test]
     fn times_match_the_recording() {
-        let at = |secs, nanos| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap();
+        let at = |secs, nanos| time_unix::from_unix(secs, nanos).unwrap();
         let windows = [
             (at(1_767_323_045, 123_456_789), at(1_767_330_000, 0)),
             (at(-2, 999_999_500), at(1_767_323_045, 0)),
@@ -920,7 +948,12 @@ action: would abort
             let mut r = report();
             r.generated_at = to;
             r.window = Window { from, to };
-            r.stats = Some(GuardStats::new(true, 0.95, 2, TimeDelta::seconds(90)));
+            r.stats = Some(GuardStats::new(
+                true,
+                0.95,
+                2,
+                SignedDuration::from_secs(90),
+            ));
             r.checks.clear();
             let text = serde_json::to_string(&r).unwrap();
             assert_eq!(serde_json::from_str::<GuardReport>(&text).unwrap(), r);
@@ -941,7 +974,7 @@ action: would abort
         ]
         .into_iter()
         .map(|secs| {
-            let d = TimeDelta::seconds(secs);
+            let d = SignedDuration::from_secs(secs);
             (secs.to_string(), [duration_text(d), age_text(d)].into())
         })
         .collect();

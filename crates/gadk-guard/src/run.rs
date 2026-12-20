@@ -18,7 +18,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use futures::StreamExt as _;
 use futures::future::BoxFuture;
 use gadk_eval::{
@@ -26,6 +25,7 @@ use gadk_eval::{
     ScorerSpec, score_transcript_with,
 };
 use gadk_model::Llm;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::error::MonitorError;
@@ -48,7 +48,8 @@ pub struct ProductionRun {
     /// The root agent's name.
     pub agent: String,
     /// When the invocation started.
-    pub started_at: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub started_at: Timestamp,
     /// The turns, tool calls and run error rebuilt from the logged events.
     pub transcript: RunTranscript,
     /// `false` when the logged content could not be fully rebuilt (see `notes`; notes about
@@ -67,9 +68,11 @@ pub struct ProductionRun {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Window {
     /// The start (inclusive).
-    pub from: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub from: Timestamp,
     /// The end (exclusive).
-    pub to: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub to: Timestamp,
 }
 
 /// One graded run.
@@ -235,6 +238,7 @@ impl JudgeBackend for NoJudge {
 
 #[cfg(test)]
 mod tests {
+    use gadk_platform::time_unix;
     use serde_json::json;
 
     use crate::testutil::run;
@@ -248,7 +252,7 @@ mod tests {
             session_id: "s-1".into(),
             trace_id: None,
             agent: "a".into(),
-            started_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
+            started_at: time_unix::from_unix(1_700_000_000, 0).unwrap(),
             transcript: RunTranscript::default(),
             content_complete: false,
             tools_complete: true,

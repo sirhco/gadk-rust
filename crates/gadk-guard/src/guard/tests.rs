@@ -38,7 +38,7 @@ struct FakeGuard {
     feedback: Vec<(String, Vec<VersionFeedback>)>,
     runs: Vec<(u32, Vec<ProductionRun>)>,
     /// What `rollout_start` returns, unless `start_error` is set.
-    start: Option<DateTime<Utc>>,
+    start: Option<Timestamp>,
     /// Makes `rollout_start` fail with `MonitorError::Source(<this>)`.
     start_error: Option<String>,
     /// How many times `rollout_start` was called.
@@ -109,7 +109,7 @@ impl GuardSource for FakeGuard {
             .collect())
     }
 
-    async fn rollout_start(&self, q: &GuardQuery) -> Result<Option<DateTime<Utc>>, MonitorError> {
+    async fn rollout_start(&self, q: &GuardQuery) -> Result<Option<Timestamp>, MonitorError> {
         self.starts.fetch_add(1, Ordering::SeqCst);
         self.log.lock().unwrap().push("start".into());
         self.queries.lock().unwrap().push(q.clone());
@@ -289,6 +289,39 @@ async fn a_report_names_the_rollout_window_and_queries_once() {
     );
 }
 
+/// A window that reaches past the earliest time means "since the beginning".
+#[tokio::test]
+async fn a_window_longer_than_the_time_before_now_starts_at_the_minimum() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_in(dir.path(), Some(10)).await;
+    for extra in ["", SEQUENTIAL] {
+        for (now, window) in [
+            // The longest window text can give.
+            (at(NOW), SignedDuration::from_secs(i64::MAX / 1_000)),
+            (at(NOW), SignedDuration::from_hours(24 * 366 * 20_000)),
+            (Timestamp::MIN, SignedDuration::from_hours(1)),
+        ] {
+            let mut spec = spec(extra, ERROR_RATE);
+            spec.window = window;
+            let source = FakeGuard::new(plenty());
+            let report = Guard::new()
+                .now(now)
+                .run(&spec, &store, &source, None, None, None, false)
+                .await
+                .unwrap()
+                .expect("a rollout");
+            let want = Window {
+                from: Timestamp::MIN,
+                to: now,
+            };
+            assert_eq!(report.window, want, "{extra} {window:?}");
+            assert!(!report.summary().is_empty());
+            let back = GuardReport::from_json(&report.to_json().unwrap()).unwrap();
+            assert_eq!(back.window, want, "{extra} {window:?}");
+        }
+    }
+}
+
 const SEQUENTIAL: &str = "sequential: true\n";
 
 #[tokio::test]
@@ -316,7 +349,12 @@ async fn a_sequential_guard_measures_from_the_rollout_start() {
     );
     assert_eq!(
         report.stats,
-        Some(GuardStats::new(true, 0.95, 1, TimeDelta::hours(1)))
+        Some(GuardStats::new(
+            true,
+            0.95,
+            1,
+            SignedDuration::from_hours(1)
+        ))
     );
     let summary = report.summary();
     assert!(
@@ -543,7 +581,12 @@ async fn confidence_splits_alpha_across_the_interval_checks() {
     .await;
     assert_eq!(
         report.stats,
-        Some(GuardStats::new(false, 0.95, 2, TimeDelta::hours(1)))
+        Some(GuardStats::new(
+            false,
+            0.95,
+            2,
+            SignedDuration::from_hours(1)
+        ))
     );
     assert_eq!(report.checks.len(), 2);
     for c in &report.checks {
@@ -576,7 +619,12 @@ async fn a_spec_without_interval_checks_reports_zero_and_no_z() {
     .await;
     assert_eq!(
         report.stats,
-        Some(GuardStats::new(false, 0.9, 0, TimeDelta::hours(1)))
+        Some(GuardStats::new(
+            false,
+            0.9,
+            0,
+            SignedDuration::from_hours(1)
+        ))
     );
     assert_eq!(only(&report).z, None);
 }
@@ -606,7 +654,12 @@ async fn the_anytime_interval_is_wider_than_the_fixed_one() {
     .await;
     assert_eq!(
         report.stats,
-        Some(GuardStats::new(true, 0.95, 1, TimeDelta::hours(1)))
+        Some(GuardStats::new(
+            true,
+            0.95,
+            1,
+            SignedDuration::from_hours(1)
+        ))
     );
     assert_eq!((report.verdict, report.exit_code()), (Verdict::Wait, 3));
     let check = only(&report);
@@ -636,7 +689,12 @@ async fn the_anytime_z_follows_each_checks_sample_and_n_star() {
     let report = dry(&spec("sequential: true\n", checks), &store, &source).await;
     assert_eq!(
         report.stats,
-        Some(GuardStats::new(true, 0.95, 3, TimeDelta::hours(1)))
+        Some(GuardStats::new(
+            true,
+            0.95,
+            3,
+            SignedDuration::from_hours(1)
+        ))
     );
     // a = 0.05 / 3. error_rate: n = 2000, n* = 200; feedback: n = 1200, n* = 2 × min_count =
     // 60; eval: n = 80 scored runs, n* = 20.

@@ -27,8 +27,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeZone, Utc};
 use gadk_platform::env::MapEnv;
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::runner::{Cmd, CmdOutput, CommandRunner, Exit};
@@ -178,10 +178,8 @@ impl CommandRunner for RecordingRunner {
 }
 
 /// The fixed clock's default instant: 2026-01-02T03:04:05Z.
-pub fn default_now() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5)
-        .single()
-        .unwrap_or_default()
+pub fn default_now() -> Timestamp {
+    gadk_platform::time_text::parse("2026-01-02T03:04:05Z").unwrap()
 }
 
 /// An [`Env`] for tests with its captured streams and recording runner.
@@ -212,7 +210,7 @@ impl TestEnv {
 pub struct TestEnvBuilder {
     cwd: PathBuf,
     vars: HashMap<String, String>,
-    now: DateTime<Utc>,
+    now: Timestamp,
     runner: RecordingRunner,
 }
 
@@ -230,7 +228,7 @@ impl TestEnvBuilder {
     }
 
     /// Fixes the clock at `now`.
-    pub fn now(mut self, now: DateTime<Utc>) -> TestEnvBuilder {
+    pub fn now(mut self, now: Timestamp) -> TestEnvBuilder {
         self.now = now;
         self
     }

@@ -24,9 +24,9 @@ use std::io::{self, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Local, Utc};
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use jiff::{Timestamp, tz::TimeZone};
 use tar::{Builder, Header, HeaderMode};
 
 /// The runtime image (glibc, Debian 12 like the `rust:*-bookworm` builder).
@@ -201,10 +201,10 @@ fn walk_dir(root: &Path, rel: &Path, exclude: &[PathBuf], out: &mut Vec<Entry>) 
 }
 
 /// A new directory under `base` named `<prefix>YYYYMMDD_HHMMSS__<random>` with
-/// `now` in local time (`chrono::Local`); returns the created directory (mode 0700, a
+/// `now` in local time (the system time zone); returns the created directory (mode 0700, a
 /// random decimal suffix, retried on a name clash up to 10000 attempts).
-pub fn make_temp(base: &Path, prefix: &str, now: DateTime<Utc>) -> io::Result<PathBuf> {
-    let stamp = now.with_timezone(&Local).format("%Y%m%d_%H%M%S__");
+pub fn make_temp(base: &Path, prefix: &str, now: Timestamp) -> io::Result<PathBuf> {
+    let stamp = local_stamp(now, TimeZone::system());
     let random = RandomState::new();
     let mut builder = DirBuilder::new();
     builder.mode(0o700);
@@ -227,6 +227,13 @@ pub fn make_temp(base: &Path, prefix: &str, now: DateTime<Utc>) -> io::Result<Pa
     ))
 }
 
+/// `now` in `zone` as `YYYYMMDD_HHMMSS__`.
+pub(crate) fn local_stamp(now: Timestamp, zone: TimeZone) -> String {
+    now.to_zoned_datetime(zone)
+        .strftime("%Y%m%d_%H%M%S__")
+        .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -234,8 +241,8 @@ mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
 
-    use chrono::{DateTime, Local, Utc};
     use flate2::read::GzDecoder;
+    use jiff::tz::Offset;
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -528,15 +535,12 @@ CMD ["/app/agent", "web", "-host", "0.0.0.0", "-port", "9090", "agentengine"]"#
     #[test]
     fn make_temp_uses_go_pattern_in_local_time() {
         let base = tempfile::tempdir().unwrap();
-        let now: DateTime<Utc> = default_now();
+        let now = default_now();
 
         let a = make_temp(base.path(), "cloudrun_", now).unwrap();
         let b = make_temp(base.path(), "cloudrun_", now).unwrap();
 
-        let prefix = format!(
-            "cloudrun_{}",
-            now.with_timezone(&Local).format("%Y%m%d_%H%M%S__")
-        );
+        let prefix = format!("cloudrun_{}", local_stamp(now, TimeZone::system()));
         for dir in [&a, &b] {
             assert_eq!(dir.parent(), Some(base.path()));
             let name = dir.file_name().unwrap().to_string_lossy().into_owned();
@@ -564,15 +568,11 @@ CMD ["/app/agent", "web", "-host", "0.0.0.0", "-port", "9090", "agentengine"]"#
         assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
     }
 
-    /// The pattern of [`make_temp`]'s local stamp, at a fixed instant and offset.
+    /// The text of [`make_temp`]'s local stamp, at a fixed instant and offset.
     #[test]
     fn the_stamp_pattern_is_the_compact_date_and_time() {
-        let offset = chrono::FixedOffset::east_opt(19_800).unwrap();
-        let t = DateTime::<Utc>::from_timestamp(1_767_323_045, 123_456_789).unwrap();
-        let local = t.with_timezone(&offset);
-        assert_eq!(
-            local.format("%Y%m%d_%H%M%S__").to_string(),
-            "20260102_083405__"
-        );
+        let zone = Offset::from_seconds(19_800).unwrap().to_time_zone();
+        let t = gadk_platform::time_unix::from_unix(1_767_323_045, 123_456_789).unwrap();
+        assert_eq!(local_stamp(t, zone), "20260102_083405__");
     }
 }
