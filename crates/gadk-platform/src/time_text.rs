@@ -96,10 +96,8 @@ pub fn civil_text(dt: DateTime) -> String {
 /// after any sign (`-0044`, `0000`, `2026`).
 ///
 /// It exists because jiff's `%Y` counts the sign as one of the four characters, so it is one digit
-/// short for years below 0 (`-044`). Only `%Y` is corrected: write `%Y-%m-%d`, not `%F`.
-///
-/// # Panics
-/// Panics when jiff rejects the pattern.
+/// short for years below 0 (`-044`). Only `%Y` is corrected: `%G`, `%C`, `%y`, `%D`, `%x` and `%c`
+/// can still differ for years below 0. An invalid directive is written as it stands.
 pub fn format_pattern(t: Timestamp, pattern: &str) -> String {
     let dt = Offset::UTC.to_datetime(t);
     let year = year_text(dt.year());
