@@ -111,14 +111,15 @@ pub(crate) fn add_column_sql(table: &str, column: &str, ty: &str) -> String {
     format!("ALTER TABLE \"{table}\" ADD \"{column}\" {ty}")
 }
 
-/// The `timestamptz` value of `t`. `OffsetDateTime` holds years ±9999, all that `Timestamp` does.
+/// The `timestamptz` value of `t`. The fallback is never used: `OffsetDateTime` holds every instant
+/// of years -9999 to 9999, and `Timestamp` holds no other.
 fn to_pg(t: Timestamp) -> OffsetDateTime {
     OffsetDateTime::from_unix_timestamp_nanos(t.as_nanosecond())
         .unwrap_or(OffsetDateTime::UNIX_EPOCH)
 }
 
-/// The instant of a `timestamptz` value, capped to what `Timestamp` holds. sqlx refuses rows
-/// after year 9999 before this is called; gadk never writes one.
+/// The instant of a `timestamptz` value, capped to what `Timestamp` holds. sqlx refuses rows after
+/// year 9999, which only 0.5.x could write, before this is called.
 fn from_pg(t: OffsetDateTime) -> Timestamp {
     time_unix::from_unix(t.unix_timestamp(), t.nanosecond()).unwrap_or(Timestamp::MAX)
 }
