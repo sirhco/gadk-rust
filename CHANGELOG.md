@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.5.61] - 2026-12-19
+
 ### Security
 
 - Minimum `serde_json` is now 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650, RUSTSEC-2026-0659)
@@ -1776,7 +1778,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.60...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.61...HEAD
+[0.5.61]: https://github.com/sirhco/gadk-rust/compare/v0.5.60...v0.5.61
 [0.5.60]: https://github.com/sirhco/gadk-rust/compare/v0.5.59...v0.5.60
 [0.5.59]: https://github.com/sirhco/gadk-rust/compare/v0.5.58...v0.5.59
 [0.5.58]: https://github.com/sirhco/gadk-rust/compare/v0.5.57...v0.5.58
