@@ -608,4 +608,90 @@ mod tests {
             serde_json::from_str(r#"{"rewindBeforeInvocationId":null}"#).unwrap();
         assert_eq!(null.rewind_before_invocation_id, None);
     }
+
+    /// Text read and written for event times, recorded from gadk 0.5.x. Do not edit the data
+    /// file.
+    #[test]
+    fn event_times_match_the_recording() {
+        let at = |secs, nanos| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap();
+        let times = [
+            at(1_767_323_045, 123_456_789),
+            at(1_767_323_045, 0),
+            at(-2, 999_999_500),
+            zero_time(),
+            at(-62_198_755_200, 0),
+        ];
+        let reference = |timestamp| EventRef {
+            invocation_id: "i".into(),
+            timestamp,
+        };
+
+        let formatted = times.map(|t| go_time::format(&t));
+        let written = times.map(|t| match serde_json::to_string(&reference(t)) {
+            Ok(text) => text,
+            Err(e) => e.to_string(),
+        });
+        let read: Map<String, Value> = [
+            r#"{"invocationId":"i"}"#,
+            r#"{"invocationId":"i","timestamp":null}"#,
+            r#"{"invocationId":"i","timestamp":"2026-01-02T03:04:05.123456789+02:30"}"#,
+            r#"{"invocationId":"i","timestamp":"2026-01-02t03:04:05z"}"#,
+        ]
+        .into_iter()
+        .map(|text| {
+            let r: EventRef = serde_json::from_str(text).unwrap();
+            (text.into(), serde_json::to_string(&r).unwrap().into())
+        })
+        .collect();
+        let decoded: Map<String, Value> = [
+            "null",
+            r#""2026-01-02T03:04:05.123456789Z""#,
+            r#""2026-01-02T03:04:05+02:30""#,
+            "1767323045",
+            "1767323045.123456",
+            "1767323045.1234567",
+            "-1.0000005",
+            "-62135596800",
+            "253402207199",
+            "253402300800",
+            "-62135596801",
+            "1e300",
+            "true",
+        ]
+        .into_iter()
+        .map(|raw| {
+            let got = match decode_timestamp(Some(serde_json::from_str(raw).unwrap())) {
+                Ok(t) => go_time::format(&t).unwrap(),
+                Err(e) => e,
+            };
+            (raw.into(), got.into())
+        })
+        .collect();
+        let events: Vec<String> = [
+            r#"{"id":"e","timestamp":"2026-01-02T03:04:05.123456789Z","author":"a","actions":{"compaction":{"startTimestamp":"2026-01-02T03:04:05Z","endTimestamp":"2026-01-02T03:04:05.5Z"}}}"#,
+            r#"{"id":"e","timestamp":1767323045.5,"author":"a","actions":{"compaction":{}}}"#,
+            r#"{"id":"e"}"#,
+        ]
+        .iter()
+        .map(|text| serde_json::to_string(&serde_json::from_str::<Event>(text).unwrap()).unwrap())
+        .collect();
+
+        let got = serde_json::json!({
+            "format": formatted, "write": written, "read": read, "decode": decoded, "events": events,
+        });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/event.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
+
+    /// The parse library's own message follows the recorded text.
+    #[test]
+    fn a_bad_event_time_names_the_value() {
+        assert!(serde_json::from_str::<EventRef>(r#"{"timestamp":"x"}"#).is_err());
+        for raw in ["x", "", "2026-01-02", "2026-01-02 03:04:05"] {
+            let e = decode_timestamp(Some(raw.into())).unwrap_err();
+            let want = format!("session: decoding event timestamp \"{raw}\": ");
+            assert!(e.len() > want.len() && e.starts_with(&want), "{e}");
+        }
+    }
 }

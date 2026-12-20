@@ -307,4 +307,42 @@ mod tests {
         assert!(err.starts_with("cannot append event: "), "{err}");
         assert!(bad.id.is_empty());
     }
+
+    /// Text the persistent session services write, recorded from gadk 0.5.x. Do not edit the
+    /// data file.
+    #[test]
+    fn stored_times_match_the_recording() {
+        let at = |secs, nanos| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap();
+        let times = [
+            at(1_767_323_045, 123_456_789),
+            at(1_767_323_045, 0),
+            at(-2, 999_999_500),
+            at(-62_135_596_800, 0),
+            at(-62_198_755_200, 0),
+        ];
+
+        let text = times.map(|t| go_rfc3339_nano(&t));
+        let truncated = times.map(|t| go_rfc3339_nano(&truncate_to_micros(t)));
+        let micros = [
+            1_767_323_045_123_456,
+            1_767_323_045_000_000,
+            -1_000_001,
+            253_402_207_199_999_999,
+            i64::MIN,
+            i64::MAX,
+        ]
+        .map(|us| (us.to_string(), micros_rfc3339(us)));
+        let stale = [(1, 0), (0, 1), (2, 1), (1, 1)]
+            .map(|(caller, stored)| check_not_stale(times[caller], times[stored]).err());
+
+        let got = json!({
+            "go_rfc3339_nano": text,
+            "truncate_to_micros": truncated,
+            "micros_rfc3339": Map::from_iter(micros.map(|(us, t)| (us, Value::from(t)))),
+            "check_not_stale": stale,
+        });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/state_util.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

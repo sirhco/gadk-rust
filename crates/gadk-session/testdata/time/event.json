@@ -1,0 +1,42 @@
+{
+  "decode": {
+    "\"2026-01-02T03:04:05+02:30\"": "2026-01-02T00:34:05Z",
+    "\"2026-01-02T03:04:05.123456789Z\"": "2026-01-02T03:04:05.123456789Z",
+    "-1.0000005": "1969-12-31T23:59:58.999999Z",
+    "-62135596800": "0001-01-01T00:00:00Z",
+    "-62135596801": "session: event timestamp -62135596801 is not a plausible date",
+    "1767323045": "2026-01-02T03:04:05Z",
+    "1767323045.123456": "2026-01-02T03:04:05.123456Z",
+    "1767323045.1234567": "2026-01-02T03:04:05.123457Z",
+    "1e300": "session: event timestamp 1e+300 is not a plausible date",
+    "253402207199": "9999-12-30T21:59:59Z",
+    "253402300800": "session: event timestamp 253402300800 is not a plausible date",
+    "null": "0001-01-01T00:00:00Z",
+    "true": "session: decoding event timestamp true: not a string or number"
+  },
+  "events": [
+    "{\"id\":\"e\",\"timestamp\":\"2026-01-02T03:04:05.123456789Z\",\"invocationId\":\"\",\"author\":\"a\",\"actions\":{\"compaction\":{\"startTimestamp\":\"2026-01-02T03:04:05Z\",\"endTimestamp\":\"2026-01-02T03:04:05.5Z\",\"compactedContent\":null}}}",
+    "{\"id\":\"e\",\"timestamp\":\"2026-01-02T03:04:05.5Z\",\"invocationId\":\"\",\"author\":\"a\",\"actions\":{\"compaction\":{\"startTimestamp\":\"0001-01-01T00:00:00Z\",\"endTimestamp\":\"0001-01-01T00:00:00Z\",\"compactedContent\":null}}}",
+    "{\"id\":\"e\",\"timestamp\":\"0001-01-01T00:00:00Z\",\"invocationId\":\"\",\"author\":\"\",\"actions\":{}}"
+  ],
+  "format": [
+    "2026-01-02T03:04:05.123456789Z",
+    "2026-01-02T03:04:05Z",
+    "1969-12-31T23:59:58.9999995Z",
+    "0001-01-01T00:00:00Z",
+    null
+  ],
+  "read": {
+    "{\"invocationId\":\"i\",\"timestamp\":\"2026-01-02T03:04:05.123456789+02:30\"}": "{\"invocationId\":\"i\",\"timestamp\":\"2026-01-02T00:34:05.123456789Z\"}",
+    "{\"invocationId\":\"i\",\"timestamp\":\"2026-01-02t03:04:05z\"}": "{\"invocationId\":\"i\",\"timestamp\":\"2026-01-02T03:04:05Z\"}",
+    "{\"invocationId\":\"i\",\"timestamp\":null}": "{\"invocationId\":\"i\",\"timestamp\":\"0001-01-01T00:00:00Z\"}",
+    "{\"invocationId\":\"i\"}": "{\"invocationId\":\"i\",\"timestamp\":\"0001-01-01T00:00:00Z\"}"
+  },
+  "write": [
+    "{\"invocationId\":\"i\",\"timestamp\":\"2026-01-02T03:04:05.123456789Z\"}",
+    "{\"invocationId\":\"i\",\"timestamp\":\"2026-01-02T03:04:05Z\"}",
+    "{\"invocationId\":\"i\",\"timestamp\":\"1969-12-31T23:59:58.9999995Z\"}",
+    "{\"invocationId\":\"i\",\"timestamp\":\"0001-01-01T00:00:00Z\"}",
+    "timestamp year outside of range [0,9999]"
+  ]
+}
