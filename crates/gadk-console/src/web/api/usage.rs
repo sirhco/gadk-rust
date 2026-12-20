@@ -20,9 +20,10 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use axum::response::Response;
 use axum::routing::get;
-use chrono::{DateTime, Utc};
 use gadk_analytics::AnalyticsSource;
 use gadk_analytics::usage::{ModelCalls, TOP_TRACES};
+use gadk_platform::time_text;
+use jiff::Timestamp;
 use serde_json::json;
 
 use super::{Priced, cost_sum, needs_bigquery, ok, rejected, source_failure};
@@ -51,8 +52,8 @@ struct Window<'a> {
     source: &'a AnalyticsSource,
     /// The trend bucket width of the range.
     bucket_seconds: i64,
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
+    start: Timestamp,
+    end: Timestamp,
 }
 
 /// The usage source and the window `[start, end)` of the `range` parameter (as on `/usage`),
@@ -129,7 +130,11 @@ async fn trend(
                 .map(|c| Priced::new(c, calls_cost(prices, &c.cell.calls)))
                 .collect();
             ok(
-                json!({ "start": w.start, "bucket_seconds": w.bucket_seconds, "cells": cells }),
+                json!({
+                    "start": time_text::format(w.start),
+                    "bucket_seconds": w.bucket_seconds,
+                    "cells": cells,
+                }),
                 t.truncated,
                 None,
             )

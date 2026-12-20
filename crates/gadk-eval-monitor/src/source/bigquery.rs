@@ -32,9 +32,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use gadk_model::HttpClient;
+use gadk_platform::{time_text, time_unix};
 use http::Method;
+use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use crate::error::MonitorError;
@@ -307,7 +308,7 @@ impl BigQueryTranscriptSource {
         &self,
         columns: &Columns,
         headers: Vec<RunHeader>,
-        from: DateTime<Utc>,
+        from: Timestamp,
     ) -> Result<Vec<ProductionRun>, MonitorError> {
         if headers.is_empty() {
             return Ok(Vec::new());
@@ -448,11 +449,11 @@ fn param(name: &str, kind: &str, value: String) -> Value {
     json!({"name": name, "parameterType": {"type": kind}, "parameterValue": {"value": value}})
 }
 
-fn timestamp_param(name: &str, t: DateTime<Utc>) -> Value {
+fn timestamp_param(name: &str, t: Timestamp) -> Value {
     param(
         name,
         "TIMESTAMP",
-        t.format("%Y-%m-%d %H:%M:%S%.6f+00:00").to_string(),
+        time_text::format_pattern(t, "%Y-%m-%d %H:%M:%S%.6f+00:00"),
     )
 }
 
@@ -468,7 +469,7 @@ pub(crate) fn invocation_params(q: &TranscriptQuery) -> Vec<Value> {
     params
 }
 
-pub(crate) fn row_params(ids: &[String], from: DateTime<Utc>) -> Vec<Value> {
+pub(crate) fn row_params(ids: &[String], from: Timestamp) -> Vec<Value> {
     vec![
         string_array_param("invocation_ids", ids),
         timestamp_param("from", from),
@@ -531,14 +532,14 @@ fn cell_str(row: &Map<String, Value>, name: &str) -> Option<String> {
 }
 
 /// A TIMESTAMP cell: integer microseconds (`useInt64Timestamp`) or floating-point seconds.
-fn cell_timestamp(row: &Map<String, Value>, name: &str) -> Result<DateTime<Utc>, MonitorError> {
+fn cell_timestamp(row: &Map<String, Value>, name: &str) -> Result<Timestamp, MonitorError> {
     let raw = cell_str(row, name).unwrap_or_default();
     let micros = raw
         .parse::<i64>()
         .ok()
         .or_else(|| raw.parse::<f64>().ok().map(|s| (s * 1e6).round() as i64));
     micros
-        .and_then(DateTime::from_timestamp_micros)
+        .and_then(time_unix::from_micros)
         .ok_or_else(|| MonitorError::Source(format!("invalid TIMESTAMP {raw:?} in `{name}`")))
 }
 
@@ -880,7 +881,7 @@ mod tests {
         assert_eq!(new.trace_id.as_deref(), Some("trace-n"));
         assert_eq!(
             new.started_at,
-            DateTime::from_timestamp_micros(1_763_350_000_000_000).unwrap()
+            time_unix::from_micros(1_763_350_000_000_000).unwrap()
         );
         assert!(new.content_complete, "{:?}", new.notes);
         let turn = &new.transcript.turns[0];
@@ -1151,11 +1152,11 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        let want = DateTime::from_timestamp_micros(1_763_350_000_000_123).unwrap();
+        let want = time_unix::from_micros(1_763_350_000_000_123).unwrap();
         assert_eq!(cell_timestamp(&row, "a").unwrap(), want);
         assert_eq!(
-            cell_timestamp(&row, "b").unwrap().timestamp(),
-            want.timestamp()
+            time_unix::secs(cell_timestamp(&row, "b").unwrap()),
+            time_unix::secs(want)
         );
         assert!(cell_timestamp(&row, "c").is_err());
     }
@@ -1214,12 +1215,7 @@ mod tests {
             (1_767_323_045, 0),
             (-2, 999_999_500),
         ]
-        .map(|(secs, nanos)| {
-            timestamp_param(
-                "from",
-                DateTime::<Utc>::from_timestamp(secs, nanos).unwrap(),
-            )
-        });
+        .map(|(secs, nanos)| timestamp_param("from", time_unix::from_unix(secs, nanos).unwrap()));
         let read: Map<String, Value> = [
             "1767323045123456",
             "1767323045000000",
@@ -1237,7 +1233,7 @@ mod tests {
         .map(|cell| {
             let row = Map::from_iter([("at".to_owned(), Value::from(cell))]);
             let got = match cell_timestamp(&row, "at") {
-                Ok(t) => t.timestamp_nanos_opt().into(),
+                Ok(t) => i64::try_from(t.as_nanosecond()).ok().into(),
                 Err(e) => Value::from(e.to_string()),
             };
             (cell.to_owned(), got)

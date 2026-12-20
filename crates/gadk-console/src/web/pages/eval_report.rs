@@ -14,9 +14,10 @@
 
 //! The page for one monitor report: its header and one expandable row per graded run.
 
-use chrono::{DateTime, SecondsFormat, Utc};
 use gadk_eval::{Outcome, ScoreResult, ToolCall};
 use gadk_eval_monitor::{MonitorReport, MonitoredRun};
+use gadk_platform::time_text::{self, Fraction};
+use jiff::Timestamp;
 use maud::{Markup, html};
 
 use super::layout::{Nav, page};
@@ -30,9 +31,9 @@ pub(crate) fn render(name: &str, r: &MonitorReport) -> Markup {
         h1 { "Report " span class="mono" { (name) } }
         dl class="eval-meta" {
             dt { "Monitor" } dd { a href=(spec_href(&r.spec)) { (r.spec) } }
-            dt { "Window" } dd class="mono" { (secs(&r.window.from)) " – " (secs(&r.window.to)) }
+            dt { "Window" } dd class="mono" { (secs(r.window.from)) " – " (secs(r.window.to)) }
             dt { "Source" } dd class="mono" { (r.source) }
-            dt { "Generated" } dd class="mono" { (secs(&r.generated_at)) }
+            dt { "Generated" } dd class="mono" { (secs(r.generated_at)) }
             dt { "Runs" } dd { (r.runs.len()) }
             dt { "Pass rate" } dd { (percent(r.pass_rate())) }
             dt { "Errors" } dd { (r.error_count()) }
@@ -49,8 +50,8 @@ pub(crate) fn render(name: &str, r: &MonitorReport) -> Markup {
 }
 
 /// `t` as RFC 3339 in whole seconds, UTC (`2027-01-15T08:00:00Z`).
-pub(crate) fn secs(t: &DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(SecondsFormat::Secs, true)
+pub(crate) fn secs(t: Timestamp) -> String {
+    time_text::format_with(t, Fraction::Secs)
 }
 
 fn run(m: &MonitoredRun) -> Markup {
@@ -60,7 +61,7 @@ fn run(m: &MonitoredRun) -> Markup {
     html! {
         details class="eval-run" {
             summary {
-                span class="mono" { (secs(&run.started_at)) }
+                span class="mono" { (secs(run.started_at)) }
                 span { (run.agent) }
                 span class="mono" { (run.session_id) }
                 span class="chips" { @for s in &m.scores { (chip(s)) } }

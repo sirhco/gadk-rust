@@ -17,13 +17,13 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use gadk_agent::Agent;
 use gadk_eval::{
     CaseRun, EvalReport, EvalSet, Evaluator, JudgeBackend, MeasuredReport, Outcome, RunMetrics,
     TokenCounts, Variant, finished_result, judge_model_counts, judge_models_line,
     score_transcript_with,
 };
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::error::MonitorError;
@@ -71,7 +71,8 @@ pub struct ExperimentReport {
     /// The eval set's name.
     pub set: String,
     /// When the runs finished.
-    pub generated_at: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub generated_at: Timestamp,
     /// The variants, in the order given; the first is the baseline. Empty when the JSON has
     /// no `variants`.
     #[serde(default)]
@@ -174,7 +175,7 @@ impl ExperimentReport {
     /// kept in [`ExperimentReport::variants`].
     pub fn new(
         name: impl Into<String>,
-        generated_at: DateTime<Utc>,
+        generated_at: Timestamp,
         variants: &[Variant],
         measured: MeasuredReport,
     ) -> Self {
@@ -512,7 +513,12 @@ where
         .run_measured(set, variants, build)
         .await
         .map_err(|e| MonitorError::Spec(format!("experiment: {e}")))?;
-    Ok(ExperimentReport::new(name, Utc::now(), variants, measured))
+    Ok(ExperimentReport::new(
+        name,
+        Timestamp::now(),
+        variants,
+        measured,
+    ))
 }
 
 #[cfg(test)]
@@ -523,6 +529,7 @@ mod tests {
     use futures::StreamExt as _;
     use gadk_agent::{AgentConfig, new_agent};
     use gadk_eval::{RunTranscript, ScoreResult, TurnRecord, VariantReport};
+    use gadk_platform::time_unix;
     use gadk_prompts::Selector;
 
     use crate::testutil::{FakeJudge, at};
@@ -1066,7 +1073,7 @@ cases:
             Variant::prompt("v2", Selector::Version(2)),
             Variant::new("broken"),
         ];
-        let before = Utc::now();
+        let before = Timestamp::now();
         let r = run_experiment("exp-e2e", &evaluator, &set, &variants, |v| {
             if v.name() == "broken" {
                 Err("no such prompt version".to_owned())
@@ -1078,7 +1085,7 @@ cases:
         .unwrap();
         assert_eq!(r.name, "exp-e2e");
         assert_eq!(r.set, "quiet");
-        assert!(before <= r.generated_at && r.generated_at <= Utc::now());
+        assert!(before <= r.generated_at && r.generated_at <= Timestamp::now());
         assert_eq!(
             r.variants,
             [
@@ -1291,7 +1298,7 @@ cases:
             ]
             .map(|(secs, nanos)| {
                 let r = ExperimentReport {
-                    generated_at: DateTime::from_timestamp(secs, nanos).unwrap(),
+                    generated_at: time_unix::from_unix(secs, nanos).unwrap(),
                     variants: Vec::new(),
                     report: EvalReport {
                         set: "s".into(),

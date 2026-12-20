@@ -14,7 +14,6 @@
 
 //! The JSON shape of the public types (`serde::Serialize`).
 
-use chrono::{TimeZone, Utc};
 use gadk_analytics::cost::{CostSum, Usage};
 use gadk_analytics::prompts::{
     AgreementNames, AgreementRow, FeedbackRow, InvocationVersions, VersionAgreement,
@@ -27,6 +26,7 @@ use gadk_analytics::sessions::{
 };
 use gadk_analytics::usage::{Breakdown, Cell, ModelCalls, TopTrace, Trend, TrendCell, UsageRange};
 use gadk_analytics::{BigQueryTable, Service, SourceError, TimeRange, TraceId};
+use gadk_platform::time_text;
 use serde_json::json;
 
 #[test]
@@ -107,7 +107,7 @@ fn the_usage_types_serialize() {
 
 #[test]
 fn the_session_types_serialize_timestamps_as_rfc3339() {
-    let at = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
+    let at = time_text::parse("2026-11-20T12:00:00Z").unwrap();
     let tokens = vec![("m".to_owned(), Usage::new(10, 0, 5, 0))];
     let tokens_json = json!([["m", { "input": 10, "cached": 0, "output": 5, "reasoning": 0 }]]);
     let session = SessionRow::new(
@@ -259,7 +259,7 @@ fn the_agreement_types_serialize() {
 
 #[test]
 fn the_score_types_serialize_timestamps_as_rfc3339() {
-    let at = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
+    let at = time_text::parse("2026-11-20T12:00:00Z").unwrap();
     let row = ScoreRow::new(
         at,
         "console".into(),
@@ -296,7 +296,7 @@ fn the_score_types_serialize_timestamps_as_rfc3339() {
 
 #[test]
 fn the_review_types_serialize_timestamps_as_rfc3339() {
-    let at = Utc.with_ymd_and_hms(2026, 11, 23, 11, 0, 0).unwrap();
+    let at = time_text::parse("2026-11-23T11:00:00Z").unwrap();
     assert_eq!(
         serde_json::to_value(PendingTrace::new(
             "0123456789abcdef0123456789abcdef".into(),

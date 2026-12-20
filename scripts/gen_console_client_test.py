@@ -169,8 +169,9 @@ class SchemaTest(unittest.TestCase):
             }),
         })
         src = render(doc)
-        for field in ["pub at: chrono::DateTime<chrono::Utc>,",
-                      "pub end: Option<chrono::DateTime<chrono::Utc>>,",
+        for field in ['    #[serde(with = "gadk_platform::time_text")]\n    pub at: jiff::Timestamp,',
+                      '    #[serde(default, with = "gadk_platform::time_text::option")]\n'
+                      "    pub end: Option<jiff::Timestamp>,",
                       "pub s: String,", "pub count: u64,", "pub width: u64,",
                       "pub delta: i64,", "pub mean: f64,", "pub ok: bool,",
                       "pub tags: Vec<String>,", "pub other: Other,",
@@ -180,6 +181,23 @@ class SchemaTest(unittest.TestCase):
         self.assertIn("pub struct ThingInner {\n    /// The key.\n    pub k: String,", src)
         self.assertIn("#[non_exhaustive]\npub struct Thing {", src)
         self.assertNotIn("fn new", src[:src.index("impl Client")])
+
+    def test_an_optional_time_is_a_default_field(self):
+        src = render(document({
+            "Thing": obj({"at": prop({"type": "string", "format": "date-time"})}, required=[]),
+        }))
+        self.assertIn('    #[serde(default, with = "gadk_platform::time_text::option")]\n'
+                      "    pub at: Option<jiff::Timestamp>,", src)
+
+    def test_a_time_inside_an_array_or_tuple_is_an_error(self):
+        time = {"type": "string", "format": "date-time"}
+        with self.assertRaisesRegex(gen.GenError, "a date-time is supported as a property only"):
+            render(document({"Thing": obj({"at": prop({"type": "array", "items": time})})}))
+        with self.assertRaisesRegex(gen.GenError, "a date-time is supported as a property only"):
+            render(document({"Pair": {
+                "type": "array", "description": "A pair.", "prefixItems": [time],
+                "items": False, "minItems": 1,
+            }}))
 
     def test_a_prefix_items_tuple_is_a_tuple_struct(self):
         doc = document({
@@ -330,8 +348,8 @@ class ParameterTest(unittest.TestCase):
         }, {"/a": op("listA", ["User", "After", "Version"])})
         src = render(doc)
         self.assertIn("    /// Only this user.\n    pub fn user(mut self, v: impl Into<String>) -> Self {", src)
-        self.assertIn("pub fn after(mut self, v: chrono::DateTime<chrono::Utc>) -> Self {", src)
-        self.assertIn("v.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)", src)
+        self.assertIn("pub fn after(mut self, v: jiff::Timestamp) -> Self {", src)
+        self.assertIn('pairs.push(("after", gadk_platform::time_text::format(*v)));', src)
         self.assertIn("pub fn version(mut self, v: u64) -> Self {", src)
         self.assertIn('pairs.push(("version", v.to_string()));', src)
         self.assertIn("#[derive(Debug, Clone, PartialEq, Default)]\n#[non_exhaustive]\n"

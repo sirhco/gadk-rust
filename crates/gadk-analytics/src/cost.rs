@@ -23,11 +23,11 @@
 //! ```
 //! use std::sync::Arc;
 //!
-//! use chrono::{TimeZone, Utc};
 //! use gadk_analytics::cost::{CostSum, cost_of};
 //! use gadk_analytics::testutil::{FakeHttp, reply};
 //! use gadk_analytics::{AnalyticsSource, BigQueryTable};
 //! use gadk_bigquery::{BigQueryClient, NoAuth};
+//! use jiff::{SignedDuration, Timestamp};
 //!
 //! # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
 //! // One scripted `jobs.query` reply: a single breakdown row.
@@ -48,8 +48,8 @@
 //!     BigQueryTable::new("data-proj", "agent_analytics", "agent_events"),
 //!     1_073_741_824,
 //! );
-//! let end = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
-//! let breakdown = source.breakdown(end - chrono::TimeDelta::hours(24), end).await?;
+//! let end: Timestamp = "2026-11-20T12:00:00Z".parse().unwrap();
+//! let breakdown = source.breakdown(end - SignedDuration::from_hours(24), end).await?;
 //! let prices = gadk_eval_monitor::PriceTable::from_yaml(
 //!     "- model: gemini-3.8-flash\n  input: 0.30\n  output: 2.50\n",
 //! )

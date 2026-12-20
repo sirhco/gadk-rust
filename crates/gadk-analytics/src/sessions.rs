@@ -25,15 +25,15 @@
 //! ```
 //! use std::sync::Arc;
 //!
-//! use chrono::{TimeZone, Utc};
 //! use gadk_analytics::sessions::{ROW_CAP, SESSION_CAP, SessionQuery};
 //! use gadk_analytics::testutil::{FakeHttp, SESSION_FIELDS, reply, session_cells};
 //! use gadk_analytics::{AnalyticsSource, BigQueryTable, TimeRange};
 //! use gadk_bigquery::{BigQueryClient, NoAuth};
+//! use jiff::{SignedDuration, Timestamp};
 //!
 //! # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-//! let end = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
-//! let first = end - chrono::TimeDelta::hours(2);
+//! let end: Timestamp = "2026-11-20T12:00:00Z".parse().unwrap();
+//! let first = end - SignedDuration::from_hours(2);
 //! // One scripted `jobs.query` reply: one session with one model's tokens.
 //! let http = FakeHttp::new(vec![reply(
 //!     &SESSION_FIELDS,
@@ -57,13 +57,15 @@
 //! # }).unwrap();
 //! ```
 
-use chrono::{DateTime, Utc};
+use gadk_platform::time_text;
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::cost::Usage;
 use crate::row::{param, text, timestamp, ts_param};
 use crate::source::{count, window_params};
+use crate::time::window_start;
 use crate::usage::CALL_COLUMNS;
 use crate::{AnalyticsSource, SourceError, TimeRange};
 
@@ -95,14 +97,15 @@ pub fn is_session_id(s: &str) -> bool {
 #[non_exhaustive]
 pub struct SessionCursor {
     /// The session's last activity.
-    pub at: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub at: Timestamp,
     /// The session id, as given.
     pub id: String,
 }
 
 impl SessionCursor {
     /// The cursor of the session `id` whose last activity is `at`.
-    pub fn new(at: DateTime<Utc>, id: String) -> Self {
+    pub fn new(at: Timestamp, id: String) -> Self {
         Self { at, id }
     }
 }
@@ -115,9 +118,7 @@ impl SessionCursor {
     ///
     /// [`INVALID_CURSOR`] when either value is invalid.
     pub fn parse(after: &str, after_id: &str) -> Result<Self, &'static str> {
-        let at = DateTime::parse_from_rfc3339(after)
-            .map_err(|_| INVALID_CURSOR)?
-            .with_timezone(&Utc);
+        let at = time_text::parse(after).map_err(|_| INVALID_CURSOR)?;
         if !is_session_id(after_id) {
             return Err(INVALID_CURSOR);
         }
@@ -135,7 +136,8 @@ pub struct SessionQuery {
     /// The window length.
     pub range: TimeRange,
     /// The window end (now).
-    pub end: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub end: Timestamp,
     /// Only sessions of this user.
     pub user: Option<String>,
     /// Only sessions of this root agent.
@@ -148,7 +150,7 @@ pub struct SessionQuery {
 
 impl SessionQuery {
     /// The sessions of `[end - range, end)`, unfiltered, from the newest.
-    pub fn new(range: TimeRange, end: DateTime<Utc>) -> Self {
+    pub fn new(range: TimeRange, end: Timestamp) -> Self {
         Self {
             range,
             end,
@@ -191,14 +193,15 @@ pub struct UserQuery {
     /// The window length.
     pub range: TimeRange,
     /// The window end (now).
-    pub end: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub end: Timestamp,
     /// Only sessions of this root agent count.
     pub agent: Option<String>,
 }
 
 impl UserQuery {
     /// The users of `[end - range, end)`, counting every agent.
-    pub fn new(range: TimeRange, end: DateTime<Utc>) -> Self {
+    pub fn new(range: TimeRange, end: Timestamp) -> Self {
         Self {
             range,
             end,
@@ -224,9 +227,11 @@ pub struct SessionRow {
     /// The root agent of that row; empty when none.
     pub agent: String,
     /// The first activity row.
-    pub first: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub first: Timestamp,
     /// The last activity row.
-    pub last: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub last: Timestamp,
     /// Distinct non-empty invocation ids.
     pub turns: u64,
     /// `LLM_ERROR` and `TOOL_ERROR` rows and rows with status `ERROR`.
@@ -246,8 +251,8 @@ impl SessionRow {
         session_id: String,
         user: String,
         agent: String,
-        first: DateTime<Utc>,
-        last: DateTime<Utc>,
+        first: Timestamp,
+        last: Timestamp,
         turns: u64,
         errors: u64,
         ups: u64,
@@ -309,7 +314,8 @@ pub struct UserRow {
     /// Latest boolean scores that are `false`.
     pub downs: u64,
     /// The last activity of those sessions.
-    pub last: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub last: Timestamp,
     /// The `LLM_RESPONSE` tokens per model.
     pub tokens: Vec<(String, Usage)>,
 }
@@ -324,7 +330,7 @@ impl UserRow {
         errors: u64,
         ups: u64,
         downs: u64,
-        last: DateTime<Utc>,
+        last: Timestamp,
         tokens: Vec<(String, Usage)>,
     ) -> Self {
         Self {
@@ -374,7 +380,7 @@ impl AnalyticsSource {
         row_cap: u32,
     ) -> Result<SessionPage, SourceError> {
         let sql = session_rows_sql(&self.table_path()?, q.after.is_some());
-        let mut params = window_params(q.end - q.range.duration(), q.end);
+        let mut params = window_params(window_start(q.end, q.range), q.end);
         params.push(param("user", "STRING", q.user.clone()));
         params.push(param("agent", "STRING", q.agent.clone()));
         params.push(param("session", "STRING", q.session.clone()));
@@ -429,7 +435,7 @@ impl AnalyticsSource {
         row_cap: u32,
     ) -> Result<UserPage, SourceError> {
         let sql = user_rows_sql(&self.table_path()?);
-        let mut params = window_params(q.end - q.range.duration(), q.end);
+        let mut params = window_params(window_start(q.end, q.range), q.end);
         params.push(param("agent", "STRING", q.agent.clone()));
         params.push(param("session", "STRING", None));
         params.push(param("limit", "INT64", Some((cap + 1).to_string())));
@@ -665,9 +671,11 @@ pub struct TurnRow {
     /// A trace id of its rows.
     pub trace_id: Option<String>,
     /// Its first activity row.
-    pub start: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub start: Timestamp,
     /// Its `INVOCATION_COMPLETED` row.
-    pub end: Option<DateTime<Utc>>,
+    #[serde(with = "gadk_platform::time_text::option")]
+    pub end: Option<Timestamp>,
     /// Its error rows.
     pub errors: u64,
     /// The tools it called, distinct, in first-call order.
@@ -684,8 +692,8 @@ impl TurnRow {
     pub fn new(
         invocation_id: String,
         trace_id: Option<String>,
-        start: DateTime<Utc>,
-        end: Option<DateTime<Utc>>,
+        start: Timestamp,
+        end: Option<Timestamp>,
         errors: u64,
         tools: Vec<String>,
         tokens: Vec<(String, Usage)>,
@@ -710,8 +718,8 @@ impl AnalyticsSource {
     pub async fn session_turns(
         &self,
         id: &str,
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
+        start: Timestamp,
+        end: Timestamp,
     ) -> Result<Vec<TurnRow>, SourceError> {
         let sql = session_turns_sql(&self.table_path()?);
         let mut params = window_params(start, end);
@@ -758,8 +766,7 @@ fn turn_row(row: &Map<String, Value>) -> Result<TurnRow, SourceError> {
     let end = row
         .get("completed")
         .and_then(Value::as_str)
-        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-        .map(|t| t.with_timezone(&Utc));
+        .and_then(|s| time_text::parse(s).ok());
     Ok(TurnRow {
         invocation_id,
         trace_id: text(row, "trace_id"),
@@ -849,8 +856,8 @@ ORDER BY start, invocation_id"
 mod tests {
     use std::sync::Arc;
 
-    use chrono::{TimeDelta, TimeZone};
     use gadk_bigquery::{BigQueryClient, NoAuth};
+    use jiff::SignedDuration;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -1096,13 +1103,13 @@ FROM page
 LEFT JOIN ut ON ut.user_id = page.user_id
 ORDER BY last DESC, user_id, model";
 
-    fn end() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 16, 12, 0, 0).unwrap()
+    fn end() -> Timestamp {
+        time_text::parse("2026-11-16T12:00:00Z").unwrap()
     }
 
     /// `end()` minus `secs` seconds and 250 microseconds.
-    fn ago(secs: i64) -> DateTime<Utc> {
-        end() - TimeDelta::seconds(secs) - TimeDelta::microseconds(250)
+    fn ago(secs: i64) -> Timestamp {
+        end() - SignedDuration::from_secs(secs) - SignedDuration::from_micros(250)
     }
 
     fn source(fake: &Arc<FakeHttp>) -> AnalyticsSource {
@@ -1575,7 +1582,7 @@ ORDER BY last DESC, user_id, model";
             TurnCells::new("inv-2", ago(300)).cells(),
         ])]);
         let turns = source(&fake)
-            .session_turns("Sess-AB", end() - TimeDelta::days(7), end())
+            .session_turns("Sess-AB", end() - SignedDuration::from_hours(24 * 7), end())
             .await
             .unwrap();
         assert_eq!(
@@ -1644,7 +1651,7 @@ ORDER BY last DESC, user_id, model";
     async fn a_turn_row_without_an_invocation_id_is_an_error() {
         let fake = FakeHttp::new(vec![turn_reply(vec![TurnCells::new("", ago(60)).cells()])]);
         let err = source(&fake)
-            .session_turns("s-1", end() - TimeDelta::days(7), end())
+            .session_turns("s-1", end() - SignedDuration::from_hours(24 * 7), end())
             .await
             .unwrap_err();
         assert_eq!(
@@ -1669,7 +1676,8 @@ ORDER BY last DESC, user_id, model";
                 "invocation_id": "i", "start": "2026-01-02T03:04:05Z", "completed": completed,
             });
             let turn = turn_row(row.as_object().unwrap()).unwrap();
-            let nanos = [Some(turn.start), turn.end].map(|t| t?.timestamp_nanos_opt());
+            let nanos =
+                [Some(turn.start), turn.end].map(|t| i64::try_from(t?.as_nanosecond()).ok());
             (completed, json!(nanos))
         })
         .collect();

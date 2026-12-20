@@ -276,8 +276,9 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
-    use chrono::{DateTime, TimeDelta};
     use gadk_model::Llm;
+    use gadk_platform::{time_text, time_unix};
+    use jiff::SignedDuration;
 
     use crate::guard_report::{Action, Verdict};
     use crate::report::Window;
@@ -378,11 +379,11 @@ mod tests {
         action: Action,
         applied: bool,
     ) -> GuardReport {
-        let to = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let to = time_unix::from_unix(1_800_000_000, 0).unwrap();
         serde_json::from_value(serde_json::json!({
             "spec": spec,
-            "generated_at": to,
-            "window": Window { from: to - TimeDelta::hours(1), to },
+            "generated_at": time_text::format(to),
+            "window": Window { from: to - SignedDuration::from_hours(1), to },
             "source": "bigquery:p.d.t",
             "prompt": "support",
             "label": "production",

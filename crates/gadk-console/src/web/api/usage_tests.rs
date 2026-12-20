@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use gadk_analytics::testutil::{FakeHttp, TREND_FIELDS, param_value, reply};
+use gadk_platform::time_unix;
 use http::header::{HOST, ORIGIN};
 use http::{Request, StatusCode};
 use serde_json::{Value, json};
@@ -399,7 +400,7 @@ async fn a_write_method_on_a_route_is_the_405_and_head_follows_get() {
 async fn the_trend_start_matches_the_recording() {
     let fake = FakeHttp::new(vec![trend_reply(false)]);
     let state = crate::web::AppState {
-        now: || chrono::DateTime::from_timestamp(1_767_323_045, 100_000_000).unwrap(),
+        now: || time_unix::from_unix(1_767_323_045, 100_000_000).unwrap(),
         ..bq_state(&fake, true)
     };
     let (_, _, body) = api_get(state, "/api/v1/usage/trend").await;

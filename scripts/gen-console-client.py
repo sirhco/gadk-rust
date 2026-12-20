@@ -29,6 +29,11 @@ PARAM_SCHEMA_KEYS = {"type", "enum", "format", "minimum", "default"}
 # that value when set. Any other enum is an error.
 RANGE_ENUMS = {("1h", "6h", "24h", "7d", "30d"): "UsageRange", ("1h", "6h", "24h", "7d"): "Range"}
 RANGE_DOC = "A time window ending now."
+# The type of a date-time, the module that writes and reads its text (jiff's own serde text
+# differs), and the error for a date-time where no field attribute can name that module.
+TIME = "jiff::Timestamp"
+TIME_TEXT = "gadk_platform::time_text"
+TIME_PLACE = "a date-time is supported as a property only"
 STRUCT_DERIVE = "#[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]"
 KEYWORDS = {"as", "async", "await", "break", "const", "continue", "dyn", "else", "enum", "extern",
             "false", "fn", "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut",
@@ -155,7 +160,7 @@ class Gen:
         if fmt is not None and (t, fmt) != ("string", "date-time"):
             raise GenError(f"{where}: unsupported format {fmt!r}")
         if t == "string":
-            rt = "chrono::DateTime<chrono::Utc>" if fmt == "date-time" else "String"
+            rt = TIME if fmt == "date-time" else "String"
         elif t == "integer":
             minimum = schema.get("minimum")
             rt = "u64" if isinstance(minimum, (int, float)) and minimum >= 0 else "i64"
@@ -168,6 +173,8 @@ class Gen:
             if not isinstance(items, dict):
                 raise GenError(f"{where}: an array needs an items schema")
             inner, inner_null = self.rust_type(items, f"{where}.items", inline_name)
+            if inner == TIME:
+                raise GenError(f"{where}.items: {TIME_PLACE}")
             rt = f"Vec<Option<{inner}>>" if inner_null else f"Vec<{inner}>"
         elif t == "object":
             self.emit_object(inline_name, schema, description(schema, where), where)
@@ -188,9 +195,16 @@ class Gen:
             pwhere = f"{where}.{pname}"
             ptext = description(prop, pwhere)
             rt, nullable = self.rust_type(prop, pwhere, name + pascal(pname))
-            if nullable or pname not in required:
+            optional = nullable or pname not in required
+            attr = ""
+            if rt == TIME:
+                # serde reads a missing `Option` field as `None` only without `with`, hence the
+                # `default`.
+                attr = (f'    #[serde(default, with = "{TIME_TEXT}::option")]\n' if optional
+                        else f'    #[serde(with = "{TIME_TEXT}")]\n')
+            if optional:
                 rt = f"Option<{rt}>"
-            fields.append(doc(ptext, "    ") + f"    pub {ident(pname, pwhere)}: {rt},\n")
+            fields.append(doc(ptext, "    ") + attr + f"    pub {ident(pname, pwhere)}: {rt},\n")
         self.items.append(
             doc(text) + STRUCT_DERIVE + "\n#[non_exhaustive]\n"
             + f"pub struct {name} {{\n" + "".join(fields) + "}\n"
@@ -230,6 +244,8 @@ class Gen:
             fields = []
             for i, item in enumerate(prefix):
                 rt, item_null = self.rust_type(item, f"{where}.prefixItems[{i}]", f"{name}{i}")
+                if rt == TIME:
+                    raise GenError(f"{where}.prefixItems[{i}]: {TIME_PLACE}")
                 rt = f"Option<{rt}>" if item_null else rt
                 own = item.get("description") if isinstance(item, dict) else None
                 etext = own if isinstance(own, str) and own.strip() else f"Element {i}."
@@ -279,7 +295,7 @@ class Gen:
                 raise GenError(f"{where}: unsupported enum {list(values)}")
         elif t == "string":
             if fmt == "date-time":
-                out.update(kind="date-time", rust="chrono::DateTime<chrono::Utc>")
+                out.update(kind="date-time", rust=TIME)
             else:
                 out.update(kind="string", rust="String")
         elif t == "integer":
@@ -388,7 +404,7 @@ class Gen:
             value = {
                 "enum": "v.as_str().to_owned()",
                 "string": "v.clone()",
-                "date-time": "v.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)",
+                "date-time": f"{TIME_TEXT}::format(*v)",
                 "integer": "v.to_string()",
                 "number": "v.to_string()",
             }[p["kind"]]

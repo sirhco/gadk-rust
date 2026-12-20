@@ -18,9 +18,9 @@ use axum::Router;
 use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
-use chrono::{DateTime, Utc};
 use gadk_analytics::review::{Cursor, at_text};
 use http::StatusCode;
+use jiff::Timestamp;
 
 use super::AppState;
 use super::pages::error::{error_page, source_error_in};
@@ -40,7 +40,7 @@ pub(crate) fn routes() -> Router<AppState> {
 }
 
 /// `/traces/{id}?{queue}&at={first}`: trace `trace_id` in review mode.
-pub(crate) fn review_link(q: &ReviewQueue, trace_id: &str, first: DateTime<Utc>) -> String {
+pub(crate) fn review_link(q: &ReviewQueue, trace_id: &str, first: Timestamp) -> String {
     format!(
         "/traces/{}?{}&at={}",
         percent_encode(trace_id),
@@ -154,10 +154,10 @@ async fn next(
 mod tests {
     use std::sync::Arc;
 
-    use chrono::{DateTime, TimeDelta, Utc};
     use gadk_bigquery::{BigQueryClient, NoAuth};
     use http::StatusCode;
     use http::header::LOCATION;
+    use jiff::{SignedDuration, Timestamp};
     use serde_json::json;
 
     use super::{next_link, review_link};
@@ -187,8 +187,8 @@ mod tests {
     }
 
     /// `fixed_now` minus `secs` seconds and 250 microseconds.
-    fn ago(secs: i64) -> DateTime<Utc> {
-        fixed_now() - TimeDelta::seconds(secs) - TimeDelta::microseconds(250)
+    fn ago(secs: i64) -> Timestamp {
+        fixed_now() - SignedDuration::from_secs(secs) - SignedDuration::from_micros(250)
     }
 
     fn queue(pairs: &[(&str, &str)]) -> ReviewQueue {

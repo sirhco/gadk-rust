@@ -18,7 +18,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use super::{BigQueryTranscriptSource, cell_str, string_array_param, timestamp_param};
@@ -37,7 +37,7 @@ impl ScoreSink for BigQueryTranscriptSource {
     async fn existing(
         &self,
         rows: &[JudgeRow],
-        since: DateTime<Utc>,
+        since: Timestamp,
     ) -> Result<HashSet<(String, String)>, MonitorError> {
         if rows.is_empty() {
             return Ok(HashSet::new());
@@ -122,7 +122,7 @@ fn distinct<'a>(values: impl Iterator<Item = &'a str>) -> Vec<String> {
 
 /// `@start` (`since`), `@ids` (the rows' invocation ids) and `@names` (their names), each
 /// distinct in first-seen order.
-fn existing_params(rows: &[JudgeRow], since: DateTime<Utc>) -> Vec<Value> {
+fn existing_params(rows: &[JudgeRow], since: Timestamp) -> Vec<Value> {
     vec![
         timestamp_param("start", since),
         string_array_param(

@@ -18,7 +18,6 @@ use axum::Router;
 use axum::extract::{Query, State};
 use axum::response::Response;
 use axum::routing::get;
-use chrono::TimeDelta;
 use gadk_analytics::cost::CostSum;
 use gadk_analytics::usage::{TOP_TRACES, UsageRange};
 use http::StatusCode;
@@ -27,7 +26,9 @@ use serde::Deserialize;
 use super::AppState;
 use super::pages::error::{error_page, source_error_in};
 use super::pages::layout::{Nav, html};
-use super::pages::usage::{self, NEEDS_BIGQUERY, Totals, agent_label, group, prompt_label};
+use super::pages::usage::{
+    self, NEEDS_BIGQUERY, Totals, agent_label, bucket_time, group, prompt_label,
+};
 use crate::csv::{Csv, Field, filename, response};
 use crate::prices::cost_of;
 
@@ -165,7 +166,7 @@ async fn usage_csv(State(state): State<AppState>, Query(p): Query<UsageCsvParams
                 usage: calls.usage,
                 cost,
             };
-            let bucket_start = start + TimeDelta::seconds(c.bucket as i64 * bucket_seconds);
+            let bucket_start = bucket_time(start, c.bucket, bucket_seconds);
             let mut row = vec![
                 Field::Time(bucket_start),
                 Field::Text(calls.model.clone()),

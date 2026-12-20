@@ -14,8 +14,8 @@
 
 //! The prompt detail page: versions, diff, label and rollout forms.
 
-use chrono::SecondsFormat;
 use gadk_analytics::prompts::{AgreementNames, AgreementRow, FeedbackRow};
+use gadk_platform::time_text::{self, Fraction};
 use maud::{Markup, html};
 
 use super::cost::{NO_PRICES, PARTIAL_NOTE};
@@ -579,7 +579,7 @@ pub(crate) fn render(
                             @for (l, p) in &v.rollouts { span class="chip" { (l) " " (p) "%" } }
                         }
                         td class="mono" {
-                            (v.created_at.to_rfc3339_opts(SecondsFormat::Secs, true))
+                            (time_text::format_with(v.created_at, Fraction::Secs))
                         }
                         td { (v.author) }
                         td { (v.message) }

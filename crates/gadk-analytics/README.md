@@ -8,9 +8,9 @@ and users, prompt-version metrics, scores and review queues. It is the query lay
 ## Quick example
 
 ```rust,ignore
-use chrono::{TimeDelta, Utc};
 use gadk_analytics::{AnalyticsSource, BigQueryTable};
 use gadk_bigquery::BigQueryClient;
+use jiff::{SignedDuration, Timestamp};
 
 let source = AnalyticsSource::new(
     BigQueryClient::new(),                    // Application Default Credentials
@@ -18,8 +18,8 @@ let source = AnalyticsSource::new(
     BigQueryTable::parse_url("bigquery://my-project.agent_analytics.agent_events")?,
     1_073_741_824,                            // byte cap per query (1 GiB)
 );
-let end = Utc::now();
-let breakdown = source.breakdown(end - TimeDelta::hours(24), end).await?;
+let end = Timestamp::now();
+let breakdown = source.breakdown(end - SignedDuration::from_hours(24), end).await?;
 for cell in &breakdown.cells {
     println!("{} {} {:?}: {} calls", cell.calls.model, cell.agent, cell.prompt, cell.calls.calls);
 }

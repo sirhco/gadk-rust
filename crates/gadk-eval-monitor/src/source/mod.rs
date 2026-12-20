@@ -19,7 +19,7 @@ pub mod cloud_trace;
 pub mod mapping;
 pub mod trace_mapping;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::error::MonitorError;
 
@@ -30,9 +30,9 @@ pub use gadk_guard::run::ProductionRun;
 #[derive(Debug, Clone, PartialEq)]
 pub struct TranscriptQuery {
     /// The window start (inclusive).
-    pub from: DateTime<Utc>,
+    pub from: Timestamp,
     /// The window end (exclusive).
-    pub to: DateTime<Utc>,
+    pub to: Timestamp,
     /// Only runs of this root agent, when set.
     pub agent: Option<String>,
     /// The most runs to return.

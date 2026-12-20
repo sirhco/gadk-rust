@@ -16,7 +16,7 @@
 
 use std::fmt::Write as _;
 
-use chrono::SecondsFormat;
+use gadk_platform::time_text::{self, Fraction};
 use maud::{Markup, html};
 
 use super::layout::{Nav, page};
@@ -53,7 +53,7 @@ pub(crate) fn render(q: &TraceQuery, list: &TracePage) -> Markup {
                     @for t in &list.traces {
                         tr {
                             td { a href={ "/traces/" (t.trace_id.as_str()) } { (t.root_name) } }
-                            td class="mono" { (t.start.to_rfc3339_opts(SecondsFormat::Secs, true)) }
+                            td class="mono" { (time_text::format_with(t.start, Fraction::Secs)) }
                             td class="num" { (format!("{:.1} ms", t.duration_ms)) }
                             td { (text(&t.agent)) }
                             td class="mono" { (text(&t.session)) }

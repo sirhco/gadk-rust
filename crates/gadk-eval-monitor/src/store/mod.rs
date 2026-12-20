@@ -25,8 +25,9 @@ mod local;
 
 use std::sync::{Arc, LazyLock};
 
-use chrono::{DateTime, NaiveDateTime, Utc};
 use gadk_model::HttpClient;
+use gadk_platform::time_text;
+use jiff::{Timestamp, civil};
 use regex::Regex;
 use serde::Serialize;
 
@@ -98,7 +99,8 @@ pub struct ReportMeta {
     /// The monitor spec's name.
     pub spec: String,
     /// When the report was made.
-    pub generated_at: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub generated_at: Timestamp,
     /// The number of graded runs.
     pub runs: usize,
     /// [`MonitorReport::pass_rate`].
@@ -282,7 +284,7 @@ impl ReportStore {
         let base = format!(
             "{}-{}",
             report.spec,
-            report.generated_at.format("%Y%m%dT%H%M%SZ")
+            time_text::format_pattern(report.generated_at, "%Y%m%dT%H%M%SZ")
         );
         let json = report.to_json()?;
         self.backend.create_unique(&base, &json).await
@@ -367,7 +369,7 @@ impl ReportStore {
         let base = format!(
             "{}-{}",
             report.name,
-            report.generated_at.format("%Y%m%dT%H%M%SZ")
+            time_text::format_pattern(report.generated_at, "%Y%m%dT%H%M%SZ")
         );
         let json = report.to_json()?;
         self.experiments.create_unique(&base, &json).await
@@ -428,7 +430,7 @@ impl ReportStore {
         let base = format!(
             "{}-{}",
             report.spec,
-            report.generated_at.format("%Y%m%dT%H%M%SZ")
+            time_text::format_pattern(report.generated_at, "%Y%m%dT%H%M%SZ")
         );
         let json = report.to_json()?;
         self.guards.create_unique(&base, &json).await
@@ -505,7 +507,7 @@ const LATEST_GUARD_SCAN: usize = 200;
 fn name_key(name: &str) -> Option<(String, u32)> {
     let caps = NAME.as_ref()?.captures(name)?;
     let stamp = caps.get(1)?.as_str();
-    NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%SZ").ok()?;
+    civil::DateTime::strptime("%Y%m%dT%H%M%SZ", stamp).ok()?;
     let suffix = match caps.get(2) {
         Some(n) => n.as_str().parse().ok()?,
         None => 1,
@@ -521,6 +523,7 @@ mod tests {
         CaseRun, EvalReport, MeasuredReport, RunMetrics, RunTranscript, ScoreResult, TokenCounts,
         Variant, VariantReport,
     };
+    use gadk_platform::time_unix;
 
     use crate::guard_report::{Action, Status, Unit, Verdict};
     use crate::report::{MonitoredRun, Window};
@@ -558,7 +561,7 @@ mod tests {
     pub(crate) fn guard(name: &str, secs: i64) -> GuardReport {
         serde_json::from_value(serde_json::json!({
             "spec": name,
-            "generated_at": at(secs),
+            "generated_at": time_text::format(at(secs)),
             "window": Window { from: at(secs - 3_600), to: at(secs) },
             "source": "bigquery:p.d.t",
             "prompt": "support",
@@ -1175,7 +1178,7 @@ mod tests {
             (1_767_323_045, 0),
             (-2, 999_999_500),
         ]
-        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
         let dir = tempfile::tempdir().unwrap();
         let store = ReportStore::open(&dir.path().display().to_string()).unwrap();
 

@@ -26,10 +26,10 @@
 //! ```
 //! use std::sync::Arc;
 //!
-//! use chrono::{TimeZone, Utc};
 //! use gadk_analytics::testutil::{FakeHttp, reply};
 //! use gadk_analytics::{AnalyticsSource, BigQueryTable};
 //! use gadk_bigquery::{BigQueryClient, NoAuth};
+//! use jiff::{SignedDuration, Timestamp};
 //!
 //! # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
 //! // One scripted `jobs.query` reply: a single breakdown row.
@@ -50,8 +50,8 @@
 //!     BigQueryTable::new("data-proj", "agent_analytics", "agent_events"),
 //!     1_073_741_824,
 //! );
-//! let end = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
-//! let breakdown = source.breakdown(end - chrono::TimeDelta::hours(24), end).await?;
+//! let end: Timestamp = "2026-11-20T12:00:00Z".parse().unwrap();
+//! let breakdown = source.breakdown(end - SignedDuration::from_hours(24), end).await?;
 //! let cell = &breakdown.cells[0];
 //! assert_eq!(cell.calls.model, "gemini-3.8-flash");
 //! assert_eq!((cell.calls.calls, cell.calls.usage.input), (3, 3000));
@@ -59,7 +59,7 @@
 //! # }).unwrap();
 //! ```
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -227,13 +227,13 @@ impl UsageRange {
     }
 
     /// The window length.
-    pub fn duration(self) -> TimeDelta {
+    pub fn duration(self) -> SignedDuration {
         match self {
-            UsageRange::Hour1 => TimeDelta::hours(1),
-            UsageRange::Hours6 => TimeDelta::hours(6),
-            UsageRange::Hours24 => TimeDelta::hours(24),
-            UsageRange::Days7 => TimeDelta::days(7),
-            UsageRange::Days30 => TimeDelta::days(30),
+            UsageRange::Hour1 => SignedDuration::from_hours(1),
+            UsageRange::Hours6 => SignedDuration::from_hours(6),
+            UsageRange::Hours24 => SignedDuration::from_hours(24),
+            UsageRange::Days7 => SignedDuration::from_hours(24 * 7),
+            UsageRange::Days30 => SignedDuration::from_hours(24 * 30),
         }
     }
 
@@ -277,8 +277,8 @@ impl AnalyticsSource {
     /// The model calls of `[start, end)` grouped by model, agent and prompt version.
     pub async fn breakdown(
         &self,
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
+        start: Timestamp,
+        end: Timestamp,
     ) -> Result<Breakdown, SourceError> {
         let sql = breakdown_sql(&self.table.sql_path()?);
         let mut params = window_params(start, end);
@@ -306,8 +306,8 @@ impl AnalyticsSource {
     /// per model.
     pub async fn top_traces(
         &self,
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
+        start: Timestamp,
+        end: Timestamp,
         limit: usize,
     ) -> Result<Vec<TopTrace>, SourceError> {
         let sql = top_traces_sql(&self.table.sql_path()?);
@@ -337,8 +337,8 @@ impl AnalyticsSource {
     /// dropped.
     pub async fn trend(
         &self,
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
+        start: Timestamp,
+        end: Timestamp,
         bucket_seconds: i64,
     ) -> Result<Trend, SourceError> {
         debug_assert!(bucket_seconds > 0, "bucket width {bucket_seconds}");
@@ -346,7 +346,7 @@ impl AnalyticsSource {
         let mut params = window_params(start, end);
         params.push(param("bucket", "INT64", Some(bucket_seconds.to_string())));
         let (rows, truncated) = self.run_capped(&sql, params, TREND_CAP).await?;
-        let window = (end - start).num_seconds();
+        let window = end.duration_since(start).as_secs();
         let count = (window + bucket_seconds - 1) / bucket_seconds;
         let cells = rows
             .iter()
@@ -497,8 +497,9 @@ ORDER BY 2 DESC, 1, 3"
 pub(crate) mod tests {
     use std::sync::Arc;
 
-    use chrono::{DateTime, TimeZone, Utc};
     use gadk_bigquery::{BigQueryClient, NoAuth};
+    use gadk_platform::time_text;
+    use jiff::Timestamp;
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
 
@@ -509,12 +510,12 @@ pub(crate) mod tests {
     const QUERIES: &str =
         "https://bigquery.googleapis.com/bigquery/v2/projects/billing-proj/queries";
 
-    fn start() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 19, 12, 0, 0).unwrap()
+    fn start() -> Timestamp {
+        time_text::parse("2026-11-19T12:00:00Z").unwrap()
     }
 
-    fn end() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap()
+    fn end() -> Timestamp {
+        time_text::parse("2026-11-20T12:00:00Z").unwrap()
     }
 
     fn source(fake: &Arc<FakeHttp>) -> AnalyticsSource {
@@ -864,10 +865,13 @@ ORDER BY 2 DESC, 1, 3"
         assert_eq!(UsageRange::Hours24.bucket(), (3600, 24, "hour"));
         assert_eq!(UsageRange::Days7.bucket(), (21600, 28, "6 hours"));
         assert_eq!(UsageRange::Days30.bucket(), (86400, 30, "day"));
-        assert_eq!(UsageRange::Days30.duration(), chrono::TimeDelta::days(30));
+        assert_eq!(
+            UsageRange::Days30.duration(),
+            SignedDuration::from_hours(24 * 30)
+        );
         for r in UsageRange::ALL {
             let (seconds, count, _) = r.bucket();
-            assert_eq!(r.duration().num_seconds(), seconds * count as i64, "{r:?}");
+            assert_eq!(r.duration().as_secs(), seconds * count as i64, "{r:?}");
         }
     }
 

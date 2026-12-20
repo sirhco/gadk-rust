@@ -17,7 +17,6 @@
 
 #![allow(clippy::unwrap_used)]
 
-use chrono::{DateTime, Utc};
 use gadk_analytics::TimeRange;
 use gadk_analytics::review::{Cursor, PendingTrace, at_text};
 use gadk_analytics::row::{timestamp, ts_param};
@@ -25,18 +24,20 @@ use gadk_analytics::scores::ScoreRow;
 use gadk_analytics::sessions::{
     SessionCursor, SessionQuery, SessionRow, TurnRow, UserQuery, UserRow,
 };
+use gadk_platform::time_unix;
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 const TRACE: &str = "0123456789abcdef0123456789abcdef";
 
-fn at(secs: i64, nanos: u32) -> DateTime<Utc> {
-    DateTime::from_timestamp(secs, nanos).unwrap()
+fn at(secs: i64, nanos: u32) -> Timestamp {
+    time_unix::from_unix(secs, nanos).unwrap()
 }
 
 /// With nanoseconds, whole, and before 1970.
-fn times() -> [DateTime<Utc>; 3] {
+fn times() -> [Timestamp; 3] {
     [
         at(1_767_323_045, 123_456_789),
         at(1_767_323_045, 0),
@@ -63,15 +64,15 @@ fn time_text_matches_the_recording() {
         let row = Map::from_iter([("at".to_owned(), text.into())]);
         let results = json!({
             "timestamp": match timestamp(&row, "at") {
-                Ok(t) => t.timestamp_nanos_opt().into(),
+                Ok(t) => i64::try_from(t.as_nanosecond()).ok().into(),
                 Err(e) => Value::from(e.to_string()),
             },
             "Cursor::parse": match Cursor::parse(text, TRACE) {
-                Ok(c) => c.at.timestamp_nanos_opt().into(),
+                Ok(c) => i64::try_from(c.at.as_nanosecond()).ok().into(),
                 Err(e) => Value::from(e),
             },
             "SessionCursor::parse": match SessionCursor::parse(text, "s") {
-                Ok(c) => c.at.timestamp_nanos_opt().into(),
+                Ok(c) => i64::try_from(c.at.as_nanosecond()).ok().into(),
                 Err(e) => Value::from(e),
             },
         });

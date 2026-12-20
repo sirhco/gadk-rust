@@ -33,11 +33,12 @@ pub(crate) mod traces;
 pub(crate) mod usage;
 pub(crate) mod users;
 
-use chrono::{DateTime, Utc};
+use gadk_platform::time_text;
+use jiff::Timestamp;
 
 /// `%Y-%m-%dT%H:%M:%S%.3fZ`: a time as the tables show it, to the millisecond in UTC.
-pub(crate) fn millis(t: DateTime<Utc>) -> String {
-    t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+pub(crate) fn millis(t: Timestamp) -> String {
+    time_text::format_pattern(t, "%Y-%m-%dT%H:%M:%S%.3fZ")
 }
 
 #[cfg(test)]
@@ -52,6 +53,7 @@ mod tests {
     };
     use gadk_eval::Outcome;
     use gadk_eval_monitor::Action;
+    use gadk_platform::time_unix;
     use maud::{Markup, PreEscaped};
     use serde_json::{Value, json};
 
@@ -81,7 +83,7 @@ mod tests {
                 (1_767_323_045, 0),
                 (-2, 999_999_500),
             ]
-            .map(|(secs, nanos)| page_times(DateTime::from_timestamp(secs, nanos).unwrap()))
+            .map(|(secs, nanos)| page_times(time_unix::from_unix(secs, nanos).unwrap()))
         );
         let recorded: Value =
             serde_json::from_str(include_str!("../../../testdata/time/pages.json")).unwrap();
@@ -89,7 +91,7 @@ mod tests {
     }
 
     /// Every page rendered with `t` as each of its times: page name → the times it shows.
-    fn page_times(t: DateTime<Utc>) -> Value {
+    fn page_times(t: Timestamp) -> Value {
         let mut eval = report("m", 0, &[&[Outcome::Pass]]);
         (eval.generated_at, eval.window.from, eval.window.to) = (t, t, t);
         eval.runs[0].run.started_at = t;
@@ -182,7 +184,7 @@ mod tests {
                 (1_767_323_045, 0),
                 (-2, 999_999_500),
             ]
-            .map(|(secs, nanos)| trace_times(DateTime::from_timestamp(secs, nanos).unwrap()))
+            .map(|(secs, nanos)| trace_times(time_unix::from_unix(secs, nanos).unwrap()))
         );
         let recorded: Value =
             serde_json::from_str(include_str!("../../../testdata/time/trace_page.json")).unwrap();
@@ -190,7 +192,7 @@ mod tests {
     }
 
     /// The times of a trace page with one span, one score and one log entry, each at `t`.
-    fn trace_times(t: DateTime<Utc>) -> Value {
+    fn trace_times(t: Timestamp) -> Value {
         let span = RawSpan {
             span_id: "00000000000000aa".into(),
             parent_id: None,

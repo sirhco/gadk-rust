@@ -23,11 +23,12 @@ use std::fmt;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use chrono::{DateTime, SecondsFormat, Utc};
 use futures::future::BoxFuture;
 use gadk_eval::Outcome;
 use gadk_model::HttpClient;
+use gadk_platform::time_text::{self, Fraction};
 use http::Method;
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::error::MonitorError;
@@ -63,11 +64,12 @@ pub enum MetricValue {
 /// ```
 /// use std::collections::BTreeMap;
 ///
-/// use chrono::Utc;
 /// use gadk_eval_monitor::{MetricPoint, MetricValue};
+/// use jiff::Timestamp;
 ///
 /// let labels = BTreeMap::from([("spec".to_owned(), "support".to_owned())]);
-/// let point = MetricPoint::new("monitor/pass_rate", labels, MetricValue::Double(0.9), Utc::now());
+/// let value = MetricValue::Double(0.9);
+/// let point = MetricPoint::new("monitor/pass_rate", labels, value, Timestamp::now());
 /// assert_eq!(point.metric, "monitor/pass_rate");
 /// assert_eq!(point.labels["spec"], "support");
 /// ```
@@ -81,7 +83,7 @@ pub struct MetricPoint {
     /// The value.
     pub value: MetricValue,
     /// The point's time (its interval's end).
-    pub time: DateTime<Utc>,
+    pub time: Timestamp,
 }
 
 impl MetricPoint {
@@ -91,7 +93,7 @@ impl MetricPoint {
         metric: impl Into<String>,
         labels: BTreeMap<String, String>,
         value: MetricValue,
-        time: DateTime<Utc>,
+        time: Timestamp,
     ) -> Self {
         let labels = labels
             .into_iter()
@@ -273,14 +275,14 @@ pub struct AlertRun {
     /// The alert spec's name.
     pub spec: String,
     /// When the rules were checked (the end of the window).
-    pub time: DateTime<Utc>,
+    pub time: Timestamp,
     /// One value per rule, in spec order.
     pub rules: Vec<AlertRuleValue>,
 }
 
 impl AlertRun {
     /// The run of spec `spec` at `time` with `rules`.
-    pub fn new(spec: impl Into<String>, time: DateTime<Utc>, rules: Vec<AlertRuleValue>) -> Self {
+    pub fn new(spec: impl Into<String>, time: Timestamp, rules: Vec<AlertRuleValue>) -> Self {
         Self {
             spec: spec.into(),
             time,
@@ -472,7 +474,7 @@ fn time_series(project: &str, point: &MetricPoint) -> Value {
         "metricKind": "GAUGE",
         "valueType": value_type,
         "points": [{
-            "interval": {"endTime": point.time.to_rfc3339_opts(SecondsFormat::Nanos, true)},
+            "interval": {"endTime": time_text::format_with(point.time, Fraction::Nanos)},
             "value": value,
         }],
     })
@@ -480,9 +482,10 @@ fn time_series(project: &str, point: &MetricPoint) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeDelta;
     use gadk_eval::ScoreResult;
     use gadk_model::rest::test_util::{FakeResponse, ScriptedClient};
+    use gadk_platform::time_unix;
+    use jiff::SignedDuration;
     use regex::Regex;
 
     use super::*;
@@ -742,8 +745,8 @@ mod tests {
         let to = at(1_800_000_000);
         serde_json::from_value(serde_json::json!({
             "spec": "support-guard",
-            "generated_at": to,
-            "window": Window { from: to - TimeDelta::hours(1), to },
+            "generated_at": time_text::format(to),
+            "window": Window { from: to - SignedDuration::from_hours(1), to },
             "source": "bigquery:p.d.t",
             "prompt": "support/answer",
             "label": "production",
@@ -900,7 +903,7 @@ mod tests {
     #[tokio::test]
     async fn the_body_has_one_gauge_series_per_point() {
         let client = ScriptedClient::json("{}");
-        let time = DateTime::from_timestamp(1_800_000_000, 123_456_789).unwrap();
+        let time = time_unix::from_unix(1_800_000_000, 123_456_789).unwrap();
         let points = [
             MetricPoint::new(
                 "monitor/runs",
@@ -1035,7 +1038,7 @@ mod tests {
                 (-2, 999_999_500),
             ]
             .map(|(secs, nanos)| {
-                let time = DateTime::from_timestamp(secs, nanos).unwrap();
+                let time = time_unix::from_unix(secs, nanos).unwrap();
                 let point = MetricPoint::new("m", labels(&[]), MetricValue::Int(1), time);
                 time_series("p", &point)["points"][0]["interval"].clone()
             })

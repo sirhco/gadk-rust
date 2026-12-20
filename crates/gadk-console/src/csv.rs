@@ -16,9 +16,10 @@
 //! against spreadsheet formulas, and the response that serves a body as a file.
 
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
+use gadk_platform::time_text;
 use http::StatusCode;
 use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+use jiff::Timestamp;
 
 use gadk_analytics::cost::CostSum;
 
@@ -37,7 +38,7 @@ pub(crate) enum Field {
     /// price), then whether some calls had no price (`true` / `false`).
     Cost(CostSum),
     /// A time in UTC, RFC 3339 to the millisecond: `2026-11-24T01:00:00.000Z`.
-    Time(DateTime<Utc>),
+    Time(Timestamp),
     /// `true` or `false`.
     Bool(bool),
 }
@@ -89,7 +90,7 @@ impl Csv {
             }
             Field::Time(t) => self
                 .out
-                .push_str(&t.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()),
+                .push_str(&time_text::format_pattern(*t, "%Y-%m-%dT%H:%M:%S%.3fZ")),
             Field::Bool(b) => self.out.push_str(if *b { "true" } else { "false" }),
         }
     }
@@ -114,10 +115,10 @@ impl Csv {
 
 /// `gadk-<prefix>-<range>-<yyyymmddThhmmZ>.csv`, the stamp being the window end in UTC, ending
 /// `-truncated.csv` instead when the rows were cut.
-pub(crate) fn filename(prefix: &str, range: &str, end: DateTime<Utc>, truncated: bool) -> String {
+pub(crate) fn filename(prefix: &str, range: &str, end: Timestamp, truncated: bool) -> String {
     format!(
         "gadk-{prefix}-{range}-{}{}.csv",
-        end.format("%Y%m%dT%H%MZ"),
+        time_text::format_pattern(end, "%Y%m%dT%H%MZ"),
         if truncated { "-truncated" } else { "" }
     )
 }
@@ -148,9 +149,10 @@ pub(crate) fn response(body: String, filename: &str, truncated: bool) -> Respons
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone, Utc};
+    use gadk_platform::time_unix;
     use http::StatusCode;
     use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+    use jiff::SignedDuration;
 
     use super::*;
 
@@ -199,8 +201,8 @@ mod tests {
 
     #[test]
     fn numbers_times_and_bools_are_plain() {
-        let t = Utc.with_ymd_and_hms(2026, 11, 24, 1, 0, 0).unwrap()
-            + chrono::TimeDelta::microseconds(123_999);
+        let t = time_text::parse("2026-11-24T01:00:00Z").unwrap()
+            + SignedDuration::from_micros(123_999);
         assert_eq!(
             one(&[
                 Field::Int(0),
@@ -233,7 +235,7 @@ mod tests {
 
     #[test]
     fn filenames_carry_the_range_and_the_window_end() {
-        let end = Utc.with_ymd_and_hms(2026, 11, 24, 1, 5, 59).unwrap();
+        let end = time_text::parse("2026-11-24T01:05:59Z").unwrap();
         assert_eq!(
             filename("usage-model", "24h", end, false),
             "gadk-usage-model-24h-20261124T0105Z.csv"
@@ -287,7 +289,7 @@ mod tests {
             (1_767_323_045, 0),
             (-2, 999_999_500),
         ]
-        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
 
         let got = serde_json::json!({
             "cells": times.map(|t| one(&[Field::Time(t)])),

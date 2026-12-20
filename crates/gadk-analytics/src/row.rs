@@ -21,11 +21,11 @@
 //! ```
 //! use std::sync::Arc;
 //!
-//! use chrono::{TimeZone, Utc};
 //! use gadk_analytics::row::param;
 //! use gadk_analytics::testutil::{FakeHttp, reply};
 //! use gadk_analytics::{AnalyticsSource, BigQueryTable};
 //! use gadk_bigquery::{BigQueryClient, NoAuth};
+//! use jiff::{SignedDuration, Timestamp};
 //!
 //! # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
 //! // One scripted `jobs.query` reply: a single breakdown row.
@@ -46,8 +46,8 @@
 //!     BigQueryTable::new("data-proj", "agent_analytics", "agent_events"),
 //!     1_073_741_824,
 //! );
-//! let end = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
-//! let breakdown = source.breakdown(end - chrono::TimeDelta::hours(24), end).await?;
+//! let end: Timestamp = "2026-11-20T12:00:00Z".parse().unwrap();
+//! let breakdown = source.breakdown(end - SignedDuration::from_hours(24), end).await?;
 //! assert_eq!(breakdown.cells.len(), 1);
 //! assert_eq!(
 //!     param("limit", "INT64", Some("5001".into())),
@@ -61,8 +61,9 @@
 //! # }).unwrap();
 //! ```
 
-use chrono::{DateTime, Utc};
 use gadk_bigquery::BigQueryError;
+use gadk_platform::time_text;
+use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use crate::SourceError;
@@ -111,8 +112,8 @@ pub fn param(name: &str, ty: &str, value: Option<String>) -> Value {
 }
 
 /// A TIMESTAMP parameter value: `%Y-%m-%d %H:%M:%S%.6f+00:00`.
-pub fn ts_param(t: DateTime<Utc>) -> String {
-    t.format("%Y-%m-%d %H:%M:%S%.6f+00:00").to_string()
+pub fn ts_param(t: Timestamp) -> String {
+    time_text::format_pattern(t, "%Y-%m-%d %H:%M:%S%.6f+00:00")
 }
 
 /// A non-empty STRING cell.
@@ -124,11 +125,10 @@ pub fn text(row: &Map<String, Value>, key: &str) -> Option<String> {
 }
 
 /// A TIMESTAMP cell (RFC 3339 text from `gadk-bigquery`).
-pub fn timestamp(row: &Map<String, Value>, key: &str) -> Result<DateTime<Utc>, SourceError> {
+pub fn timestamp(row: &Map<String, Value>, key: &str) -> Result<Timestamp, SourceError> {
     row.get(key)
         .and_then(Value::as_str)
-        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-        .map(|t| t.with_timezone(&Utc))
+        .and_then(|s| time_text::parse(s).ok())
         .ok_or_else(|| SourceError::BigQuery {
             status: None,
             reason: None,

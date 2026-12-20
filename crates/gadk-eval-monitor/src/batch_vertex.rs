@@ -20,11 +20,12 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
 use gadk_gemini::{ClientConfig, MapEnv, resolve};
 use gadk_model::{Backend, HttpClient};
+use gadk_platform::time_text;
 use http::Method;
+use jiff::Timestamp;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
@@ -394,7 +395,10 @@ fn run_id(now: SystemTime) -> String {
     let nanos = now
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
-    let stamp = DateTime::<Utc>::from(now).format("%Y%m%dT%H%M%SZ");
+    let stamp = time_text::format_pattern(
+        Timestamp::try_from(now).unwrap_or(Timestamp::UNIX_EPOCH),
+        "%Y%m%dT%H%M%SZ",
+    );
     format!("gadk-{stamp}-{:04x}", nanos & 0xffff)
 }
 

@@ -17,8 +17,8 @@
 //! Every query runs (and is billed) in the billing project, carries its values as query
 //! parameters and stops at the byte cap.
 
-use chrono::{DateTime, Utc};
 use gadk_bigquery::{BigQueryClient, QueryOptions, QueryResult};
+use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use crate::row::{from_bigquery, param, ts_param};
@@ -120,7 +120,7 @@ impl AnalyticsSource {
 }
 
 /// The `@start` and `@end` TIMESTAMP parameters.
-pub(crate) fn window_params(start: DateTime<Utc>, end: DateTime<Utc>) -> Vec<Value> {
+pub(crate) fn window_params(start: Timestamp, end: Timestamp) -> Vec<Value> {
     vec![
         param("start", "TIMESTAMP", Some(ts_param(start))),
         param("end", "TIMESTAMP", Some(ts_param(end))),

@@ -19,7 +19,8 @@ test-util = ["dep:gadk-model", "dep:bytes", "dep:futures", "dep:http"]
 [dependencies]
 gadk-bigquery = { workspace = true }
 gadk-eval-monitor = { workspace = true }
-chrono = { workspace = true }
+gadk-platform = { workspace = true }
+jiff = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

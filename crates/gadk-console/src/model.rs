@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::traces::{LogEntry, RawSpan};
 
@@ -37,14 +37,9 @@ pub(crate) struct SpanRow {
 }
 
 /// Microseconds from `from` to `to` (saturating; negative when `to` is earlier).
-fn micros_between(from: DateTime<Utc>, to: DateTime<Utc>) -> i64 {
-    let d = to.signed_duration_since(from);
-    d.num_microseconds()
-        .unwrap_or(if d < chrono::TimeDelta::zero() {
-            i64::MIN
-        } else {
-            i64::MAX
-        })
+fn micros_between(from: Timestamp, to: Timestamp) -> i64 {
+    let micros = to.duration_since(from).as_micros();
+    i64::try_from(micros).unwrap_or(if micros < 0 { i64::MIN } else { i64::MAX })
 }
 
 /// Tree order: roots by start time; children by start time under their parent (depth+1).
@@ -160,7 +155,7 @@ pub(crate) fn prompt_link(span: &RawSpan) -> Option<(String, u32)> {
 }
 
 /// Latest max(start, end) over the spans; None when empty.
-pub(crate) fn trace_end(spans: &[RawSpan]) -> Option<DateTime<Utc>> {
+pub(crate) fn trace_end(spans: &[RawSpan]) -> Option<Timestamp> {
     spans.iter().map(|s| s.start.max(s.end)).max()
 }
 
@@ -168,11 +163,12 @@ pub(crate) fn trace_end(spans: &[RawSpan]) -> Option<DateTime<Utc>> {
 mod tests {
     use super::*;
     use crate::traces::span_id_hex;
-    use chrono::{DateTime, Utc};
+    use gadk_platform::time_unix;
+    use jiff::Timestamp;
     use std::collections::BTreeMap;
 
-    fn at(ms: i64) -> DateTime<Utc> {
-        DateTime::from_timestamp_millis(1_700_000_000_000 + ms).unwrap()
+    fn at(ms: i64) -> Timestamp {
+        time_unix::from_micros((1_700_000_000_000 + ms) * 1_000).unwrap()
     }
 
     fn span(id: &str, parent: Option<&str>, start_ms: i64, end_ms: i64) -> RawSpan {

@@ -21,13 +21,13 @@ use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use chrono::{DateTime, Utc};
 use gadk_analytics::AnalyticsSource;
 use gadk_analytics::cost::CostSum;
 use gadk_analytics::prompts::VersionMetrics;
 use gadk_eval_monitor::MonitorError;
 use gadk_prompts::{Label, PromptSnapshot, Rollout, RolloutSnapshot, StoreError};
 use http::StatusCode;
+use jiff::Timestamp;
 use maud::{Markup, html};
 use serde::Deserialize;
 
@@ -244,7 +244,7 @@ const PASS_RATE_REPORTS: usize = 50;
 const PASS_RATE_IDS: usize = 5_000;
 
 /// One monitored run for the pass-rate column: invocation id, start, passed.
-type EvalRun = (String, DateTime<Utc>, bool);
+type EvalRun = (String, Timestamp, bool);
 
 /// The production-metrics section of prompt `name` over the `range` before now.
 async fn production_metrics(state: &AppState, name: &str, range: TimeRange) -> ProductionMetrics {
@@ -358,8 +358,8 @@ async fn pass_rates(
     reports: Option<&ReportCache>,
     source: &AnalyticsSource,
     name: &str,
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
+    start: Timestamp,
+    end: Timestamp,
 ) -> (PassColumn, BTreeMap<u32, (u64, u64)>) {
     let Some(reports) = reports else {
         return (PassColumn::Off, BTreeMap::new());
@@ -397,8 +397,8 @@ async fn pass_rates(
 /// window overlaps that range, newest first.
 async fn eval_runs(
     reports: &ReportCache,
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
+    start: Timestamp,
+    end: Timestamp,
 ) -> Result<Vec<EvalRun>, MonitorError> {
     let mut runs = Vec::new();
     for name in reports.names(PASS_RATE_REPORTS).await? {
@@ -718,9 +718,11 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
+    use gadk_platform::time_unix;
     use gadk_prompts::{FileStore, Label, NewVersion, PromptStore, Rollout};
     use http::StatusCode;
     use http::header::LOCATION;
+    use jiff::SignedDuration;
     use serde_json::json;
 
     use crate::evals::ReportCache;
@@ -1913,7 +1915,7 @@ mod tests {
         let (_dir, store) = seeded().await;
         // One report, generated an hour before now, whose runs started in the 7d range:
         // inv-0 passes, inv-1 fails, inv-2 passes.
-        let secs = fixed_now().timestamp() - 3_600;
+        let secs = time_unix::secs(fixed_now()) - 3_600;
         let r = report(
             "greet-monitor",
             secs,
@@ -2034,7 +2036,7 @@ mod tests {
 
     #[test]
     fn eval_ids_are_distinct_newest_first_and_capped() {
-        let t = |s: i64| fixed_now() - chrono::TimeDelta::seconds(s);
+        let t = |s: i64| fixed_now() - SignedDuration::from_secs(s);
         let runs = vec![
             ("a".to_owned(), t(1), true),
             ("b".to_owned(), t(2), false),
@@ -2093,7 +2095,7 @@ mod tests {
     #[tokio::test]
     async fn production_metrics_note_truncated_queries() {
         let (_dir, store) = seeded().await;
-        let secs = fixed_now().timestamp() - 3_600;
+        let secs = time_unix::secs(fixed_now()) - 3_600;
         let r = report("greet-monitor", secs, &[&[Outcome::Pass]]);
         let (_rdir, cache, _) = report_cache(&[r], 4).await;
         let stats = reply(

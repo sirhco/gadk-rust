@@ -19,7 +19,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use gadk_analytics::cost::{
     CostSum, LABEL_CACHED, LABEL_INPUT, LABEL_MODEL, LABEL_OPERATION, LABEL_OUTPUT,
     LABEL_REASONING, OP_GENERATE_CONTENT, UNKNOWN_MODEL, Usage, cost_of,
@@ -48,6 +47,8 @@ use gadk_analytics::usage::{
 };
 use gadk_analytics::{AnalyticsSource, BigQueryTable, Service, SourceError, TimeRange, TraceId};
 use gadk_bigquery::{BigQueryClient, BigQueryError, NoAuth};
+use gadk_platform::time_text;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Map, Value};
 
 type Row = Map<String, Value>;
@@ -65,9 +66,9 @@ fn the_shared_types_constructors_and_row_helpers() {
     let _: fn(&str) -> Option<TraceId> = TraceId::parse;
     let _: fn(BigQueryError) -> SourceError = from_bigquery;
     let _: fn(&str, &str, Option<String>) -> Value = param;
-    let _: fn(DateTime<Utc>) -> String = ts_param;
+    let _: fn(Timestamp) -> String = ts_param;
     let _: fn(&Row, &str) -> Option<String> = text;
-    let _: fn(&Row, &str) -> Result<DateTime<Utc>, SourceError> = timestamp;
+    let _: fn(&Row, &str) -> Result<Timestamp, SourceError> = timestamp;
     let _: [&str; 2] = [BQ_ROLES_HINT, BQ_BYTES_HINT];
 }
 
@@ -104,27 +105,27 @@ fn the_output_constructors() {
     let _: fn(String, u64, Vec<ModelCalls>) -> TopTrace = TopTrace::new;
     let _: fn(&str) -> Option<UsageRange> = UsageRange::parse;
     let _: fn(UsageRange) -> &'static str = UsageRange::as_str;
-    let _: fn(UsageRange) -> TimeDelta = UsageRange::duration;
+    let _: fn(UsageRange) -> SignedDuration = UsageRange::duration;
     let _: fn(UsageRange) -> (i64, usize, &'static str) = UsageRange::bucket;
     let _: &[UsageRange] = UsageRange::ALL;
     let _: [usize; 3] = [BREAKDOWN_CAP, TOP_TRACES, TREND_CAP];
 
-    let _: fn(DateTime<Utc>, String) -> SessionCursor = SessionCursor::new;
+    let _: fn(Timestamp, String) -> SessionCursor = SessionCursor::new;
     let _: fn(&str, &str) -> Result<SessionCursor, &'static str> = SessionCursor::parse;
-    let _: fn(TimeRange, DateTime<Utc>) -> SessionQuery = SessionQuery::new;
+    let _: fn(TimeRange, Timestamp) -> SessionQuery = SessionQuery::new;
     let _: fn(SessionQuery, String) -> SessionQuery = SessionQuery::with_user;
     let _: fn(SessionQuery, String) -> SessionQuery = SessionQuery::with_agent;
     let _: fn(SessionQuery, String) -> SessionQuery = SessionQuery::with_session;
     let _: fn(SessionQuery, SessionCursor) -> SessionQuery = SessionQuery::with_after;
-    let _: fn(TimeRange, DateTime<Utc>) -> UserQuery = UserQuery::new;
+    let _: fn(TimeRange, Timestamp) -> UserQuery = UserQuery::new;
     let _: fn(UserQuery, String) -> UserQuery = UserQuery::with_agent;
     #[allow(clippy::type_complexity)]
     let _: fn(
         String,
         String,
         String,
-        DateTime<Utc>,
-        DateTime<Utc>,
+        Timestamp,
+        Timestamp,
         u64,
         u64,
         u64,
@@ -133,7 +134,7 @@ fn the_output_constructors() {
     ) -> SessionRow = SessionRow::new;
     let _: fn(Vec<SessionRow>, bool, bool) -> SessionPage = SessionPage::new;
     #[allow(clippy::type_complexity)]
-    let _: fn(String, u64, u64, u64, u64, u64, DateTime<Utc>, Vec<(String, Usage)>) -> UserRow =
+    let _: fn(String, u64, u64, u64, u64, u64, Timestamp, Vec<(String, Usage)>) -> UserRow =
         UserRow::new;
     let _: fn(Vec<UserRow>, bool, bool) -> UserPage = UserPage::new;
     let _: fn(String, String, String) -> TurnScore = TurnScore::new;
@@ -141,8 +142,8 @@ fn the_output_constructors() {
     let _: fn(
         String,
         Option<String>,
-        DateTime<Utc>,
-        Option<DateTime<Utc>>,
+        Timestamp,
+        Option<Timestamp>,
         u64,
         Vec<String>,
         Vec<(String, Usage)>,
@@ -174,7 +175,7 @@ fn the_output_constructors() {
     let _: fn(Vec<AgreementRow>, bool) -> VersionAgreement = VersionAgreement::new;
     let _: fn(Vec<String>, Vec<String>) -> AgreementNames = AgreementNames::new;
 
-    let _: fn(DateTime<Utc>, String, String, String, String, String, String) -> ScoreRow =
+    let _: fn(Timestamp, String, String, String, String, String, String) -> ScoreRow =
         ScoreRow::new;
     let _: fn(ScoreRow, Option<f64>) -> ScoreRow = ScoreRow::with_p_pass;
     let _: fn(Vec<ScoreRow>, bool) -> TraceScores = TraceScores::new;
@@ -197,10 +198,10 @@ fn the_output_constructors() {
     let _: fn(ReviewQueue, bool) -> ReviewQueue = ReviewQueue::with_flagged;
     let _: fn(ReviewQueue, bool) -> ReviewQueue = ReviewQueue::with_judge_failed;
     let _: bool = ReviewQueue::new(TimeRange::Days7).judge_failed;
-    let _: fn(DateTime<Utc>, String) -> Cursor = Cursor::new;
+    let _: fn(Timestamp, String) -> Cursor = Cursor::new;
     let _: fn(&str, &str) -> Result<Cursor, String> = Cursor::parse;
-    let _: fn(DateTime<Utc>) -> String = at_text;
-    let _: fn(String, DateTime<Utc>, Vec<String>, u64) -> PendingTrace = PendingTrace::new;
+    let _: fn(Timestamp) -> String = at_text;
+    let _: fn(String, Timestamp, Vec<String>, u64) -> PendingTrace = PendingTrace::new;
     let _: fn(PendingTrace, Vec<JudgeScore>) -> PendingTrace = PendingTrace::with_judge;
     let _: fn(String, f64, bool) -> JudgeScore = JudgeScore::new;
     let _: usize = REVIEW_CAP;
@@ -217,7 +218,7 @@ fn the_queries() {
         BigQueryTable::new("data-proj", "agent_analytics", "agent_events"),
         1_000,
     );
-    let t = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
+    let t = time_text::parse("2026-11-20T12:00:00Z").unwrap();
     let ids = vec!["inv-1".to_owned()];
     let names = vec!["quality".to_owned()];
     let root = TraceRoot::new(None, None, "inv-1".into(), None);

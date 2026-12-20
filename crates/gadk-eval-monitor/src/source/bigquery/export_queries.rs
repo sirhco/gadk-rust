@@ -18,7 +18,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 
 use super::{
@@ -29,12 +29,13 @@ use crate::error::MonitorError;
 use crate::export::{ExportContext, ExportSource, RunScore, ScoreFilter, TraceInvocation};
 use crate::source::mapping::RunHeader;
 use crate::source::{ProductionRun, TranscriptQuery};
+use crate::spec::window_start;
 
 /// The most earlier runs of a session a case starts with.
 const HISTORY_RUNS: usize = 50;
 
 /// How long before a run its session's earlier runs are read.
-const HISTORY_WINDOW: TimeDelta = TimeDelta::days(30);
+const HISTORY_WINDOW: SignedDuration = SignedDuration::from_hours(24 * 30);
 
 #[async_trait::async_trait]
 impl ExportSource for BigQueryTranscriptSource {
@@ -65,7 +66,7 @@ impl ExportSource for BigQueryTranscriptSource {
     async fn runs(
         &self,
         ids: &[String],
-        from: DateTime<Utc>,
+        from: Timestamp,
     ) -> Result<Vec<ProductionRun>, MonitorError> {
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -98,7 +99,7 @@ impl ExportSource for BigQueryTranscriptSource {
         let columns = self.columns().await?;
         let params = vec![
             string_array_param("sessions", &sessions),
-            timestamp_param("from", first - HISTORY_WINDOW),
+            timestamp_param("from", window_start(first, HISTORY_WINDOW)),
             timestamp_param("to", last),
         ];
         let headers = run_headers(
@@ -151,7 +152,7 @@ impl ExportSource for BigQueryTranscriptSource {
     async fn contexts(
         &self,
         ids: &[String],
-        from: DateTime<Utc>,
+        from: Timestamp,
     ) -> Result<HashMap<String, ExportContext>, MonitorError> {
         let mut out: HashMap<String, ExportContext> = ids
             .iter()
@@ -204,7 +205,7 @@ impl ExportSource for BigQueryTranscriptSource {
         &self,
         filters: &[ScoreFilter],
         q: &TranscriptQuery,
-    ) -> Result<Vec<(String, DateTime<Utc>)>, MonitorError> {
+    ) -> Result<Vec<(String, Timestamp)>, MonitorError> {
         if q.limit == 0 {
             return Ok(Vec::new());
         }
@@ -634,7 +635,7 @@ mod tests {
                     &session_headers_sql(TBL, &ALL),
                     vec![
                         string_array_param("sessions", &["s".to_owned(), "u".to_owned()]),
-                        timestamp_param("from", at(T) - TimeDelta::days(30)),
+                        timestamp_param("from", at(T) - SignedDuration::from_hours(24 * 30)),
                         timestamp_param("to", at(T + 100)),
                     ],
                     &reply(&HEAD, &heads, None),
@@ -667,6 +668,31 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let none = source(replay(dir.path(), &[]));
         assert!(none.histories(&[]).await.unwrap().is_empty());
+    }
+
+    /// A start within 30 days of the earliest time, which a stored run can have.
+    #[tokio::test]
+    async fn histories_of_a_run_at_the_earliest_time_start_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let http = replay(
+            dir.path(),
+            &[
+                table_reply(&[]),
+                post(
+                    &session_headers_sql(TBL, &ALL),
+                    vec![
+                        string_array_param("sessions", &["s".to_owned()]),
+                        timestamp_param("from", Timestamp::MIN),
+                        timestamp_param("to", Timestamp::MIN),
+                    ],
+                    &reply(&HEAD, &[], None),
+                ),
+            ],
+        );
+        let mut run = session_run("r", "s", T);
+        run.started_at = Timestamp::MIN;
+        let got = source(http).histories(&[run]).await.unwrap();
+        assert!(got["r"].is_empty());
     }
 
     #[tokio::test]
