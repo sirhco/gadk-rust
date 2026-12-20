@@ -704,4 +704,45 @@ mod tests {
         }
         assert_eq!(snapshot(&mut c).await, want);
     }
+
+    /// Stored texts and their instants, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn decode_time_matches_the_recording() {
+        let recorded: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(include_str!("../testdata/time/sqlite_decode.json")).unwrap();
+        assert_eq!(recorded.len(), 16);
+        for (text, want) in recorded {
+            let t = decode_time(&text).unwrap();
+            let got =
+                i128::from(t.timestamp()) * 1_000_000_000 + i128::from(t.timestamp_subsec_nanos());
+            assert_eq!(Some(got), want.as_i64().map(i128::from), "{text}");
+        }
+    }
+
+    /// Texts written back after decoding, and the error texts, recorded from gadk 0.5.x. Do not
+    /// edit the data file.
+    #[test]
+    fn encode_time_matches_the_recording() {
+        let got: serde_json::Value = [
+            "2026-01-02 03:04:05.123456789+00:00",
+            "2026-01-02 03:04:05.120+00:00",
+            "2026-01-02T03:04:05Z",
+            "1969-12-31 23:59:58.9999995+00:00",
+            "0001-01-01 00:00:00+00:00",
+            "",
+            "x",
+            "2026-13-01",
+        ]
+        .into_iter()
+        .map(|text| {
+            (
+                text,
+                decode_time(text).map_or_else(|e| e, |t| encode_time(&t)),
+            )
+        })
+        .collect();
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../testdata/time/sqlite_encode.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }
