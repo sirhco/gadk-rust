@@ -20,7 +20,7 @@
 //! [`Session`](crate::Session) by delegating to it, so that its `append_event` can recognise its
 //! own sessions through [`Session::as_any`](crate::Session::as_any).
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use parking_lot::RwLock;
 use serde_json::{Map, Value};
 
@@ -42,7 +42,7 @@ pub struct SessionData {
 struct Inner {
     state: Map<String, Value>,
     events: Vec<Event>,
-    updated_at: DateTime<Utc>,
+    updated_at: Timestamp,
 }
 
 impl SessionData {
@@ -54,7 +54,7 @@ impl SessionData {
         id: String,
         state: Map<String, Value>,
         events: Vec<Event>,
-        updated_at: DateTime<Utc>,
+        updated_at: Timestamp,
     ) -> Self {
         Self {
             app_name,
@@ -89,12 +89,12 @@ impl SessionData {
     }
 
     /// The last update time.
-    pub fn updated_at(&self) -> DateTime<Utc> {
+    pub fn updated_at(&self) -> Timestamp {
         self.inner.read().updated_at
     }
 
     /// Sets the last update time.
-    pub fn set_updated_at(&self, t: DateTime<Utc>) {
+    pub fn set_updated_at(&self, t: Timestamp) {
         self.inner.write().updated_at = t;
     }
 
@@ -166,7 +166,7 @@ mod tests {
             "s".into(),
             Map::new(),
             events,
-            Utc::now(),
+            Timestamp::now(),
         )
     }
 
@@ -199,7 +199,7 @@ mod tests {
         assert_eq!(s.all().len(), 2);
         assert_eq!(s.events(), vec![trim_temp_delta_state(&e)]);
         assert_eq!((s.app_name(), s.user_id(), s.id()), ("app", "user", "s"));
-        let t = Utc::now();
+        let t = Timestamp::now();
         s.set_updated_at(t);
         assert_eq!(s.updated_at(), t);
     }

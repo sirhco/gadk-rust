@@ -19,16 +19,16 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
 use gadk_genai::{Content, ROLE_MODEL};
 use gadk_model::LlmResponse;
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_unix};
 use gadk_session::*;
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 use serde_json::{Map, Value, json};
 
-fn ts(secs: i64, nanos: u32) -> DateTime<Utc> {
-    DateTime::from_timestamp(secs, nanos).unwrap()
+fn ts(secs: i64, nanos: u32) -> Timestamp {
+    time_unix::from_unix(secs, nanos).unwrap()
 }
 
 fn obj(v: Value) -> Map<String, Value> {
@@ -146,7 +146,7 @@ fn test_event_json_round_trip() {
 /// number (adk-python), and absent.
 #[test]
 fn test_event_unmarshal_timestamp_dialects() {
-    let cases: &[(&str, &str, DateTime<Utc>)] = &[
+    let cases: &[(&str, &str, Timestamp)] = &[
         (
             "rfc3339 string",
             r#"{"id":"e","timestamp":"2024-12-01T08:00:00Z"}"#,
@@ -235,7 +235,7 @@ fn test_event_unmarshal_legacy_field_names() {
             ..Default::default()
         },
         id: "evt-1".into(),
-        timestamp: DateTime::from_timestamp(1733040000, 0).unwrap(),
+        timestamp: time_unix::from_unix(1733040000, 0).unwrap(),
         invocation_id: "inv-1".into(),
         branch: "root".into(),
         author: "planner".into(),

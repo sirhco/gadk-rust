@@ -19,13 +19,14 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, TimeZone, Utc};
 use gadk_genai::{Content, Part, ROLE_MODEL, ROLE_USER};
 use gadk_memory::{
     AddEventsRequest, InMemoryMemoryService, MemoryEntry, MemoryError, MemoryService,
     SearchRequest, SearchResponse, add_events_to_memory,
 };
+use gadk_platform::time_text;
 use gadk_session::{Event, Session, SessionError, State, zero_time};
+use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 /// Port of Go testSession: fixed identity and events; State/LastUpdateTime are unused.
@@ -63,7 +64,7 @@ impl Session for TestSession {
     fn events(&self) -> Vec<Event> {
         self.events.clone()
     }
-    fn last_update_time(&self) -> DateTime<Utc> {
+    fn last_update_time(&self) -> Timestamp {
         zero_time()
     }
     fn as_any(&self) -> &dyn std::any::Any {
@@ -86,9 +87,7 @@ fn text_event(id: &str, author: &str, text: &str, role: &str, ts: Option<&str>) 
     };
     e.response.content = Some(Content::from_text(text, role));
     if let Some(ts) = ts {
-        e.timestamp = DateTime::parse_from_rfc3339(ts)
-            .unwrap()
-            .with_timezone(&Utc);
+        e.timestamp = time_text::parse(ts).unwrap();
     }
     e
 }
@@ -104,7 +103,7 @@ fn entry(
         id: id.into(),
         author: author.into(),
         content: Some(Content::from_text(text, role)),
-        timestamp: ts.map(|t| DateTime::parse_from_rfc3339(t).unwrap().with_timezone(&Utc)),
+        timestamp: ts.map(|t| time_text::parse(t).unwrap()),
         custom_metadata: meta,
     }
 }
@@ -425,7 +424,7 @@ fn memory_texts(resp: &SearchResponse) -> Vec<String> {
 #[tokio::test]
 async fn test_add_events_to_memory_basic_and_entry_fields() {
     let svc = InMemoryMemoryService::new();
-    let ts = Utc.with_ymd_and_hms(2025, 1, 2, 3, 4, 5).unwrap();
+    let ts = time_text::parse("2025-01-02T03:04:05Z").unwrap();
     let mut ev = Event {
         id: "ev-1".into(),
         author: "user".into(),

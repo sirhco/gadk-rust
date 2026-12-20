@@ -17,7 +17,7 @@ gadk-firestore = { workspace = true }
 gadk-model = { workspace = true }
 gadk-platform = { workspace = true }
 async-trait = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 

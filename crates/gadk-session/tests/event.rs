@@ -20,10 +20,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use chrono::{DateTime, TimeZone, Utc};
 use gadk_genai::{CodeExecutionResult, Content, FunctionCall, FunctionResponse, Part};
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_text};
 use gadk_session::Event;
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 
 fn is_uuid(s: &str) -> bool {
@@ -37,9 +37,9 @@ fn is_uuid(s: &str) -> bool {
 /// The default platform uses the wall clock and a random UUID.
 #[test]
 fn test_new_event_defaults() {
-    let before = Utc::now();
+    let before = Timestamp::now();
     let ev = Event::new(&Platform::default(), "inv-1");
-    let after = Utc::now();
+    let after = Timestamp::now();
 
     assert_eq!(ev.invocation_id, "inv-1");
     assert!(is_uuid(&ev.id), "ID = {:?}, not a valid UUID", ev.id);
@@ -52,7 +52,7 @@ fn test_new_event_defaults() {
 
 #[test]
 fn test_new_event_uses_providers() {
-    let fixed_time = Utc.with_ymd_and_hms(2024, 1, 2, 3, 4, 5).unwrap();
+    let fixed_time = time_text::parse("2024-01-02T03:04:05Z").unwrap();
     let p = Platform::default()
         .with_time(move || fixed_time)
         .with_uuid(|| "fixed-event-id".to_string());
@@ -72,9 +72,9 @@ fn test_new_event_deterministic_replay() {
         let times = Arc::new(AtomicU32::new(0));
         Platform::default()
             .with_uuid(move || format!("event-{}", ids.fetch_add(1, Ordering::SeqCst) + 1))
-            .with_time(move || -> DateTime<Utc> {
+            .with_time(move || -> Timestamp {
                 let n = times.fetch_add(1, Ordering::SeqCst) + 1;
-                Utc.with_ymd_and_hms(2024, 1, 1, 0, 0, n).unwrap()
+                time_text::parse(&format!("2024-01-01T00:00:{n:02}Z")).unwrap()
             })
     };
     let run = |p: &Platform| vec![Event::new(p, "inv"), Event::new(p, "inv")];

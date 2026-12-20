@@ -1998,10 +1998,10 @@ name = "gadk-memory"
 version = "0.5.61"
 dependencies = [
  "async-trait",
- "chrono",
  "gadk-genai",
  "gadk-platform",
  "gadk-session",
+ "jiff 1.1.1",
  "parking_lot 0.13.0",
  "pretty_assertions",
  "serde_json",
@@ -2221,13 +2221,13 @@ name = "gadk-session"
 version = "0.5.61"
 dependencies = [
  "async-trait",
- "chrono",
  "futures",
  "gadk-genai",
  "gadk-model",
  "gadk-platform",
  "gadk-session",
  "insta",
+ "jiff 1.1.1",
  "parking_lot 0.13.0",
  "pretty_assertions",
  "rstest",
@@ -2263,12 +2263,12 @@ name = "gadk-session-firestore"
 version = "0.5.61"
 dependencies = [
  "async-trait",
- "chrono",
  "futures",
  "gadk-firestore",
  "gadk-model",
  "gadk-platform",
  "gadk-session",
+ "jiff 1.1.1",
  "serde_json",
  "tokio",
 ]

@@ -19,7 +19,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use gadk_firestore::{Document, FirestoreError};
 use gadk_session::state_util::{
     check_not_stale, extract_state_deltas, merge_states, prepare_append, require,
@@ -29,6 +28,7 @@ use gadk_session::{
     CreateRequest, DeleteRequest, Event, GetRequest, ListRequest, Session, SessionError,
     SessionService, compare_by_last_update, zero_time,
 };
+use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 
 use crate::FirestoreSessionService;
@@ -49,14 +49,12 @@ fn backoff(retry: u32) -> Duration {
     Duration::from_millis(50 << retry.saturating_sub(1).min(5)).min(Duration::from_secs(1))
 }
 
-/// `now + ttl`, at most `9999-12-31T23:59:59.999999Z`, the latest timestamp Firestore accepts.
-fn expiry(now: DateTime<Utc>, ttl: Duration) -> DateTime<Utc> {
-    let latest = DateTime::<Utc>::from_timestamp(253_402_300_799, 999_999_000)
-        .unwrap_or(DateTime::<Utc>::MAX_UTC);
-    chrono::Duration::from_std(ttl)
+/// `now + ttl`, at most [`Timestamp::MAX`], which Firestore accepts.
+fn expiry(now: Timestamp, ttl: Duration) -> Timestamp {
+    SignedDuration::try_from(ttl)
         .ok()
-        .and_then(|d| now.checked_add_signed(d))
-        .map_or(latest, |t| t.min(latest))
+        .and_then(|d| now.checked_add(d).ok())
+        .unwrap_or(Timestamp::MAX)
 }
 
 /// Why one transaction attempt failed: Firestore aborted it (another attempt may succeed), or
@@ -512,6 +510,7 @@ impl FirestoreSessionService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gadk_platform::time_text;
 
     #[test]
     fn backoff_doubles_from_50_ms_up_to_1_s() {
@@ -521,15 +520,17 @@ mod tests {
 
     #[test]
     fn expiry_adds_the_ttl_and_saturates() {
-        let now: DateTime<Utc> = "2026-01-01T00:00:00Z".parse().unwrap();
+        let now = time_text::parse("2026-01-01T00:00:00Z").unwrap();
         assert_eq!(
             expiry(now, Duration::from_secs(3600)),
-            "2026-01-01T01:00:00Z".parse::<DateTime<Utc>>().unwrap()
+            time_text::parse("2026-01-01T01:00:00Z").unwrap()
         );
-        let latest = "9999-12-31T23:59:59.999999Z"
-            .parse::<DateTime<Utc>>()
-            .unwrap();
+        let latest = Timestamp::MAX;
         assert_eq!(expiry(now, Duration::MAX), latest);
+        assert_eq!(
+            gadk_firestore::value::timestamp(latest),
+            serde_json::json!({"timestampValue": "9999-12-30T22:00:00.999999Z"})
+        );
         assert_eq!(
             expiry(now, Duration::from_secs(400 * 365 * 86_400 * 100)),
             latest

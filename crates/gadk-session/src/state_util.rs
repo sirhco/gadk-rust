@@ -16,8 +16,8 @@
 //! Helpers every [`crate::SessionService`] implementation shares: state-delta handling, the
 //! required-field check text and RFC 3339 time formatting.
 
-use chrono::{DateTime, Utc};
-use gadk_platform::{Platform, go_quote};
+use gadk_platform::{Platform, go_quote, time_text, time_unix};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 use crate::error::SessionError;
@@ -93,22 +93,24 @@ pub fn require(fields: &[(&str, &str)]) -> Result<(), SessionError> {
 }
 
 /// Formats a UTC time as RFC 3339 with trailing-zero-trimmed nanoseconds
-/// (`2026-07-17T10:00:00.0015Z`).
-pub fn go_rfc3339_nano(t: &DateTime<Utc>) -> String {
-    crate::event::go_time::format(t).unwrap_or_else(|| t.to_rfc3339())
+/// (`2026-07-17T10:00:00.0015Z`). A year below 0 is written with a sign and `+00:00` instead of
+/// `Z` (`-0001-01-01T00:00:00+00:00`), as in gadk 0.5.x.
+pub fn go_rfc3339_nano(t: Timestamp) -> String {
+    crate::event::go_time::format(t).unwrap_or_else(|| time_text::format(t).replace('Z', "+00:00"))
 }
 
 /// Truncates `t` to microsecond precision, the precision the persistent session services
 /// store.
-pub fn truncate_to_micros(t: DateTime<Utc>) -> DateTime<Utc> {
-    DateTime::from_timestamp_micros(t.timestamp_micros()).unwrap_or(t)
+pub fn truncate_to_micros(t: Timestamp) -> Timestamp {
+    time_unix::from_micros(time_unix::micros(t)).unwrap_or(t)
 }
 
 /// Formats microseconds since the Unix epoch as [`go_rfc3339_nano`] does (UTC, trailing zeros
-/// trimmed); empty for a value out of `DateTime`'s range.
+/// trimmed); empty for a year outside -262143..=262142. Other values past
+/// [`Timestamp::MIN`] or [`Timestamp::MAX`] are written as that limit.
 pub fn micros_rfc3339(us: i64) -> String {
-    DateTime::from_timestamp_micros(us)
-        .map(|t| go_rfc3339_nano(&t))
+    time_unix::from_micros(us)
+        .map(go_rfc3339_nano)
         .unwrap_or_default()
 }
 
@@ -120,8 +122,8 @@ pub fn micros_rfc3339(us: i64) -> String {
 ///
 /// `stale session error: last update time from request ({caller}) is older than in database
 /// ({stored})`, both times as [`micros_rfc3339`] formats them.
-pub fn check_not_stale(caller: DateTime<Utc>, stored: DateTime<Utc>) -> Result<(), String> {
-    let (caller_us, stored_us) = (caller.timestamp_micros(), stored.timestamp_micros());
+pub fn check_not_stale(caller: Timestamp, stored: Timestamp) -> Result<(), String> {
+    let (caller_us, stored_us) = (time_unix::micros(caller), time_unix::micros(stored));
     if stored_us > caller_us {
         return Err(format!(
             "stale session error: last update time from request ({}) is older than in database ({})",
@@ -159,7 +161,7 @@ pub fn prepare_append(event: &mut Event, platform: &Platform) -> Result<bool, St
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use chrono::{TimeZone, Utc};
+    use jiff::SignedDuration;
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value, json};
 
@@ -221,31 +223,29 @@ mod tests {
 
     #[test]
     fn go_rfc3339_nano_matches_go() {
-        let t = Utc.with_ymd_and_hms(2026, 7, 17, 10, 0, 0).unwrap();
-        assert_eq!(go_rfc3339_nano(&t), "2026-07-17T10:00:00Z");
-        let t = t + chrono::Duration::microseconds(1500);
-        assert_eq!(go_rfc3339_nano(&t), "2026-07-17T10:00:00.0015Z");
+        let t = time_text::parse("2026-07-17T10:00:00Z").unwrap();
+        assert_eq!(go_rfc3339_nano(t), "2026-07-17T10:00:00Z");
+        let t = t + SignedDuration::from_micros(1500);
+        assert_eq!(go_rfc3339_nano(t), "2026-07-17T10:00:00.0015Z");
     }
 
     #[test]
     fn truncate_to_micros_drops_nanoseconds() {
-        let t: DateTime<Utc> = "2026-01-02T03:04:05.123456789Z".parse().unwrap();
+        let t = time_text::parse("2026-01-02T03:04:05.123456789Z").unwrap();
         assert_eq!(
             truncate_to_micros(t),
-            "2026-01-02T03:04:05.123456Z"
-                .parse::<DateTime<Utc>>()
-                .unwrap()
+            time_text::parse("2026-01-02T03:04:05.123456Z").unwrap()
         );
-        let whole = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        let whole = time_text::parse("2026-01-02T03:04:05Z").unwrap();
         assert_eq!(truncate_to_micros(whole), whole);
     }
 
     #[test]
     fn micros_rfc3339_trims_trailing_zeros() {
-        let t = Utc.with_ymd_and_hms(2026, 7, 17, 10, 0, 0).unwrap();
-        assert_eq!(micros_rfc3339(t.timestamp_micros()), "2026-07-17T10:00:00Z");
+        let t = time_text::parse("2026-07-17T10:00:00Z").unwrap();
+        assert_eq!(micros_rfc3339(time_unix::micros(t)), "2026-07-17T10:00:00Z");
         assert_eq!(
-            micros_rfc3339(t.timestamp_micros() + 1500),
+            micros_rfc3339(time_unix::micros(t) + 1500),
             "2026-07-17T10:00:00.0015Z"
         );
         assert_eq!(micros_rfc3339(i64::MIN), "");
@@ -253,15 +253,18 @@ mod tests {
 
     #[test]
     fn check_not_stale_refuses_only_a_later_stored_time() {
-        let caller = Utc.with_ymd_and_hms(2000, 1, 1, 0, 0, 7).unwrap();
-        let stored = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+        let caller = time_text::parse("2000-01-01T00:00:07Z").unwrap();
+        let stored = time_text::parse("2026-01-01T00:00:00Z").unwrap();
         assert_eq!(check_not_stale(stored, stored), Ok(()));
         assert_eq!(check_not_stale(stored, caller), Ok(()));
         // Nanoseconds below the microsecond are ignored.
         assert_eq!(
-            check_not_stale(caller, caller + chrono::Duration::nanoseconds(999)),
+            check_not_stale(caller, caller + SignedDuration::from_nanos(999)),
             Ok(())
         );
+        // Before 1970 too, where the stored copy is rounded down, not toward 1970.
+        let old = time_unix::from_unix(-2, 999_999_500).unwrap();
+        assert_eq!(check_not_stale(truncate_to_micros(old), old), Ok(()));
         assert_eq!(
             check_not_stale(caller, stored).unwrap_err(),
             "stale session error: last update time from request (2000-01-01T00:00:07Z) is older than in database (2026-01-01T00:00:00Z)"
@@ -277,16 +280,14 @@ mod tests {
         assert!(partial.id.is_empty());
 
         let mut ev = crate::Event {
-            timestamp: "2026-01-02T03:04:05.123456789Z".parse().unwrap(),
+            timestamp: time_text::parse("2026-01-02T03:04:05.123456789Z").unwrap(),
             ..Default::default()
         };
         assert_eq!(prepare_append(&mut ev, &platform), Ok(true));
         assert_eq!(ev.id, Platform::deterministic(7).new_uuid());
         assert_eq!(
             ev.timestamp,
-            "2026-01-02T03:04:05.123456Z"
-                .parse::<DateTime<Utc>>()
-                .unwrap()
+            time_text::parse("2026-01-02T03:04:05.123456Z").unwrap()
         );
         let mut named = crate::Event {
             id: "e".into(),
@@ -312,7 +313,7 @@ mod tests {
     /// data file.
     #[test]
     fn stored_times_match_the_recording() {
-        let at = |secs, nanos| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap();
+        let at = |secs, nanos| time_unix::from_unix(secs, nanos).unwrap();
         let times = [
             at(1_767_323_045, 123_456_789),
             at(1_767_323_045, 0),
@@ -321,8 +322,8 @@ mod tests {
             at(-62_198_755_200, 0),
         ];
 
-        let text = times.map(|t| go_rfc3339_nano(&t));
-        let truncated = times.map(|t| go_rfc3339_nano(&truncate_to_micros(t)));
+        let text = times.map(go_rfc3339_nano);
+        let truncated = times.map(|t| go_rfc3339_nano(truncate_to_micros(t)));
         let micros = [
             1_767_323_045_123_456,
             1_767_323_045_000_000,

@@ -130,7 +130,7 @@ async fn stale_and_ttl(cfg: FirestoreConfig) {
     );
 
     let current = a.get(get).await.unwrap();
-    let ttl_written = chrono::Utc::now();
+    let ttl_written = jiff::Timestamp::now();
     a.append_event(
         current.as_ref(),
         &mut Event::new(&Platform::default(), "inv-a2"),
@@ -153,11 +153,11 @@ async fn stale_and_ttl(cfg: FirestoreConfig) {
     assert!(!has(1), "the event written without a TTL has no expire_at");
     assert!(has(2), "the event written by the TTL service has expire_at");
     // `expire_at` is about a day after the TTL service's write, which catches a unit mistake.
-    let want = ttl_written + chrono::Duration::seconds(86_400);
+    let want = ttl_written + jiff::SignedDuration::from_secs(86_400);
     for i in [0, 2] {
         let fields = &found[i].as_ref().unwrap().fields;
         let got = get_timestamp(fields, "expire_at").unwrap();
-        let off = (got - want).num_seconds().abs();
+        let off = got.duration_since(want).as_secs().abs();
         assert!(
             off <= 600,
             "expire_at of {} is {got}, want about {want}",

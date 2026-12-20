@@ -14,10 +14,10 @@
 
 //! The four document kinds: their fields, and reading them back.
 
-use chrono::{DateTime, Utc};
 use gadk_firestore::value::{get_integer, get_string, get_timestamp, integer, string, timestamp};
 use gadk_firestore::{Document, FirestoreError};
 use gadk_session::{Event, SessionError};
+use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use crate::errors;
@@ -75,11 +75,11 @@ pub(crate) struct SessionDoc {
     pub(crate) session_id: String,
     /// The session's own keys (no `app:`, `user:` or `temp:` key).
     pub(crate) state: StateMap,
-    pub(crate) update_time: DateTime<Utc>,
+    pub(crate) update_time: Timestamp,
     /// The sequence number the next event gets.
     pub(crate) next_seq: i64,
     /// `now + ttl` of the last write, when the writing service has a TTL.
-    pub(crate) expire_at: Option<DateTime<Utc>>,
+    pub(crate) expire_at: Option<Timestamp>,
 }
 
 impl SessionDoc {
@@ -121,7 +121,7 @@ impl SessionDoc {
 /// TTL, `expire_at`.
 pub(crate) fn event_fields(
     event: &Event,
-    expire_at: Option<DateTime<Utc>>,
+    expire_at: Option<Timestamp>,
 ) -> Result<Value, SessionError> {
     let text =
         serde_json::to_string(event).map_err(|e| errors::wrap("failed to encode event", e))?;
@@ -203,6 +203,7 @@ pub(crate) fn sessions_query(all_users: bool) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gadk_platform::time_text;
 
     fn object(v: Value) -> Map<String, Value> {
         v.as_object().cloned().unwrap_or_default()
@@ -214,7 +215,7 @@ mod tests {
             user_id: "u".into(),
             session_id: "s".into(),
             state: object(json!({"k": [1, 2]})),
-            update_time: "2026-01-02T03:04:05.123456Z".parse().unwrap(),
+            update_time: time_text::parse("2026-01-02T03:04:05.123456Z").unwrap(),
             next_seq: 7,
             expire_at: None,
         }
@@ -240,7 +241,7 @@ mod tests {
         let none = sample();
         assert!(none.fields().get("expire_at").is_none());
         let some = SessionDoc {
-            expire_at: Some("2026-02-01T00:00:00Z".parse().unwrap()),
+            expire_at: Some(time_text::parse("2026-02-01T00:00:00Z").unwrap()),
             ..sample()
         };
         let fields = some.fields();
@@ -302,13 +303,13 @@ mod tests {
         let mut ev = Event {
             id: "e".into(),
             author: "a".into(),
-            timestamp: "2026-01-02T03:04:05.123456Z".parse().unwrap(),
+            timestamp: time_text::parse("2026-01-02T03:04:05.123456Z").unwrap(),
             ..Event::default()
         };
         ev.actions.state_delta = Some(object(json!({"k": 1})));
         let fields = event_fields(&ev, None).unwrap();
         assert!(fields.get("expire_at").is_none());
-        let t: DateTime<Utc> = "2026-02-01T00:00:00Z".parse().unwrap();
+        let t = time_text::parse("2026-02-01T00:00:00Z").unwrap();
         assert_eq!(
             event_fields(&ev, Some(t)).unwrap()["expire_at"],
             json!({"timestampValue": "2026-02-01T00:00:00.000000Z"})

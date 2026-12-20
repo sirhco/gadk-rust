@@ -21,7 +21,6 @@ mod common;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use chrono::{DateTime, Duration, Utc};
 use gadk_firestore::FirestoreConfig;
 use gadk_firestore::fake;
 use gadk_model::rest::test_util::{FakeResponse, FakeServer};
@@ -33,6 +32,7 @@ use gadk_session::{
     zero_time,
 };
 use gadk_session_firestore::FirestoreSessionService;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
 
 use common::{
@@ -47,7 +47,7 @@ fn ids(sessions: &[Arc<dyn Session>]) -> Vec<String> {
 async fn event_ids(
     svc: &FirestoreSessionService,
     recent: usize,
-    after: Option<DateTime<Utc>>,
+    after: Option<Timestamp>,
 ) -> Vec<String> {
     let got = svc
         .get(GetRequest {
@@ -183,7 +183,7 @@ async fn get_takes_the_last_events_first_then_filters_by_time() {
     let svc = service(&fake);
     let created = svc.create(create_req("app", "u", "s")).await.unwrap();
     let base = ts("2025-01-01T00:00:00Z");
-    let at = |i: i64| base + Duration::seconds(i);
+    let at = |i: i64| base + SignedDuration::from_secs(i);
     for i in 1..=5 {
         svc.append_event(created.as_ref(), &mut event(&i.to_string(), at(i)))
             .await

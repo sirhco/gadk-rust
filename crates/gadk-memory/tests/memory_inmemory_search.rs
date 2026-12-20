@@ -17,12 +17,13 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use chrono::{DateTime, Utc};
 use gadk_genai::{Content, Part, ROLE_MODEL, ROLE_USER};
 use gadk_memory::{
     AddEventsRequest, InMemoryMemoryService, MemoryService, SearchRequest, add_events_to_memory,
 };
+use gadk_platform::time_unix;
 use gadk_session::{Event, Session, SessionError, State, zero_time};
+use jiff::Timestamp;
 use serde_json::Value;
 
 /// Port of Go testSession: fixed identity and events; State/LastUpdateTime are unused.
@@ -60,7 +61,7 @@ impl Session for TestSession {
     fn events(&self) -> Vec<Event> {
         self.events.clone()
     }
-    fn last_update_time(&self) -> DateTime<Utc> {
+    fn last_update_time(&self) -> Timestamp {
         zero_time()
     }
     fn as_any(&self) -> &dyn std::any::Any {
@@ -158,7 +159,7 @@ async fn test_in_memory_service_search_memory_limit_and_session_order() {
         let events = (0..2i64)
             .map(|j| {
                 let mut e = memory_text_event(&(2 * i + j).to_string(), &["note about work"]);
-                e.timestamp = DateTime::from_timestamp(100 - 2 * i - j, 0).unwrap();
+                e.timestamp = time_unix::from_unix(100 - 2 * i - j, 0).unwrap();
                 e
             })
             .collect();
