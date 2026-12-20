@@ -1397,4 +1397,24 @@ mod tests {
             assert_eq!(safe_upload_error_summary(&err), want, "{name}");
         }
     }
+
+    /// Object names, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn object_dates_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+        assert_eq!(go_zero_time(), Some(times[3]));
+
+        let got = serde_json::json!(
+            times.map(|t| gcs_object_path("pre", t, "trace", "span", "event", 0, 1, ".txt"))
+        );
+        let recorded: Value =
+            serde_json::from_str(include_str!("../../testdata/time/object_path.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

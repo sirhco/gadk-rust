@@ -2247,4 +2247,17 @@ pub(crate) mod tests {
         assert!(writer.streams_to_finalize().await.is_empty());
         writer.wait_finalizations().await;
     }
+
+    /// The layout of [`rotation_cooldown_error`]'s local time, at a fixed instant and offsets.
+    #[test]
+    fn the_cooldown_time_is_rfc3339_with_its_offset() {
+        let t = chrono::DateTime::from_timestamp(1_767_323_045, 123_456_000).unwrap();
+        let text = |offset_secs| {
+            let offset = chrono::FixedOffset::east_opt(offset_secs).unwrap();
+            gadk_platform::go_format_rfc3339_nano(&t.with_timezone(&offset))
+        };
+        assert_eq!(text(19_800), "2026-01-02T08:34:05.123456+05:30");
+        assert_eq!(text(-12_600), "2026-01-01T23:34:05.123456-03:30");
+        assert_eq!(text(0), "2026-01-02T03:04:05.123456Z");
+    }
 }

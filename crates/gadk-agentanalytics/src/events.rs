@@ -1902,4 +1902,42 @@ mod tests {
             json!("int-1")
         );
     }
+
+    /// Epoch values written, and the timestamps read from custom metadata, recorded from gadk
+    /// 0.5.x. Do not edit the data file.
+    #[test]
+    fn epoch_values_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+
+        let read: Value = [
+            r#""2026-01-02T03:04:05.123456789Z""#,
+            r#""2026-01-02T03:04:05+02:30""#,
+            r#""1969-12-31T23:59:58.9999995Z""#,
+            r#""0001-01-01T00:00:00Z""#,
+            r#""2026-01-02T03:04:05""#,
+            r#""""#,
+            "1767323045.5",
+            "0",
+            "null",
+        ]
+        .into_iter()
+        .map(|raw| {
+            let value: Value = serde_json::from_str(raw).unwrap();
+            (raw, compaction_timestamp_value(Some(&value)))
+        })
+        .collect();
+        let got = json!({
+            "epoch_seconds": times.map(|t| epoch_seconds(Some(t))),
+            "compaction_timestamp_value": read,
+        });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/events.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

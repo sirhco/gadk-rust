@@ -1445,4 +1445,21 @@ mod tests {
         inv.note_root_agent_locked(&mut st, &id, &RootAgentInput::default(), false);
         assert_eq!(st.root_agent_name, "leaf");
     }
+
+    /// Span times in Unix nanoseconds, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn unix_nanos_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+
+        let got = serde_json::json!(times.map(unix_nanos));
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/time/unix_nanos.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

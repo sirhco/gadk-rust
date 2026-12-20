@@ -684,4 +684,21 @@ mod tests {
         assert_eq!([&q].as_slice()[0].as_row(), &row);
         assert_eq!(row.as_row(), &q.row);
     }
+
+    /// The JSON of timestamps, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn timestamp_json_matches_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+
+        let got = json!(times.map(|t| to_json_value(&RowValue::Timestamp(t))));
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/row.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }
