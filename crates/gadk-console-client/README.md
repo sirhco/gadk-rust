@@ -8,7 +8,7 @@ document, so they follow the routes the console serves.
 
 ```toml
 [dependencies]
-gadk-console-client = "0.5"
+gadk-console-client = "0.6"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 

@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
 [Migrating to gadk 0.6](https://github.com/sirhco/gadk-rust/blob/main/docs/migrating-to-0.6.md) shows how to change your code.
 
 ### Changed (breaking)
@@ -1881,7 +1883,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger â€
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.5.61...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/sirhco/gadk-rust/compare/v0.5.61...v0.6.0
 [0.5.61]: https://github.com/sirhco/gadk-rust/compare/v0.5.60...v0.5.61
 [0.5.60]: https://github.com/sirhco/gadk-rust/compare/v0.5.59...v0.5.60
 [0.5.59]: https://github.com/sirhco/gadk-rust/compare/v0.5.58...v0.5.59
