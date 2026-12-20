@@ -121,4 +121,48 @@ mod tests {
             matches!(get_integer(&f, "n"), Err(FirestoreError::Decode(m)) if m.starts_with("field n: "))
         );
     }
+
+    /// Timestamps written, and read as Unix nanoseconds, recorded from gadk 0.5.x. Do not edit
+    /// the data file.
+    #[test]
+    fn timestamps_match_the_recording() {
+        let written = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| timestamp(DateTime::<Utc>::from_timestamp(secs, nanos).unwrap()));
+        let read: Map<String, Value> = [
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05.1+02:30",
+            "1969-12-31T23:59:58.9999995Z",
+        ]
+        .into_iter()
+        .map(|text| {
+            let f = fields(json!({"t": {"timestampValue": text}}));
+            let t = get_timestamp(&f, "t").unwrap();
+            (text.into(), t.timestamp_nanos_opt().into())
+        })
+        .collect();
+
+        let got = json!({ "written": written, "read": read });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/value.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
+
+    /// The parse library's own message follows the recorded text.
+    #[test]
+    fn a_bad_timestamp_names_the_field() {
+        for text in ["", "x", "2026-01-02"] {
+            let f = fields(json!({"t": {"timestampValue": text}}));
+            let e = get_timestamp(&f, "t");
+            assert!(
+                matches!(&e, Err(FirestoreError::Decode(m)) if m.starts_with("field t: ")),
+                "{e:?}"
+            );
+        }
+    }
 }

@@ -253,4 +253,27 @@ mod tests {
         let err = decode_rows(Some(&schema), Some(&json!([{ "x": 1 }]))).unwrap_err();
         assert!(matches!(err, BigQueryError::Decode(_)), "{err:?}");
     }
+
+    /// TIMESTAMP cells, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn timestamp_cells_match_the_recording() {
+        let got: Value = [
+            "1767323045123456",
+            "1767323045100000",
+            "1767323045000000",
+            "-1000001",
+            "-62135596800000000",
+            "253402207199999999",
+            "9223372036854775807",
+            "-9223372036854775808",
+            "1.76E9",
+            "x",
+        ]
+        .into_iter()
+        .map(|cell| (cell, one(f("TIMESTAMP"), json!(cell))))
+        .collect();
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/rows.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

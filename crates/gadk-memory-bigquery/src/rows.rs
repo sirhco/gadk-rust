@@ -603,4 +603,53 @@ mod tests {
             })
         );
     }
+
+    /// Query parameters written, and cells read as Unix nanoseconds, recorded from gadk 0.5.x.
+    /// Do not edit the data file.
+    #[test]
+    fn timestamps_match_the_recording() {
+        let written = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ]
+        .map(|(secs, nanos)| {
+            let row = MemoryRow {
+                timestamp: Some(DateTime::from_timestamp(secs, nanos).unwrap()),
+                ..row("e", "t")
+            };
+            row_value(&row, false)["structValues"]["timestamp"].clone()
+        });
+        let read: Map<String, Value> = [
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05.1+02:30",
+            "1969-12-31T23:59:58.999999Z",
+        ]
+        .into_iter()
+        .map(|text| {
+            let t = entry_from_row(&meta(json!({ "timestamp": text })))
+                .unwrap()
+                .timestamp
+                .unwrap();
+            (text.into(), t.timestamp_nanos_opt().into())
+        })
+        .collect();
+
+        let got = json!({ "written": written, "read": read });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/rows.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
+
+    /// The parse library's own message follows the recorded text.
+    #[test]
+    fn a_bad_timestamp_cell_names_the_value() {
+        match entry_from_row(&meta(json!({ "timestamp": "x" }))) {
+            Err(BigQueryError::Decode(m)) => {
+                assert!(m.starts_with("memory row timestamp \"x\": "), "{m}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
 }

@@ -273,4 +273,61 @@ mod tests {
             }
         }
     }
+
+    /// `created_at` written, and read as Unix nanoseconds, recorded from gadk 0.5.x. Do not
+    /// edit the data file.
+    #[test]
+    fn created_at_matches_the_recording() {
+        let version = |created_at: DateTime<Utc>| PromptVersion {
+            name: "p".into(),
+            version: 1,
+            template: "t".into(),
+            config: None,
+            meta: VersionMeta {
+                created_at,
+                author: "a".into(),
+                message: "m".into(),
+                hash: "h".into(),
+            },
+        };
+
+        let fields = |created_at| version_fields(&version(created_at));
+        let written = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ]
+        .map(|(secs, nanos)| {
+            fields(DateTime::from_timestamp(secs, nanos).unwrap())["created_at"].clone()
+        });
+        let read: Map<String, Value> = [
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05.1+02:30",
+            "1969-12-31T23:59:58.9999995Z",
+        ]
+        .into_iter()
+        .map(|text| {
+            let mut fields = fields(DateTime::UNIX_EPOCH).as_object().unwrap().clone();
+            fields["created_at"] = json!({ "timestampValue": text });
+            let t = read_version(&fields).unwrap().meta.created_at;
+            (text.into(), t.timestamp_nanos_opt().into())
+        })
+        .collect();
+
+        let got = json!({ "written": written, "read": read });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/value.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
+
+    /// The parse library's own message follows the recorded text.
+    #[test]
+    fn a_bad_created_at_names_the_field() {
+        let fields = json!({ "created_at": { "timestampValue": "x" } });
+        match read_version(fields.as_object().unwrap()) {
+            Err(StoreError::Decode(m)) => assert!(m.starts_with("created_at: "), "{m}"),
+            other => panic!("{other:?}"),
+        }
+    }
 }
