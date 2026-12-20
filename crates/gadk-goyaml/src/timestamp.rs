@@ -16,6 +16,7 @@
 
 use std::cmp::Ordering;
 
+use gadk_platform::time_text;
 use jiff::{Timestamp, civil, tz::Offset};
 
 /// A YAML timestamp as written: a civil date and time with its offset from UTC. Equality and
@@ -30,7 +31,8 @@ pub struct YamlTimestamp {
 }
 
 impl YamlTimestamp {
-    /// The date and time `datetime` at `offset`.
+    /// The date and time `datetime` at `offset`. The text of an offset of 24 hours or more decodes
+    /// as a string, not as a timestamp.
     pub fn new(datetime: civil::DateTime, offset: Offset) -> Self {
         Self { datetime, offset }
     }
@@ -53,7 +55,7 @@ impl YamlTimestamp {
     /// RFC 3339 text: the fraction's trailing zeros trimmed, `Z` for a zero offset and `±hh:mm`
     /// otherwise.
     pub fn to_rfc3339_nano(&self) -> String {
-        let mut s = self.datetime.strftime("%Y-%m-%dT%H:%M:%S").to_string();
+        let mut s = time_text::civil_text(self.datetime);
         let nanos = self.datetime.subsec_nanosecond();
         if nanos != 0 {
             s.push('.');
@@ -140,6 +142,27 @@ mod tests {
         assert_eq!(
             ts(2001, 12, 14, 21, 100_000_000, -18_000).to_rfc3339_nano(),
             "2001-12-14T21:00:00.1-05:00"
+        );
+    }
+
+    #[test]
+    fn years_below_zero_have_four_digits() {
+        let text = |y| {
+            YamlTimestamp::new(civil::date(y, 1, 2).at(3, 4, 5, 0), Offset::UTC).to_rfc3339_nano()
+        };
+        assert_eq!(text(-44), "-0044-01-02T03:04:05Z");
+        assert_eq!(text(-1), "-0001-01-02T03:04:05Z");
+    }
+
+    #[test]
+    fn offsets_with_seconds_round_to_the_minute() {
+        assert_eq!(
+            ts(2026, 1, 2, 3, 0, 3630).to_rfc3339_nano(),
+            "2026-01-02T03:00:00+01:01"
+        );
+        assert_eq!(
+            ts(2026, 1, 2, 3, 0, -29).to_rfc3339_nano(),
+            "2026-01-02T03:00:00-00:00"
         );
     }
 }

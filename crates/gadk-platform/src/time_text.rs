@@ -82,8 +82,12 @@ pub fn format_with(t: Timestamp, fraction: Fraction) -> String {
     s
 }
 
-/// `YYYY-MM-DDThh:mm:ss`, with a sign before years below 0 (`-0001`).
-pub(crate) fn civil_text(dt: DateTime) -> String {
+/// Formats `dt` as `YYYY-MM-DDThh:mm:ss`, with a sign before years below 0 (`-0044`); the fraction
+/// is dropped and no offset is written.
+///
+/// Use it for the date and time of an RFC 3339 text whose offset is not UTC. [`format()`] and
+/// [`format_with`] write a whole UTC timestamp.
+pub fn civil_text(dt: DateTime) -> String {
     let year = match dt.year() {
         y @ ..0 => format!("{y:+05}"),
         y => format!("{y:04}"),

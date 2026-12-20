@@ -1436,7 +1436,7 @@ mod tests {
                 Ok(("!!timestamp", "ts 2001-12-14T23:59:59+05:00")),
             ),
             // Divergence (ledger 6c-1): Go "ts 2001-12-14T23:59:59-24:00" (a zone offset of
-            // 24h or more, which do not resolve).
+            // 24h or more, which does not resolve).
             (
                 "",
                 "2001-12-14T23:59:59-24:00",
@@ -1453,14 +1453,14 @@ mod tests {
                 Ok(("!!str", "str 2001-12-14T23:59:59+05:61")),
             ),
             // Divergence (ledger 6c-1): Go "ts 2001-12-14T23:59:59+24:00" (a zone offset of
-            // 24h or more, which do not resolve).
+            // 24h or more, which does not resolve).
             (
                 "",
                 "2001-12-14T23:59:59+24:00",
                 Ok(("!!str", "str 2001-12-14T23:59:59+24:00")),
             ),
             // Divergence (ledger 6c-1): Go "ts 2001-12-14T23:59:59+25:00" (a zone offset of
-            // 24h or more, which do not resolve).
+            // 24h or more, which does not resolve).
             (
                 "",
                 "2001-12-14T23:59:59+24:60",
