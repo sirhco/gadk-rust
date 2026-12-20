@@ -165,6 +165,8 @@ pub use gadk_tools as tools;
 /// re-export of `gadk-vertexai`).
 #[cfg(feature = "vertexai")]
 pub use gadk_vertexai as vertexai;
+/// The date and time library whose types gadk's APIs use.
+pub use jiff;
 
 /// Context compaction (re-export of `gadk_session::compaction`).
 ///

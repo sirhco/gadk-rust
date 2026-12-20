@@ -42,6 +42,12 @@ fn facade_modules_are_reexported() {
 }
 
 #[test]
+fn jiff_is_reexported() {
+    let t: gadk::jiff::Timestamp = gadk::platform::Platform::deterministic(0).now();
+    assert_eq!(gadk::platform::time_text::format(t), "2000-01-01T00:00:00Z");
+}
+
+#[test]
 fn facade_tools_modules_resolve() {
     // Each gadk-tools module path must resolve through the façade (the modules are filled by
     // later tasks).

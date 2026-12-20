@@ -7,6 +7,96 @@ the public API.
 
 ## [Unreleased]
 
+[Migrating to gadk 0.6](docs/migrating-to-0.6.md) shows how to change your code.
+
+### Changed (breaking)
+
+- Every public API now uses [jiff](https://docs.rs/jiff) types instead of chrono types:
+  `DateTime<Utc>` is `jiff::Timestamp` and `TimeDelta` is `jiff::SignedDuration`. APIs that use
+  `std::time::Duration` are unchanged. The reason is that chrono is unmaintained
+  (RUSTSEC-2026-0543). Use the types through `gadk::jiff`, or depend on jiff 1.
+- `gadk-platform`: `go_format_rfc3339_nano` takes a `Timestamp` by value and always writes UTC. For a
+  time with an offset, use the new `go_format_rfc3339_nano_offset`. `gadk-session`:
+  `state_util::go_rfc3339_nano` takes its time by value too.
+- `gadk-goyaml`: `GoValue::Timestamp` holds the new `YamlTimestamp` instead of a
+  `DateTime<FixedOffset>`. It keeps the date, time and offset as written, through `9999-12-31`.
+- Times later than `9999-12-30T22:00:00.999999999Z` or earlier than `-9999-01-02T01:59:59Z` read as
+  that limit (`Timestamp::MAX`, `Timestamp::MIN`), and expiry times are capped there, the
+  `expire_at` of a Firestore session included. `+` and `-` on a `Timestamp` panic outside this
+  range; use `checked_add`, `checked_sub` or `time_unix::saturating_sub` for values you do not
+  control.
+- Where 0.5.x accepted a leap second (`23:59:60`), it now reads as second 59, with its fraction kept.
+- `gadk-session-database`: some SQLite time text that gadk does not write is read differently. A date
+  and time with nothing, or a tab or newline, between them is now refused. A space before a `-` or
+  `:` in the date or time, and a lowercase `t`, are now accepted.
+- `gadk-session-database`: a PostgreSQL session or event row dated after year 9999, which 0.5.x could
+  write, now fails to load. SQLite reads such a row as `Timestamp::MAX`.
+- The errors for a time that cannot be read, for example in `gadk-session`, `gadk-firestore` and
+  `gadk-cloudtrace`, now say `invalid timestamp "<text>"` instead of chrono's wording.
+- The `Debug` text of public types that hold a time, such as `UserToken`, shows jiff's form. So do
+  the Agent Engine log lines of `gadk-server` that print an event (`Processing event: …`,
+  `Failed to convert: …`).
+- When the environment variable `TZ` names an unknown time zone, or is `localtime`, local times (for
+  example deploy folder names, the default Agent Engine display name and the launcher's log stamps)
+  are in UTC. 0.5.x used the zone of the machine.
+- gadk's default build no longer turns on chrono's `serde` feature, and `gadk-session-database` turns
+  on sqlx's `time` feature instead of its `chrono` feature. If your own code needs one of these, turn
+  it on in your manifest.
+- `gadk-mcp` uses rmcp 3.16 (3.9 before), which changes this:
+  - Connecting to an MCP server that answers `initialize` with a protocol version rmcp does not list
+    fails with `no compatible protocol version`. Listed are `2024-11-05`, `2025-03-26`,
+    `2025-06-18`, `2025-11-25` and `2026-07-28`; a server that answers `2024-10-07`, for example,
+    worked before.
+  - rmcp sends no session id at protocol version `2026-07-28`, which `ClientConfig::new` asks for. If
+    you set `Config::client_info`, give it `ProtocolVersion::LATEST_WITH_INITIALIZE` with
+    `with_protocol_version`; otherwise a server that accepts `2026-07-28` and requires its session id
+    refuses the connection. A server that answers `2026-07-28` whatever the client asks for, and
+    requires its session id, cannot be used with rmcp 3.16.
+  - In the re-exported `gadk_mcp::rmcp`, `Annotations::for_resource` and `with_timestamp` need rmcp's
+    `chrono` feature, and `sha256_digest`, `SkillIntegrityError`, `SkillResource::from_bytes` and
+    `SkillResource::verify` need its `skill-digest` feature. rmcp's `server` and `schemars` features
+    no longer turn on schemars' `chrono04` unless rmcp's `chrono` is on as well.
+  - rmcp may drop the future returned by a custom transport's `send` before it finishes. The
+    transport must not leave a partial message behind.
+
+### Added
+
+- `gadk`: `gadk::jiff` re-exports jiff.
+- `gadk-platform`: module `time_text` reads and writes the RFC 3339 text gadk uses in JSON and
+  storage: `format`, `format_with` with `Fraction`, `format_pattern`, `civil_text`, `parse`,
+  `parse_relaxed`, `TimeTextError`, and `serialize` and `deserialize` for
+  `#[serde(with = "…")]`, with an `option` submodule for optional fields.
+- `gadk-platform`: module `time_unix` converts a `Timestamp` to and from Unix time, rounding down:
+  `from_unix`, `from_micros`, `secs`, `millis`, `micros`, `subsec_nanos`. It also has `duration`,
+  which refuses a duration that is too long, and `saturating_sub`, which stops at the limits of
+  `Timestamp`.
+- `gadk-platform`: `go_format_rfc3339_nano_offset` writes a time with an offset, and
+  `go_parse_rfc3339_unix` reads RFC 3339 text as Unix seconds and nanoseconds.
+- `gadk-goyaml`: `YamlTimestamp`.
+
+### Changed
+
+- `gadk-mcp`: the default client asks for protocol version `2025-11-25`; it asked for `2026-07-28`
+  before.
+- `gadk-mcp`: when a server answers 401 during a tool call and refreshing the credential needs the
+  user's consent, the model gets the result `authorization_required`, which names the authorize
+  tool. Before, it got a plain error.
+- `gadk-mcp`: a tool result without `content` is accepted and gives an empty output. It was an error.
+- `gadk-mcp`: the default client does not declare elicitation. A server that asks for it anyway gets
+  an error instead of the answer `decline`.
+- `gadk-mcp`: a 404 while the event stream of a tool call is being resumed fails the call at once.
+  Before, the client retried without limit.
+- `gadk-mcp`: an answer over 16 MiB from a child-process server fails the call when its request id
+  can be read. Before, the call kept waiting.
+- `gadk-mcp`: the error for a malformed `initialize` or list answer names the field that is wrong.
+- `gadk-mcp`: rmcp logs the content of the requests, responses and notifications it receives only at
+  level `trace`; before, at `debug` and `info`.
+
+### Removed
+
+- chrono from the default build. The features `a2a`, `launcher`, `agentengine`, `agentregistry` and
+  `agentanalytics` still bring it in, because the A2A and Arrow crates require it.
+
 ## [0.5.61] - 2026-12-19
 
 ### Security
