@@ -4,11 +4,18 @@ on:
   pull_request:
 env:
   CARGO_TERM_COLOR: always
+  # No debug info: with it, the all-features test binaries fill the runner's disk.
+  CARGO_PROFILE_DEV_DEBUG: "0"
 jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      # The test build needs about 20 GB: drop preinstalled SDKs that gadk does not use.
+      - name: free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          df -h /
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with: { toolchain: "1.99.1", components: "rustfmt, clippy" }

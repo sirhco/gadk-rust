@@ -4,7 +4,12 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
-ignore = []
+ignore = [
+    # chrono is unmaintained (informational; no vulnerability). gadk moves to jiff in 0.6.0. The
+    # A2A crates (a2a-lf, a2a-pb, a2a-server-lf) and arrow-array still require chrono, so this
+    # stays until they drop it.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained only; required by a2a-lf and arrow-array" },
+]
 
 [licenses]
 version = 2
