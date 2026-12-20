@@ -77,3 +77,55 @@ fn deterministic_sequence_reproducible() {
     assert_ne!(seq_a[0].1, seq_a[1].1);
     assert!(uuid::Uuid::parse_str(&seq_a[0].1).is_ok());
 }
+
+/// The same patterns and expected texts for a year below 0, year 0 and a current year.
+#[test]
+fn format_pattern_writes_four_digit_years() {
+    let patterns = [
+        "%Y-%m-%d %H:%M:%S%.6f+00:00",
+        "%Y%m%dT%H%M%SZ",
+        "%Y-%m-%dT%H:%M:%S%.3fZ",
+        "%Y-%m-%d %H:%M UTC",
+        "%a, %d %b %Y %H:%M:%S GMT",
+    ];
+    let cases = [
+        (
+            -44,
+            [
+                "-0044-01-02 03:04:05.678901+00:00",
+                "-00440102T030405Z",
+                "-0044-01-02T03:04:05.678Z",
+                "-0044-01-02 03:04 UTC",
+                "Mon, 02 Jan -0044 03:04:05 GMT",
+            ],
+        ),
+        (
+            0,
+            [
+                "0000-01-02 03:04:05.678901+00:00",
+                "00000102T030405Z",
+                "0000-01-02T03:04:05.678Z",
+                "0000-01-02 03:04 UTC",
+                "Sun, 02 Jan 0000 03:04:05 GMT",
+            ],
+        ),
+        (
+            2026,
+            [
+                "2026-01-02 03:04:05.678901+00:00",
+                "20260102T030405Z",
+                "2026-01-02T03:04:05.678Z",
+                "2026-01-02 03:04 UTC",
+                "Fri, 02 Jan 2026 03:04:05 GMT",
+            ],
+        ),
+    ];
+    for (year, want) in cases {
+        let t = jiff::tz::Offset::UTC
+            .to_timestamp(jiff::civil::date(year, 1, 2).at(3, 4, 5, 678_901_000))
+            .unwrap();
+        assert_eq!(patterns.map(|p| time_text::format_pattern(t, p)), want);
+        // `%%` is a percent sign, so the `Y` after it is text.
+        assert_eq!(time_text::format_pattern(t, "%%Y"), "%Y");
+    }
+}

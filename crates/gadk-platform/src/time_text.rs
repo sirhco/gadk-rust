@@ -88,11 +88,35 @@ pub fn format_with(t: Timestamp, fraction: Fraction) -> String {
 /// Use it for the date and time of an RFC 3339 text whose offset is not UTC. [`format()`] and
 /// [`format_with`] write a whole UTC timestamp.
 pub fn civil_text(dt: DateTime) -> String {
-    let year = match dt.year() {
-        y @ ..0 => format!("{y:+05}"),
-        y => format!("{y:04}"),
-    };
+    let year = year_text(dt.year());
     format!("{year}{}", dt.strftime("-%m-%dT%H:%M:%S"))
+}
+
+/// Formats `t` in UTC with a strftime `pattern`, e.g. `%Y%m%dT%H%M%SZ`, with `%Y` as four digits
+/// after any sign (`-0044`, `0000`, `2026`).
+///
+/// It exists because jiff's `%Y` counts the sign as one of the four characters, so it is one digit
+/// short for years below 0 (`-044`). Only `%Y` is corrected: write `%Y-%m-%d`, not `%F`.
+///
+/// # Panics
+/// Panics when jiff rejects the pattern.
+pub fn format_pattern(t: Timestamp, pattern: &str) -> String {
+    let dt = Offset::UTC.to_datetime(t);
+    let year = year_text(dt.year());
+    // Split at `%%` first: the `Y` of `%%Y` is text.
+    let parts: Vec<String> = pattern
+        .split("%%")
+        .map(|part| part.replace("%Y", &year))
+        .collect();
+    t.strftime(&parts.join("%%")).to_string()
+}
+
+/// The year in four digits, after a sign when it is below 0.
+fn year_text(year: i16) -> String {
+    match year {
+        ..0 => format!("{year:+05}"),
+        _ => format!("{year:04}"),
+    }
 }
 
 /// Parses the strict RFC 3339 form: four-digit year, two-digit fields, `T`, `t` or a space
