@@ -24,8 +24,8 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use gadk_genai::Part;
+use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use crate::service::{
@@ -777,7 +777,7 @@ fn assert_artifact_version(
     if got.canonical_uri.is_empty() {
         fail!(step, "ArtifactVersion::canonical_uri is empty");
     }
-    if got.create_time == DateTime::<Utc>::default() {
+    if got.create_time == Timestamp::UNIX_EPOCH {
         fail!(step, "ArtifactVersion::create_time is zero");
     }
 }

@@ -33,7 +33,7 @@ regex = { workspace = true }
 parking_lot = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 rand = { workspace = true }
 google-cloud-auth = { workspace = true, optional = true }
 hyper = { workspace = true, optional = true, features = ["server", "http1"] }
@@ -41,6 +41,7 @@ hyper-util = { workspace = true, optional = true, features = ["tokio", "service"
 
 [dev-dependencies]
 gadk-model = { path = ".", features = ["test-util"] }
+gadk-platform = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 pretty_assertions = { workspace = true }
 rstest = { workspace = true }

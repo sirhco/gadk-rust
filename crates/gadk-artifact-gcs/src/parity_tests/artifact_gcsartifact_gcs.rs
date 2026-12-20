@@ -20,13 +20,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, TimeZone, Utc};
 use gadk_artifact::{
     ArtifactError, ArtifactService, ArtifactVersion, DeleteRequest, GetArtifactVersionRequest,
     LoadRequest, SaveRequest, VersionsRequest,
 };
 use gadk_genai::Part;
-use gadk_platform::GoWrapped;
+use gadk_platform::{GoWrapped, time_text};
+use jiff::{SignedDuration, Timestamp};
 use pretty_assertions::assert_eq;
 use serde_json::{Map, Value, json};
 
@@ -165,10 +165,10 @@ async fn test_delete_version_errors() {
 
 #[tokio::test]
 async fn test_gcs_artifact_version_fields() {
-    let first_create_time = Utc.with_ymd_and_hms(2026, 8, 31, 12, 34, 56).unwrap();
-    let second_create_time = first_create_time + chrono::Duration::minutes(1);
-    let recreate_time = second_create_time + chrono::Duration::minutes(1);
-    let at = |t: DateTime<Utc>| move || t;
+    let first_create_time = time_text::parse("2026-08-31T12:34:56Z").unwrap();
+    let second_create_time = first_create_time + SignedDuration::from_mins(1);
+    let recreate_time = second_create_time + SignedDuration::from_mins(1);
+    let at = |t: Timestamp| move || t;
 
     for (name, file_name, save_session_id, get_session_id, uri_prefix) in [
         (

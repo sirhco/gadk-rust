@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::error::TraceError;
@@ -83,9 +83,9 @@ fn quote(value: &str) -> String {
 #[non_exhaustive]
 pub struct ListRequest {
     /// The window start (`startTime`).
-    pub start: DateTime<Utc>,
+    pub start: Timestamp,
     /// The window end (`endTime`).
-    pub end: DateTime<Utc>,
+    pub end: Timestamp,
     /// How much of each trace to return.
     pub view: View,
     /// The filter terms; all must match.
@@ -130,9 +130,9 @@ pub struct Span {
     /// The span name.
     pub name: String,
     /// When the span started.
-    pub start: DateTime<Utc>,
+    pub start: Timestamp,
     /// When the span ended.
-    pub end: DateTime<Utc>,
+    pub end: Timestamp,
     /// The span's labels (its attributes, as text).
     pub labels: BTreeMap<String, String>,
 }
@@ -141,7 +141,7 @@ impl ListRequest {
     /// A request for the traces in `start..end`: [`View::RootSpan`], no filters, no order
     /// (`start_descending` false), `page_size` 0 (sent as `pageSize=0`, so Cloud Trace picks the
     /// page size) and no page token.
-    pub fn new(start: DateTime<Utc>, end: DateTime<Utc>) -> Self {
+    pub fn new(start: Timestamp, end: Timestamp) -> Self {
         Self {
             start,
             end,
@@ -179,8 +179,8 @@ impl Span {
     pub fn new(
         span_id: impl Into<String>,
         name: impl Into<String>,
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
+        start: Timestamp,
+        end: Timestamp,
     ) -> Self {
         Self {
             span_id: span_id.into(),
@@ -218,8 +218,10 @@ struct V1Span {
     span_id: String,
     #[serde(default)]
     name: String,
-    start_time: DateTime<Utc>,
-    end_time: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    start_time: Timestamp,
+    #[serde(with = "gadk_platform::time_text")]
+    end_time: Timestamp,
     parent_span_id: Option<String>,
     #[serde(default)]
     labels: BTreeMap<String, String>,
@@ -280,6 +282,8 @@ pub(crate) fn hex_span_id(decimal: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use gadk_platform::time_unix;
+
     use super::*;
 
     #[test]
@@ -333,8 +337,8 @@ mod tests {
 
     #[test]
     fn constructors_default_the_other_fields() {
-        let start = DateTime::from_timestamp(1_000, 0).unwrap();
-        let end = DateTime::from_timestamp(2_000, 0).unwrap();
+        let start = time_unix::from_unix(1_000, 0).unwrap();
+        let end = time_unix::from_unix(2_000, 0).unwrap();
 
         let req = ListRequest::new(start, end);
         assert_eq!((req.start, req.end), (start, end));
@@ -386,7 +390,7 @@ mod tests {
             let nanos = match serde_json::from_value::<V1Span>(span) {
                 Ok(s) => {
                     assert_eq!(s.end_time, s.start_time, "{text}");
-                    s.start_time.timestamp_nanos_opt()
+                    i64::try_from(s.start_time.as_nanosecond()).ok()
                 }
                 Err(_) => None,
             };

@@ -14,7 +14,8 @@
 
 //! Typed Firestore field values: builders and readers.
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use gadk_platform::time_text::{self, Fraction};
+use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use crate::error::FirestoreError;
@@ -30,8 +31,8 @@ pub fn integer(v: i64) -> Value {
 }
 
 /// A `timestampValue`: RFC 3339 in UTC with microseconds (Firestore keeps microseconds).
-pub fn timestamp(t: DateTime<Utc>) -> Value {
-    json!({ "timestampValue": t.to_rfc3339_opts(SecondsFormat::Micros, true) })
+pub fn timestamp(t: Timestamp) -> Value {
+    json!({ "timestampValue": time_text::format_with(t, Fraction::Micros) })
 }
 
 fn decode(msg: String) -> FirestoreError {
@@ -60,22 +61,19 @@ pub fn get_integer(fields: &Map<String, Value>, key: &str) -> Result<i64, Firest
 }
 
 /// The `timestampValue` of field `key`, in UTC.
-pub fn get_timestamp(
-    fields: &Map<String, Value>,
-    key: &str,
-) -> Result<DateTime<Utc>, FirestoreError> {
+pub fn get_timestamp(fields: &Map<String, Value>, key: &str) -> Result<Timestamp, FirestoreError> {
     let text = fields
         .get(key)
         .and_then(|v| v.get("timestampValue"))
         .and_then(Value::as_str)
         .ok_or_else(|| decode(format!("field {key}: want timestampValue")))?;
-    DateTime::parse_from_rfc3339(text)
-        .map(|t| t.with_timezone(&Utc))
-        .map_err(|e| decode(format!("field {key}: {e}")))
+    time_text::parse(text).map_err(|e| decode(format!("field {key}: {e}")))
 }
 
 #[cfg(test)]
 mod tests {
+    use gadk_platform::time_unix;
+
     use super::*;
 
     fn fields(v: Value) -> Map<String, Value> {
@@ -84,7 +82,7 @@ mod tests {
 
     #[test]
     fn values_round_trip() {
-        let t: DateTime<Utc> = "2026-01-02T03:04:05.123456Z".parse().unwrap();
+        let t = time_text::parse_relaxed("2026-01-02T03:04:05.123456Z").unwrap();
         let f = fields(json!({"s": string("x"), "i": integer(-7), "t": timestamp(t)}));
         assert_eq!(
             f["t"],
@@ -98,8 +96,8 @@ mod tests {
             json!({"t": {"timestampValue": "2026-01-02T03:04:05Z"}, "i": {"integerValue": 3}}),
         );
         assert_eq!(
-            get_timestamp(&whole, "t").unwrap().to_rfc3339(),
-            "2026-01-02T03:04:05+00:00"
+            time_text::format(get_timestamp(&whole, "t").unwrap()),
+            "2026-01-02T03:04:05Z"
         );
         assert_eq!(get_integer(&whole, "i").unwrap(), 3);
     }
@@ -132,7 +130,7 @@ mod tests {
             (-2, 999_999_500),
             (-62_135_596_800, 0),
         ]
-        .map(|(secs, nanos)| timestamp(DateTime::<Utc>::from_timestamp(secs, nanos).unwrap()));
+        .map(|(secs, nanos)| timestamp(time_unix::from_unix(secs, nanos).unwrap()));
         let read: Map<String, Value> = [
             "2026-01-02T03:04:05.123456789Z",
             "2026-01-02T03:04:05Z",
@@ -143,7 +141,7 @@ mod tests {
         .map(|text| {
             let f = fields(json!({"t": {"timestampValue": text}}));
             let t = get_timestamp(&f, "t").unwrap();
-            (text.into(), t.timestamp_nanos_opt().into())
+            (text.into(), i64::try_from(t.as_nanosecond()).ok().into())
         })
         .collect();
 

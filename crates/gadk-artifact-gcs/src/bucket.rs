@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::error::GcsError;
 
@@ -56,7 +56,7 @@ pub(crate) struct ObjectAttrs {
     /// The custom metadata.
     pub(crate) metadata: BTreeMap<String, String>,
     /// The creation time (the JSON API's `timeCreated`).
-    pub(crate) created: DateTime<Utc>,
+    pub(crate) created: Timestamp,
     /// The authenticated JSON API download URL, never the canonical URI.
     pub(crate) media_link: String,
 }

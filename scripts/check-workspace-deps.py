@@ -115,8 +115,8 @@
 - experiments: no crate dev-depends on `gadk-engine` without being in ENGINE_DEPENDENTS or
   ENGINE_DEV_DEPENDENTS (only `gadk-decide`, whose agent tests run on the engine).
 - cloudtrace: `gadk-cloudtrace` (the Cloud Trace v1 read client) depends on exactly `gadk-model`
-  (HTTP seam, `gcp-auth`); `gadk-console` (its trace reads) and `gadk-eval-monitor` (the Cloud
-  Trace transcript source) depend on it.
+  (HTTP seam, `gcp-auth`) and `gadk-platform` (timestamp text); `gadk-console` (its trace reads)
+  and `gadk-eval-monitor` (the Cloud Trace transcript source) depend on it.
 - bigquery: `gadk-bigquery` (the BigQuery toolset) depends on exactly `gadk-agent`, `gadk-engine`,
   `gadk-model` and `gadk-session`; it may depend on `gadk-engine` (its tools are function tools),
   and the façade (feature `bigquery`, optional), `gadk-analytics` (its BigQuery client),
@@ -189,7 +189,7 @@ ALLOWED = {
     "gadk-firestore": {"gadk-model", "gadk-platform"},
     "gadk-prompts-firestore": {"gadk-prompts", "gadk-firestore", "gadk-model", "gadk-platform"},
     "gadk-prompts-cli": {"gadk-prompts", "gadk-prompts-firestore"},
-    "gadk-cloudtrace": {"gadk-model"},
+    "gadk-cloudtrace": {"gadk-model", "gadk-platform"},
     "gadk-bigquery": {"gadk-agent", "gadk-engine", "gadk-model", "gadk-session"},
     "gadk-memory-bigquery": {"gadk-memory", "gadk-session", "gadk-genai", "gadk-bigquery",
                              "gadk-model", "gadk-platform"},

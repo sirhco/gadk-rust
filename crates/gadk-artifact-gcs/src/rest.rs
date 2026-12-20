@@ -20,7 +20,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use chrono::{DateTime, Utc};
 use gadk_artifact::ArtifactError;
 use gadk_artifact::util::go_uri_template_escape;
 use gadk_model::gcp_auth::credential_headers;
@@ -31,6 +30,7 @@ use gadk_model::{HttpClient, ReqwestClient};
 use google_cloud_auth::credentials::Credentials;
 use http::header::{CONTENT_TYPE, USER_AGENT};
 use http::{HeaderMap, HeaderValue, Method, Uri};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::bucket::{GcsBucket, ObjectAttrs};
@@ -235,7 +235,8 @@ struct ListItem {
 struct RawObject {
     content_type: String,
     metadata: BTreeMap<String, String>,
-    time_created: Option<DateTime<Utc>>,
+    #[serde(with = "gadk_platform::time_text::option")]
+    time_created: Option<Timestamp>,
     media_link: String,
 }
 
@@ -444,7 +445,10 @@ mod tests {
         .map(|text| match serde_json::from_str::<RawObject>(text) {
             Ok(o) => (
                 text,
-                json!(o.time_created.and_then(|t| t.timestamp_nanos_opt())),
+                json!(
+                    o.time_created
+                        .and_then(|t| i64::try_from(t.as_nanosecond()).ok())
+                ),
             ),
             Err(_) => (text, "error".into()),
         })

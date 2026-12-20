@@ -6,12 +6,12 @@ window, and get one trace with all of its spans. `gadk-console` reads its traces
 
 ```rust
 // Inside an async fn returning Result<_, gadk_cloudtrace::TraceError>.
-use chrono::{TimeDelta, Utc};
 use gadk_cloudtrace::{CloudTraceClient, Filter, ListRequest, View};
+use jiff::{SignedDuration, Timestamp};
 
 let client = CloudTraceClient::new("my-proj"); // Application Default Credentials, built on first use
-let end = Utc::now();
-let mut req = ListRequest::new(end - TimeDelta::hours(1), end);
+let end = Timestamp::now();
+let mut req = ListRequest::new(end - SignedDuration::from_hours(1), end);
 req.view = View::RootSpan;
 req.filters = vec![Filter::Span("invoke_agent".into())];
 req.start_descending = true;

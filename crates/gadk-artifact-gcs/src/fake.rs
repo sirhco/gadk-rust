@@ -20,14 +20,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use parking_lot::Mutex;
 
 use crate::bucket::{GcsBucket, ObjectAttrs};
 use crate::error::GcsError;
 use crate::service::GcsArtifactService;
 
-type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
+type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
 type ErrorHook = Arc<dyn Fn() -> GcsError + Send + Sync>;
 
 /// One stored object.
@@ -35,7 +35,7 @@ struct FakeObject {
     data: Bytes,
     content_type: String,
     metadata: BTreeMap<String, String>,
-    created: DateTime<Utc>,
+    created: Timestamp,
 }
 
 #[derive(Default)]
@@ -66,13 +66,13 @@ impl std::fmt::Debug for FakeBucket {
 }
 
 impl FakeBucket {
-    /// An empty bucket whose objects are created at `Utc::now()`.
+    /// An empty bucket whose objects are created at `Timestamp::now()`.
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Sets the creation time of objects uploaded from now on.
-    pub fn set_now(&self, now: impl Fn() -> DateTime<Utc> + Send + Sync + 'static) {
+    pub fn set_now(&self, now: impl Fn() -> Timestamp + Send + Sync + 'static) {
         self.state.lock().now = Some(Arc::new(now));
     }
 
@@ -140,7 +140,7 @@ impl GcsBucket for FakeBucket {
                 body: String::new(),
             });
         }
-        let created = state.now.as_ref().map_or_else(Utc::now, |now| now());
+        let created = state.now.as_ref().map_or_else(Timestamp::now, |now| now());
         state.objects.insert(
             name.to_owned(),
             FakeObject {

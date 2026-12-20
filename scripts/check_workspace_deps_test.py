@@ -538,8 +538,8 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-analytics -> gadk-eval-monitor is missing" in e for e in errs), errs)
 
-    def test_cloudtrace_depends_only_on_model(self):
-        self.assertEqual(cwd.ALLOWED["gadk-cloudtrace"], {"gadk-model"})
+    def test_cloudtrace_edges_are_exactly_model_platform(self):
+        self.assertEqual(cwd.ALLOWED["gadk-cloudtrace"], {"gadk-model", "gadk-platform"})
         # The console (trace reads) and the eval monitor (Cloud Trace source) depend on it.
         self.assertEqual(sorted(c for c, deps in cwd.ALLOWED.items() if "gadk-cloudtrace" in deps),
                          ["gadk-console", "gadk-eval-monitor"])

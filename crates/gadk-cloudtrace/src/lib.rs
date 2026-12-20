@@ -25,12 +25,12 @@
 //!
 //! ```no_run
 //! # async fn demo() -> Result<(), gadk_cloudtrace::TraceError> {
-//! use chrono::{TimeDelta, Utc};
 //! use gadk_cloudtrace::{CloudTraceClient, Filter, ListRequest, View};
+//! use jiff::{SignedDuration, Timestamp};
 //!
 //! let client = CloudTraceClient::new("my-proj");
-//! let end = Utc::now();
-//! let mut req = ListRequest::new(end - TimeDelta::hours(1), end);
+//! let end = Timestamp::now();
+//! let mut req = ListRequest::new(end - SignedDuration::from_hours(1), end);
 //! req.view = View::RootSpan;
 //! req.filters = vec![Filter::LabelExact("gen_ai.agent.name".into(), "support".into())];
 //! req.start_descending = true;
