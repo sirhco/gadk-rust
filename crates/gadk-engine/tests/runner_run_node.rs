@@ -34,10 +34,11 @@ use gadk_engine::workflow::{
 };
 use gadk_genai::{Content, FunctionCall, FunctionResponse, Part, Schema, Type};
 use gadk_model::Llm;
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_text};
 use gadk_session::{
     CreateRequest, Event, GetRequest, InMemorySessionService, Session, SessionService,
 };
+use jiff::Timestamp;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 
@@ -678,11 +679,8 @@ async fn test_runner_node_tolerates_unmatched_function_response() {
 }
 
 /// Go `time.Date(2026, time.March, day, hour, 0, 0, 0, time.UTC)`.
-fn march(day: u32, hour: u32) -> chrono::DateTime<chrono::Utc> {
-    use chrono::TimeZone;
-    chrono::Utc
-        .with_ymd_and_hms(2026, 3, day, hour, 0, 0)
-        .unwrap()
+fn march(day: u32, hour: u32) -> Timestamp {
+    time_text::parse(&format!("2026-03-{day:02}T{hour:02}:00:00Z")).unwrap()
 }
 
 /// A runner over `agent` with `plugins` whose platform clock always reads `run_time` (Go
@@ -691,7 +689,7 @@ fn new_timed_plugin_runner(
     agent: Arc<dyn Agent>,
     svc: Arc<dyn SessionService>,
     plugins: Vec<gadk_agent::Plugin>,
-    run_time: chrono::DateTime<chrono::Utc>,
+    run_time: Timestamp,
 ) -> Runner {
     Runner::new(RunnerConfig {
         app_name: NODE_TEST_APP.into(),

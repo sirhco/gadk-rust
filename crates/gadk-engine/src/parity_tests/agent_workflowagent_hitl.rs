@@ -19,12 +19,12 @@ use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
-use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use gadk_agent::{Agent, AgentError, Context, EventStream, InvocationContext};
 use gadk_genai::{Content, FunctionResponse, Part};
 use gadk_platform::Platform;
 use gadk_session::{Event, RequestInput, Session, SessionError, State};
+use jiff::Timestamp;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
@@ -86,7 +86,7 @@ impl Session for FakeSession {
     fn events(&self) -> Vec<Event> {
         self.events.lock().clone()
     }
-    fn last_update_time(&self) -> DateTime<Utc> {
+    fn last_update_time(&self) -> Timestamp {
         gadk_session::zero_time()
     }
     fn as_any(&self) -> &dyn Any {

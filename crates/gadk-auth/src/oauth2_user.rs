@@ -22,9 +22,10 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, TimeDelta, Utc};
 use gadk_agent::Identity;
+use gadk_platform::time_unix;
 use gadk_session::toolauth::{OAuthFlow, OAuthFlows, Scheme, SchemeType};
+use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 use url::Url;
 
@@ -62,7 +63,7 @@ pub struct UserToken {
     /// The refresh token; empty when the server issued none.
     pub refresh_token: String,
     /// When the access token expires.
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     /// The OpenID Connect ID token; empty when the server issued none. It is not verified.
     pub id_token: String,
 }
@@ -72,7 +73,7 @@ impl UserToken {
     pub fn new(
         access_token: impl Into<String>,
         refresh_token: impl Into<String>,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
         id_token: impl Into<String>,
     ) -> Self {
         Self {
@@ -111,7 +112,7 @@ struct Pending {
     verifier: String,
     app_name: String,
     user_id: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     /// Set by the first `complete_consent` with this state, whatever its outcome.
     used: bool,
     /// Serializes the `complete_consent` calls with this state.
@@ -119,7 +120,7 @@ struct Pending {
 }
 
 impl Pending {
-    fn expired(&self, now: DateTime<Utc>) -> bool {
+    fn expired(&self, now: Timestamp) -> bool {
         now >= after(self.created_at, PENDING_SECS)
     }
 
@@ -330,7 +331,7 @@ impl OAuth2UserProviderBuilder {
             store: self
                 .store
                 .unwrap_or_else(|| Arc::new(InMemoryCredentialStore::new())),
-            clock: self.clock.unwrap_or_else(|| Arc::new(Utc::now)),
+            clock: self.clock.unwrap_or_else(|| Arc::new(Timestamp::now)),
             http,
             pending: parking_lot::Mutex::new(HashMap::new()),
             key_locks: parking_lot::Mutex::new(HashMap::new()),
@@ -770,16 +771,18 @@ fn random_token() -> String {
     URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
 }
 
-/// `now` plus `secs` seconds, saturating at the end of `DateTime`'s range.
-fn after(now: DateTime<Utc>, secs: i64) -> DateTime<Utc> {
-    TimeDelta::try_seconds(secs)
-        .and_then(|delta| now.checked_add_signed(delta))
-        .unwrap_or(DateTime::<Utc>::MAX_UTC)
+/// `now` plus `secs` seconds, capped to what [`Timestamp`] holds. A sum outside the years
+/// [`time_unix::from_unix`] accepts is [`Timestamp::MAX`], whatever the sign of `secs`.
+fn after(now: Timestamp, secs: i64) -> Timestamp {
+    time_unix::secs(now)
+        .checked_add(secs)
+        .and_then(|sum| time_unix::from_unix(sum, time_unix::subsec_nanos(now)))
+        .unwrap_or(Timestamp::MAX)
 }
 
 /// When a token stored at `now` leaves the store: when its refresh token expires, or 30 days
 /// later when the response did not say.
-fn store_expires_at(now: DateTime<Utc>, refresh_token_expires_in: Option<i64>) -> DateTime<Utc> {
+fn store_expires_at(now: Timestamp, refresh_token_expires_in: Option<i64>) -> Timestamp {
     after(
         now,
         refresh_token_expires_in

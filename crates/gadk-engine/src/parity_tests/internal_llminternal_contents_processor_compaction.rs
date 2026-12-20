@@ -20,12 +20,13 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, TimeZone, Utc};
 use gadk_agent::InvocationContext;
 use gadk_genai::{Content, FunctionCall, FunctionResponse, Part, ROLE_MODEL, ROLE_USER};
 use gadk_model::LlmResponse;
+use gadk_platform::time_text;
 use gadk_session::compaction::Config;
 use gadk_session::{Event, EventActions, EventCompaction, EventRef};
+use jiff::{SignedDuration, Timestamp};
 use pretty_assertions::assert_eq;
 use serde_json::json;
 
@@ -37,8 +38,8 @@ use crate::llm::LlmAgentConfig;
 use crate::llm::processors::contents::convert_foreign_event;
 
 /// Go compactionAt: 2026-01-01T00:00:00Z + n seconds.
-pub(super) fn compaction_at(n: i64) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap() + chrono::Duration::seconds(n)
+pub(super) fn compaction_at(n: i64) -> Timestamp {
+    time_text::parse("2026-01-01T00:00:00Z").unwrap() + SignedDuration::from_secs(n)
 }
 
 /// Go compactionTextEvent: role "user" for author "user", else "model".
@@ -324,7 +325,7 @@ async fn test_contents_request_processor_compaction_from_another_agent() {
 // parity: adapted: Go checks pointer identity of the converted event in Apply's output; Rust compares values
 #[test]
 fn test_foreign_event_keeps_its_invocation_so_a_hole_still_protects_it() {
-    let ts = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 5).unwrap();
+    let ts = time_text::parse("2026-01-01T00:00:05Z").unwrap();
     let foreign = Event {
         invocation_id: "inv-sub".into(),
         timestamp: ts,
@@ -350,12 +351,12 @@ fn test_foreign_event_keeps_its_invocation_so_a_hole_still_protects_it() {
     let summary = Event {
         id: "s1".into(),
         invocation_id: "inv-sum".into(),
-        timestamp: ts + chrono::Duration::minutes(1),
+        timestamp: ts + SignedDuration::from_mins(1),
         author: "user".into(),
         actions: EventActions {
             compaction: Some(EventCompaction {
-                start_timestamp: ts - chrono::Duration::minutes(1),
-                end_timestamp: ts + chrono::Duration::minutes(1),
+                start_timestamp: ts - SignedDuration::from_mins(1),
+                end_timestamp: ts + SignedDuration::from_mins(1),
                 compacted_content: Some(Content::from_text("summary", ROLE_MODEL)),
                 excluded_events: vec![EventRef {
                     invocation_id: "inv-sub".into(),

@@ -17,10 +17,11 @@
 
 use std::collections::HashSet;
 
-use chrono::{Duration, FixedOffset, TimeZone, Utc};
 use gadk_genai::{Content, FunctionCall, Part};
+use gadk_platform::time_text;
 use gadk_session::compaction::Config;
 use gadk_session::{Event, EventCompaction, EventRef, ToolConfirmation};
+use jiff::SignedDuration;
 use pretty_assertions::assert_eq;
 
 use crate::compaction::apply::{apply, excludes, has_usable_summary, in_range};
@@ -784,16 +785,16 @@ fn test_covers_all_of_absorbs_a_genuine_superset() {
     );
 }
 
-// parity: adapted: chrono DateTime<Utc> carries no location or monotonic reading, so the second reference is the same instant round-tripped through a +01:00 FixedOffset instead of Europe/Warsaw
+// parity: adapted: a Timestamp carries no location or monotonic reading, so the second reference is the same instant round-tripped through a fixed +01:00 offset instead of Europe/Warsaw
 #[test]
 fn test_covers_all_of_compares_instants_not_clock_readings() {
-    let utc = Utc.with_ymd_and_hms(2026, 1, 1, 12, 0, 0).unwrap();
+    let utc = time_text::parse("2026-01-01T12:00:00Z").unwrap();
     let same = utc
-        .with_timezone(&FixedOffset::east_opt(3600).unwrap())
-        .with_timezone(&Utc);
+        .to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::offset(1)))
+        .timestamp();
     let a = EventCompaction {
-        start_timestamp: utc - Duration::hours(1),
-        end_timestamp: utc + Duration::hours(1),
+        start_timestamp: utc - SignedDuration::from_hours(1),
+        end_timestamp: utc + SignedDuration::from_hours(1),
         compacted_content: None,
         excluded_events: vec![EventRef {
             invocation_id: "inv".into(),
@@ -801,8 +802,8 @@ fn test_covers_all_of_compares_instants_not_clock_readings() {
         }],
     };
     let b = EventCompaction {
-        start_timestamp: utc - Duration::minutes(1),
-        end_timestamp: utc + Duration::minutes(1),
+        start_timestamp: utc - SignedDuration::from_mins(1),
+        end_timestamp: utc + SignedDuration::from_mins(1),
         compacted_content: None,
         excluded_events: vec![EventRef {
             invocation_id: "inv".into(),
@@ -896,12 +897,12 @@ fn test_an_earlier_record_cannot_evict_a_later_one_it_cannot_cover() {
 
 #[test]
 fn test_covers_all_of_filters_holes_at_the_resolution_they_are_matched_at() {
-    let base = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
-    let event_ts = base + Duration::nanoseconds(2_600);
-    let hole_ts = base + Duration::nanoseconds(2_100);
+    let base = time_text::parse("2026-01-01T00:00:00Z").unwrap();
+    let event_ts = base + SignedDuration::from_nanos(2_600);
+    let hole_ts = base + SignedDuration::from_nanos(2_100);
     let a = EventCompaction {
         start_timestamp: base,
-        end_timestamp: base + Duration::microseconds(10),
+        end_timestamp: base + SignedDuration::from_micros(10),
         compacted_content: None,
         excluded_events: vec![EventRef {
             invocation_id: "inv".into(),
@@ -909,8 +910,8 @@ fn test_covers_all_of_filters_holes_at_the_resolution_they_are_matched_at() {
         }],
     };
     let b = EventCompaction {
-        start_timestamp: base + Duration::nanoseconds(2_500),
-        end_timestamp: base + Duration::microseconds(8),
+        start_timestamp: base + SignedDuration::from_nanos(2_500),
+        end_timestamp: base + SignedDuration::from_micros(8),
         compacted_content: None,
         excluded_events: vec![],
     };

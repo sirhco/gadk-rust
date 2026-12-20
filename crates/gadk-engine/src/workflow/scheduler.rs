@@ -1371,12 +1371,12 @@ pub(crate) mod test_support {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use chrono::{DateTime, Utc};
     use futures::StreamExt;
     use gadk_agent::{AgentError, Context, EventStream, InvocationContext};
     use gadk_genai::{Content, Part};
     use gadk_platform::Platform;
     use gadk_session::{Event, NodeInfo, RequestInput, Session, SessionError, State};
+    use jiff::Timestamp;
     use parking_lot::Mutex;
     use serde_json::Value;
 
@@ -1895,8 +1895,8 @@ pub(crate) mod test_support {
         fn events(&self) -> Vec<Event> {
             self.events.clone()
         }
-        fn last_update_time(&self) -> DateTime<Utc> {
-            DateTime::<Utc>::default()
+        fn last_update_time(&self) -> Timestamp {
+            Timestamp::UNIX_EPOCH
         }
         fn as_any(&self) -> &dyn Any {
             self

@@ -17,9 +17,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{Duration, TimeZone, Utc};
 use gadk_genai::Content;
+use gadk_platform::time_text;
 use gadk_session::{Event, EventActions, EventCompaction, EventRef};
+use jiff::{SignedDuration, Timestamp};
 use pretty_assertions::assert_eq;
 
 use crate::compaction::apply::{
@@ -424,10 +425,10 @@ fn test_apply_keeps_an_event_tied_to_the_window_head() {
 #[test]
 fn test_excludes_survives_a_backend_that_drops_precision() {
     let ns =
-        Utc.with_ymd_and_hms(2026, 3, 4, 5, 6, 7).unwrap() + Duration::nanoseconds(123_456_789);
+        time_text::parse("2026-03-04T05:06:07Z").unwrap() + SignedDuration::from_nanos(123_456_789);
     let rng = EventCompaction {
-        start_timestamp: ns - Duration::hours(1),
-        end_timestamp: ns + Duration::hours(1),
+        start_timestamp: ns - SignedDuration::from_hours(1),
+        end_timestamp: ns + SignedDuration::from_hours(1),
         compacted_content: None,
         // Written at full precision, the way a record reaches storage.
         excluded_events: vec![EventRef {
@@ -437,7 +438,7 @@ fn test_excludes_survives_a_backend_that_drops_precision() {
     };
     // Read back from a store that keeps microseconds.
     let truncated =
-        Utc.with_ymd_and_hms(2026, 3, 4, 5, 6, 7).unwrap() + Duration::microseconds(123_456);
+        time_text::parse("2026-03-04T05:06:07Z").unwrap() + SignedDuration::from_micros(123_456);
     let ev = Event {
         id: "a".into(),
         invocation_id: "inv1".into(),
@@ -459,7 +460,7 @@ fn test_excludes_survives_a_backend_that_drops_precision() {
     let past = Event {
         id: "b".into(),
         invocation_id: "inv1".into(),
-        timestamp: rng.end_timestamp + Duration::nanoseconds(1),
+        timestamp: rng.end_timestamp + SignedDuration::from_nanos(1),
         ..Default::default()
     };
     assert!(
@@ -694,8 +695,8 @@ fn random_session(rnd: &mut SplitMix) -> (Vec<Event>, HashMap<String, HashSet<St
     let mut ts: i64 = 1;
     // A raw event may not land inside a range that already exists (the append-window case
     // RepairAfterAppend handles on the write side).
-    let mut max_record_end: Option<chrono::DateTime<Utc>> = None;
-    let raw_at = |ts: &mut i64, max_end: Option<chrono::DateTime<Utc>>| -> i64 {
+    let mut max_record_end: Option<Timestamp> = None;
+    let raw_at = |ts: &mut i64, max_end: Option<Timestamp>| -> i64 {
         while let Some(end) = max_end
             && at(*ts) <= end
         {

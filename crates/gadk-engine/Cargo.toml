@@ -40,7 +40,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 schemars = { workspace = true }
 jsonschema = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 parking_lot = { workspace = true }
 regex = { workspace = true }
 

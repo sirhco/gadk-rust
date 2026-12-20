@@ -18,13 +18,13 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use gadk_agent::{AgentError, Artifacts, InvocationContext};
 use gadk_artifact::{ArtifactError, ArtifactService, InMemoryArtifactService};
 use gadk_genai::Part;
 use gadk_session::{
     CreateRequest, Event, InMemorySessionService, Session, SessionError, SessionService, State,
 };
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::{
@@ -619,8 +619,8 @@ impl Session for ErrorMockSession {
     fn events(&self) -> Vec<Event> {
         Vec::new()
     }
-    fn last_update_time(&self) -> DateTime<Utc> {
-        DateTime::<Utc>::UNIX_EPOCH
+    fn last_update_time(&self) -> Timestamp {
+        Timestamp::UNIX_EPOCH
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self

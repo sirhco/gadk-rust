@@ -18,7 +18,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use gadk_platform::time_text;
+use jiff::{SignedDuration, Timestamp};
 use pretty_assertions::assert_eq;
 
 use crate::credential::{Bearer, Credential};
@@ -37,8 +38,8 @@ fn bearer() -> Arc<dyn Credential> {
 }
 
 /// Go `time.Now().Add(left)`.
-fn now_plus(left: TimeDelta) -> DateTime<Utc> {
-    Utc::now() + left
+fn now_plus(left: SignedDuration) -> Timestamp {
+    Timestamp::now() + left
 }
 
 // Expired entries for principals that never come back must not accumulate: nothing but the sweep
@@ -50,7 +51,11 @@ async fn test_in_memory_credential_store_sweeps_expired() {
     for i in 0..300 {
         let k = key(&format!("gone-{i}"));
         if let Err(err) = s
-            .set(&k, Arc::clone(&cred), now_plus(-TimeDelta::hours(1)))
+            .set(
+                &k,
+                Arc::clone(&cred),
+                now_plus(-SignedDuration::from_hours(1)),
+            )
             .await
         {
             panic!("Set() error = {err}");
@@ -78,7 +83,11 @@ async fn test_in_memory_credential_store_sweeps_expired() {
 async fn test_in_memory_credential_store_sweep_is_paced() {
     let s = InMemoryCredentialStore::new();
     if let Err(err) = s
-        .set(&key("u"), bearer(), now_plus(-TimeDelta::hours(1)))
+        .set(
+            &key("u"),
+            bearer(),
+            now_plus(-SignedDuration::from_hours(1)),
+        )
         .await
     {
         panic!("Set() error = {err}");
@@ -111,7 +120,10 @@ async fn test_in_memory_credential_store_sweep_ignores_the_callers_clock() {
     let s = InMemoryCredentialStore::new();
     for i in 0..3 {
         let k = key(&format!("live-{i}"));
-        if let Err(err) = s.set(&k, bearer(), now_plus(TimeDelta::hours(1))).await {
+        if let Err(err) = s
+            .set(&k, bearer(), now_plus(SignedDuration::from_hours(1)))
+            .await
+        {
             panic!("Set() error = {err}");
         }
     }
@@ -162,9 +174,9 @@ async fn test_in_memory_credential_store_concurrent() {
                         // Every other write is already spent, so eviction by get and the
                         // sweep's deletes run while other tasks read.
                         let expires = if (g + i) % 2 == 0 {
-                            now_plus(-TimeDelta::hours(1))
+                            now_plus(-SignedDuration::from_hours(1))
                         } else {
-                            now_plus(TimeDelta::hours(1))
+                            now_plus(SignedDuration::from_hours(1))
                         };
                         if let Err(err) = s.set(&k, bearer(), expires).await {
                             panic!("Set() error = {err}");
@@ -189,7 +201,7 @@ async fn test_in_memory_credential_store_concurrent() {
     }
 }
 
-// parity: skipped TestInMemoryCredentialStoreSetStripsMonotonic: DateTime<Utc> carries no monotonic reading, so there is nothing to strip and nothing left to assert
+// parity: skipped TestInMemoryCredentialStoreSetStripsMonotonic: Timestamp carries no monotonic reading, so there is nothing to strip and nothing left to assert
 
 // Delete sweeps too. A caller whose only traffic after a burst is invalidation would otherwise
 // never run one, and the type's doc says any call does.
@@ -198,7 +210,7 @@ async fn test_in_memory_credential_store_delete_sweeps() {
     let s = InMemoryCredentialStore::new();
     let stale = key("gone");
     if let Err(err) = s
-        .set(&stale, bearer(), now_plus(-TimeDelta::hours(1)))
+        .set(&stale, bearer(), now_plus(-SignedDuration::from_hours(1)))
         .await
     {
         panic!("Set() error = {err}");
@@ -226,7 +238,10 @@ async fn test_in_memory_credential_store_delete_sweeps() {
 async fn test_in_memory_credential_store_get_evicts() {
     let s = InMemoryCredentialStore::new();
     let k = key("u");
-    if let Err(err) = s.set(&k, bearer(), now_plus(-TimeDelta::hours(1))).await {
+    if let Err(err) = s
+        .set(&k, bearer(), now_plus(-SignedDuration::from_hours(1)))
+        .await
+    {
         panic!("Set() error = {err}");
     }
     let got = s.size();
@@ -251,9 +266,9 @@ async fn test_in_memory_credential_store_get_evicts() {
 // is pinned here rather than through get because a wall clock cannot hold still.
 #[test]
 fn test_expired_boundary() {
-    let now = Utc.with_ymd_and_hms(2030, 1, 1, 0, 0, 0).unwrap();
-    let skew = TimeDelta::from_std(EXPIRY_SKEW).unwrap();
-    let ns = TimeDelta::nanoseconds(1);
+    let now = time_text::parse("2030-01-01T00:00:00Z").unwrap();
+    let skew = SignedDuration::try_from(EXPIRY_SKEW).unwrap();
+    let ns = SignedDuration::from_nanos(1);
     let tests = [
         ("a nanosecond beyond the margin", now + skew + ns, false),
         ("exactly the margin", now + skew, true),
@@ -266,7 +281,7 @@ fn test_expired_boundary() {
             got,
             want,
             "{name}: expired(now, now{:+}ns) = {got}, want {want}",
-            (expires_at - now).num_nanoseconds().unwrap()
+            expires_at.duration_since(now).as_nanos()
         );
     }
 }

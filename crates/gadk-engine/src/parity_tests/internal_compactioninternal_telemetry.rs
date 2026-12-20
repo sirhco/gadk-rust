@@ -74,8 +74,8 @@ fn is_error(s: &CapturedSpan) -> bool {
 }
 
 /// Go `float64(t.UnixNano()) / float64(time.Second)`, computed independently of the code under test.
-fn go_epoch_seconds(t: chrono::DateTime<chrono::Utc>) -> f64 {
-    t.timestamp_nanos_opt().unwrap() as f64 / 1e9
+fn go_epoch_seconds(t: jiff::Timestamp) -> f64 {
+    t.as_nanosecond() as f64 / 1e9
 }
 
 fn float_field(s: &CapturedSpan, k: &str) -> Option<f64> {

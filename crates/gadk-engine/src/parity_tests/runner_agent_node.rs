@@ -17,9 +17,9 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Utc};
 use gadk_genai::{Content, FunctionCall, FunctionResponse, Part, ROLE_USER};
 use gadk_session::{Event, Session, SessionError, State};
+use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use crate::runner::agent_node::{answered_interrupts, resume_user_content};
@@ -60,7 +60,7 @@ impl Session for StubSession {
     fn events(&self) -> Vec<Event> {
         self.events.clone()
     }
-    fn last_update_time(&self) -> DateTime<Utc> {
+    fn last_update_time(&self) -> Timestamp {
         gadk_session::zero_time()
     }
     fn as_any(&self) -> &dyn std::any::Any {

@@ -18,10 +18,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use chrono::{DateTime, Utc};
 use gadk_agent::{Context, InvocationContext, Tool, ToolError};
 use gadk_genai::Content;
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_unix};
 use gadk_session::{EventCompaction, EventRef};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -290,7 +289,7 @@ async fn test_tool_node_workflow_integration(#[case] input: i64, #[case] want: i
 
 #[tokio::test]
 async fn test_tool_node_drops_tool_supplied_compaction() {
-    let ts = |secs: i64| DateTime::<Utc>::from_timestamp(secs, 0).expect("timestamp");
+    let ts = |secs: i64| time_unix::from_unix(secs, 0).expect("timestamp");
     let planted = EventCompaction {
         start_timestamp: ts(1),
         end_timestamp: ts(9_999_999),

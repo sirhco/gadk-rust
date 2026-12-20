@@ -29,7 +29,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use chrono::{DateTime, SecondsFormat, TimeDelta, Utc};
 use common::{RecordedRequest, Reply, TestServer};
 use gadk_auth::gcp::{
     Client, Config, ErrorKind, ProviderConfig, ProviderScheme, find_api_error, is_kind,
@@ -39,6 +38,8 @@ use gadk_auth::{
     AuthContext, Bearer, Credential, CredentialKey, CredentialProvider, CredentialStore, Error,
     Identity, InMemoryCredentialStore, RefreshingProvider, find_consent,
 };
+use gadk_platform::time_text::{self, Fraction};
+use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -147,7 +148,10 @@ fn force_refresh_token(r: &RecordedRequest) -> String {
 }
 
 fn in_an_hour() -> String {
-    (Utc::now() + TimeDelta::hours(1)).to_rfc3339_opts(SecondsFormat::Nanos, true)
+    time_text::format_with(
+        Timestamp::now() + SignedDuration::from_hours(1),
+        Fraction::Nanos,
+    )
 }
 
 /// The cache key the provider writes under for `user` in app "app".
@@ -307,7 +311,7 @@ struct Recorded {
     gets: usize,
     sets: usize,
     last_key: CredentialKey,
-    last_expires: Option<DateTime<Utc>>,
+    last_expires: Option<Timestamp>,
     /// The task the last `set` ran on (Go records whether its context was cancellable).
     set_task: Option<tokio::task::Id>,
 }
@@ -335,7 +339,7 @@ impl CredentialStore for RecordingStore {
         &self,
         key: &CredentialKey,
         cred: Arc<dyn Credential>,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     ) -> Result<(), Error> {
         {
             let mut seen = self.seen.lock();
@@ -508,7 +512,7 @@ impl CredentialStore for PointerStore {
         &self,
         key: &CredentialKey,
         cred: Arc<dyn Credential>,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     ) -> Result<(), Error> {
         self.0.set(key, cred, expires_at).await
     }
@@ -559,7 +563,7 @@ impl CredentialStore for SwappingStore {
         &self,
         key: &CredentialKey,
         cred: Arc<dyn Credential>,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     ) -> Result<(), Error> {
         self.inner.set(key, cred, expires_at).await
     }
@@ -1794,7 +1798,7 @@ async fn test_provider_cache_separates_client_instances() {
 /// How much life the service reports in `test_provider_cached_expiry`.
 enum Left {
     /// From now.
-    For(TimeDelta),
+    For(SignedDuration),
     /// Sent verbatim ("" for no expiry, or unparseable text).
     Raw(&'static str),
 }
@@ -1805,64 +1809,69 @@ enum Left {
 async fn test_provider_cached_expiry() {
     // Go `maxCachedLifetimeForTest`: duplicated rather than imported, because the cap is a
     // policy the test should notice changing.
-    let max_cached_lifetime_for_test = TimeDelta::hours(1);
+    let max_cached_lifetime_for_test = SignedDuration::from_hours(1);
     // (name, left, want lifetime or None for no cache write, clamped)
-    let rows: [(&str, Left, Option<TimeDelta>, bool); 9] = [
+    let rows: [(&str, Left, Option<SignedDuration>, bool); 9] = [
         (
             "honored as reported",
-            Left::For(TimeDelta::minutes(5)),
-            Some(TimeDelta::minutes(5)),
+            Left::For(SignedDuration::from_mins(5)),
+            Some(SignedDuration::from_mins(5)),
             false,
         ),
         (
             "a minute of life left",
-            Left::For(TimeDelta::minutes(1)),
-            Some(TimeDelta::minutes(1)),
+            Left::For(SignedDuration::from_mins(1)),
+            Some(SignedDuration::from_mins(1)),
             false,
         ),
         (
             "twice the store's margin",
-            Left::For(TimeDelta::seconds(20)),
-            Some(TimeDelta::seconds(20)),
+            Left::For(SignedDuration::from_secs(20)),
+            Some(SignedDuration::from_secs(20)),
             false,
         ),
         (
             "clamped to the cap",
-            Left::For(TimeDelta::hours(8760)),
+            Left::For(SignedDuration::from_hours(8760)),
             Some(max_cached_lifetime_for_test),
             true,
         ),
         (
             "less left than the store's margin",
-            Left::For(TimeDelta::seconds(5)),
+            Left::For(SignedDuration::from_secs(5)),
             None,
             false,
         ),
         (
             "exactly the store's margin",
-            Left::For(TimeDelta::seconds(10)),
+            Left::For(SignedDuration::from_secs(10)),
             None,
             false,
         ),
-        ("already past", Left::For(TimeDelta::hours(-1)), None, false),
+        (
+            "already past",
+            Left::For(SignedDuration::from_hours(-1)),
+            None,
+            false,
+        ),
         ("absent", Left::Raw(""), None, false),
         ("unparseable", Left::Raw("garbage"), None, false),
     ];
     for (name, left, want, clamped) in rows {
-        let issued = Utc::now();
+        let issued = Timestamp::now();
         let expire_time = match left {
-            Left::For(d) => (issued + d).to_rfc3339_opts(SecondsFormat::Nanos, true),
+            Left::For(d) => time_text::format_with(issued + d, Fraction::Nanos),
             Left::Raw(s) => s.to_string(),
         };
         let e = new_echo_server(&expire_time).await;
         let store = Arc::new(RecordingStore::default());
         let p = new_store_provider(&e, store.clone());
 
-        let before = Utc::now();
+        let before = Timestamp::now();
         p.credential(&adk_context("user-1"))
             .await
             .unwrap_or_else(|err| panic!("{name}: Credential() error = {err}"));
-        let after = Utc::now();
+        let after = Timestamp::now();
 
         let seen = store.seen.lock();
         let Some(want) = want else {
@@ -1881,9 +1890,7 @@ async fn test_provider_cached_expiry() {
         let got = seen.last_expires.expect("an expiry was written");
         if !clamped {
             // Passed through untouched, so this is exact.
-            let want = DateTime::parse_from_rfc3339(&expire_time)
-                .expect("parse expireTime")
-                .with_timezone(&Utc);
+            let want = time_text::parse(&expire_time).expect("parse expireTime");
             assert_eq!(
                 got, want,
                 "{name}: cached until {got}, want the service's own {want}"

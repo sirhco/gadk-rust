@@ -180,29 +180,30 @@ pub(crate) fn ref_key(ev: &Event) -> String {
     format!(
         "{}@{}",
         ev.invocation_id,
-        gadk_platform::go_format_rfc3339_nano(&truncate_to_ref(ev.timestamp))
+        gadk_platform::go_format_rfc3339_nano(truncate_to_ref(ev.timestamp))
     )
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use chrono::{DateTime, TimeZone, Utc};
+    use gadk_platform::{time_text, time_unix};
+    use jiff::{SignedDuration, Timestamp};
     use pretty_assertions::assert_eq;
 
     use super::*;
 
     #[test]
     fn ref_key_formats_like_go_rfc3339_nano() {
-        let base = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 1).unwrap();
-        let ev = |inv: &str, t: DateTime<Utc>| Event {
+        let base = time_text::parse("2026-01-01T00:00:01Z").unwrap();
+        let ev = |inv: &str, t: Timestamp| Event {
             invocation_id: inv.into(),
             timestamp: t,
             ..Default::default()
         };
         assert_eq!(ref_key(&ev("inv1", base)), "inv1@2026-01-01T00:00:01Z");
-        let sub = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()
-            + chrono::Duration::nanoseconds(2_600_999);
+        let sub = time_text::parse("2026-01-01T00:00:00Z").unwrap()
+            + SignedDuration::from_nanos(2_600_999);
         assert_eq!(ref_key(&ev("inv", sub)), "inv@2026-01-01T00:00:00.0026Z");
     }
 
@@ -215,7 +216,7 @@ mod tests {
             (-2, 999_999_500),
             (-62_135_596_800, 0),
         ]
-        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
 
         let got = serde_json::json!(times.map(|timestamp| {
             ref_key(&Event {

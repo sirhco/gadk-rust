@@ -17,14 +17,15 @@
 
 use std::sync::Arc;
 
-use chrono::{TimeZone, Utc};
 use gadk_agent::Memory;
 use gadk_genai::{Content, ROLE_USER};
 use gadk_memory::{InMemoryMemoryService, MemoryEntry, MemoryService, SearchResponse};
 use gadk_model::LlmResponse;
+use gadk_platform::time_text;
 use gadk_session::{
     CreateRequest, Event, GetRequest, InMemorySessionService, Session, SessionService,
 };
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 
 use crate::memory::ScopedMemory;
@@ -66,7 +67,7 @@ async fn session_with(
     .unwrap()
 }
 
-fn event(id: &str, ts: chrono::DateTime<Utc>, author: &str, content: Content) -> Event {
+fn event(id: &str, ts: Timestamp, author: &str, content: Content) -> Event {
     Event {
         id: id.into(),
         timestamp: ts,
@@ -85,8 +86,8 @@ async fn test_memory_add_and_search() {
     let memory = scoped_memory(Arc::new(InMemoryMemoryService::new()), app, user);
     let c1 = Content::from_text("The quick brown fox", ROLE_USER);
     let c2 = Content::from_text("jumps over the lazy dog", ROLE_USER);
-    let t1 = Utc.with_ymd_and_hms(2025, 1, 1, 10, 0, 0).unwrap();
-    let t2 = Utc.with_ymd_and_hms(2025, 1, 1, 10, 5, 0).unwrap();
+    let t1 = time_text::parse("2025-01-01T10:00:00Z").unwrap();
+    let t2 = time_text::parse("2025-01-01T10:05:00Z").unwrap();
     let svc = InMemorySessionService::new();
     let s = session_with(
         &svc,
@@ -166,7 +167,7 @@ async fn test_memory_search_isolation() {
         "testApp",
         "user1",
         "sess1",
-        vec![event("", Utc::now(), "user1", c1.clone())],
+        vec![event("", Timestamp::now(), "user1", c1.clone())],
     )
     .await;
     let s2 = session_with(
@@ -174,7 +175,7 @@ async fn test_memory_search_isolation() {
         "testApp",
         "user2",
         "sess2",
-        vec![event("", Utc::now(), "user2", c2.clone())],
+        vec![event("", Timestamp::now(), "user2", c2.clone())],
     )
     .await;
     memory1

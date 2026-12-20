@@ -15,11 +15,11 @@
 
 //! Port of ADK-Go `session/database/compaction_test.go`.
 
-use chrono::{Duration, TimeZone, Utc};
 use gadk_genai::{Content, ROLE_MODEL, ROLE_USER};
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_text};
 use gadk_session::{CreateRequest, Event, EventCompaction, GetRequest, SessionService};
 use gadk_session_database::DatabaseSessionService;
+use jiff::SignedDuration;
 
 use crate::compaction::apply::{known_event_ids, repair_after_append};
 
@@ -46,12 +46,12 @@ async fn test_a_compaction_correction_sorts_after_the_record_it_corrects() {
             .await
             .unwrap();
 
-        let base = Utc.with_ymd_and_hms(2026, 5, 6, 7, 8, 9).unwrap();
+        let base = time_text::parse("2026-05-06T07:08:09Z").unwrap();
         let mut record = Event::new(&platform, "inv-sum");
         record.author = "user".into();
         record.timestamp = base;
         record.actions.compaction = Some(EventCompaction {
-            start_timestamp: base - Duration::hours(1),
+            start_timestamp: base - SignedDuration::from_hours(1),
             end_timestamp: base,
             compacted_content: Some(Content::from_text("summary", ROLE_MODEL)),
             excluded_events: Vec::new(),
@@ -63,7 +63,7 @@ async fn test_a_compaction_correction_sorts_after_the_record_it_corrects() {
         let known = known_event_ids(sess.as_ref());
         let mut late = Event::new(&platform, "inv-late");
         late.author = "user".into();
-        late.timestamp = base - Duration::minutes(1);
+        late.timestamp = base - SignedDuration::from_mins(1);
         late.response.content = Some(Content::from_text("late", ROLE_USER));
         svc.append_event(sess.as_ref(), &mut late).await.unwrap();
         let reread = svc.get(get(sess.id().to_string())).await.unwrap();

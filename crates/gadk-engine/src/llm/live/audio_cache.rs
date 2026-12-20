@@ -15,11 +15,11 @@
 
 //! The audio cache manager for the live flow.
 
-use chrono::{DateTime, Utc};
 use gadk_agent::{AgentError, InvocationContext};
 use gadk_genai::{Content, FileData, Part};
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_unix};
 use gadk_session::Event;
+use jiff::Timestamp;
 
 use crate::runner::wrap;
 
@@ -27,8 +27,8 @@ use crate::runner::wrap;
 struct Caches {
     input: Vec<Vec<u8>>,
     output: Vec<Vec<u8>>,
-    input_start: DateTime<Utc>,
-    output_start: DateTime<Utc>,
+    input_start: Timestamp,
+    output_start: Timestamp,
     input_mime: String,
     output_mime: String,
 }
@@ -51,8 +51,8 @@ impl AudioCacheManager {
             inner: parking_lot::Mutex::new(Caches {
                 input: Vec::new(),
                 output: Vec::new(),
-                input_start: DateTime::<Utc>::default(),
-                output_start: DateTime::<Utc>::default(),
+                input_start: Timestamp::UNIX_EPOCH,
+                output_start: Timestamp::UNIX_EPOCH,
                 input_mime: "audio/pcm".into(),
                 output_mime: "audio/pcm".into(),
             }),
@@ -152,7 +152,7 @@ async fn flush_cache(
     chunks: Vec<Vec<u8>>,
     cache_type: &str,
     mime_type: String,
-    start: DateTime<Utc>,
+    start: Timestamp,
 ) -> Result<Event, AgentError> {
     let combined: Vec<u8> = chunks.concat();
     let ext = if mime_type == "audio/mp3" {
@@ -162,7 +162,7 @@ async fn flush_cache(
     };
     let filename = format!(
         "adk_live_audio_storage_{cache_type}_{}.{ext}",
-        start.timestamp_millis()
+        time_unix::millis(start)
     );
 
     let part = Part::from_bytes(combined.into(), &mime_type);
@@ -296,7 +296,7 @@ mod tests {
         let ev = &events[0];
         let file = format!(
             "adk_live_audio_storage_output_audio_{}.mp3",
-            start.timestamp_millis()
+            time_unix::millis(start)
         );
         let fd = ev.response.content.as_ref().unwrap().parts[0]
             .file_data
@@ -331,7 +331,7 @@ mod tests {
             (-2, 999_999_500),
             (-62_135_596_800, 0),
         ]
-        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
 
         let mut uris = Vec::new();
         for t in times {

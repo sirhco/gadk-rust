@@ -20,7 +20,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use gadk_platform::time_text;
+use jiff::{SignedDuration, Timestamp};
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -36,13 +37,13 @@ const DEFAULT_KEY: &str = "oauth2_1e158e60a2a06f83";
 const TOKEN_JSON: &str =
     r#"{"access_token": "at-1", "expires_in": 3600, "refresh_token": "rt-1", "id_token": "idt-1"}"#;
 
-fn t0() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2030, 1, 1, 0, 0, 0).unwrap()
+fn t0() -> Timestamp {
+    time_text::parse("2030-01-01T00:00:00Z").unwrap()
 }
 
 /// A clock the test moves by hand, starting at `t0()`.
 fn manual_clock() -> (
-    Arc<parking_lot::Mutex<DateTime<Utc>>>,
+    Arc<parking_lot::Mutex<Timestamp>>,
     Arc<dyn gadk_platform::TimeProvider>,
 ) {
     let now = Arc::new(parking_lot::Mutex::new(t0()));
@@ -85,7 +86,7 @@ fn builder() -> OAuth2UserProviderBuilder {
 struct Fixture {
     provider: OAuth2UserProvider,
     store: Arc<InMemoryCredentialStore>,
-    now: Arc<parking_lot::Mutex<DateTime<Utc>>>,
+    now: Arc<parking_lot::Mutex<Timestamp>>,
 }
 
 fn fixture(token_base: &str) -> Fixture {
@@ -148,7 +149,11 @@ async fn bearer_of(cred: Arc<dyn Credential>) -> String {
 
 async fn seed(f: &Fixture, user_id: &str, token: UserToken) {
     f.store
-        .set(&key(user_id), Arc::new(token), t0() + TimeDelta::days(30))
+        .set(
+            &key(user_id),
+            Arc::new(token),
+            t0() + SignedDuration::from_hours(24 * 30),
+        )
         .await
         .unwrap();
 }
@@ -311,7 +316,7 @@ async fn a_fresh_token_is_used_without_any_request() {
     seed(
         &f,
         "alice",
-        UserToken::new("at-fresh", "rt-1", t0() + TimeDelta::seconds(61), ""),
+        UserToken::new("at-fresh", "rt-1", t0() + SignedDuration::from_secs(61), ""),
     )
     .await;
     let cred = f.provider.credential(&alice()).await.unwrap();
@@ -329,7 +334,7 @@ async fn a_token_about_to_expire_is_refreshed_and_keeps_its_refresh_token() {
     seed(
         &f,
         "alice",
-        UserToken::new("at-1", "rt-1", t0() + TimeDelta::seconds(30), ""),
+        UserToken::new("at-1", "rt-1", t0() + SignedDuration::from_secs(30), ""),
     )
     .await;
     let cred = f.provider.credential(&alice()).await.unwrap();
@@ -356,7 +361,7 @@ async fn a_token_about_to_expire_is_refreshed_and_keeps_its_refresh_token() {
         Some(UserToken::new(
             "at-2",
             "rt-1",
-            t0() + TimeDelta::seconds(3600),
+            t0() + SignedDuration::from_secs(3600),
             ""
         ))
     );
@@ -369,7 +374,7 @@ async fn an_expired_token_without_a_refresh_token_asks_for_consent() {
     seed(
         &f,
         "alice",
-        UserToken::new("at-1", "", t0() - TimeDelta::seconds(1), ""),
+        UserToken::new("at-1", "", t0() - SignedDuration::from_secs(1), ""),
     )
     .await;
     consent(f.provider.credential(&alice()).await.unwrap_err());
@@ -383,7 +388,7 @@ async fn a_rejected_refresh_deletes_the_token_and_asks_for_consent() {
     seed(
         &f,
         "alice",
-        UserToken::new("at-1", "rt-1", t0() + TimeDelta::seconds(30), ""),
+        UserToken::new("at-1", "rt-1", t0() + SignedDuration::from_secs(30), ""),
     )
     .await;
     consent(f.provider.credential(&alice()).await.unwrap_err());
@@ -398,7 +403,7 @@ async fn another_refresh_failure_is_an_error_with_the_status_and_an_excerpt() {
     seed(
         &f,
         "alice",
-        UserToken::new("at-1", "rt-1", t0() + TimeDelta::seconds(30), ""),
+        UserToken::new("at-1", "rt-1", t0() + SignedDuration::from_secs(30), ""),
     )
     .await;
     let err = f.provider.credential(&alice()).await.unwrap_err();
@@ -432,7 +437,7 @@ async fn parallel_refreshes_of_one_token_share_one_request() {
     seed(
         &f,
         "alice",
-        UserToken::new("at-1", "rt-1", t0() + TimeDelta::seconds(30), ""),
+        UserToken::new("at-1", "rt-1", t0() + SignedDuration::from_secs(30), ""),
     )
     .await;
     let cx = alice();
@@ -445,7 +450,7 @@ async fn parallel_refreshes_of_one_token_share_one_request() {
         Some(UserToken::new(
             "at-2",
             "rt-2",
-            t0() + TimeDelta::seconds(3600),
+            t0() + SignedDuration::from_secs(3600),
             ""
         ))
     );
@@ -463,11 +468,16 @@ async fn a_rejected_refresh_keeps_a_token_stored_meanwhile() {
     seed(
         &f,
         "alice",
-        UserToken::new("at-1", "rt-1", t0() + TimeDelta::seconds(30), ""),
+        UserToken::new("at-1", "rt-1", t0() + SignedDuration::from_secs(30), ""),
     )
     .await;
     let cx = alice();
-    let newer = UserToken::new("at-new", "rt-new", t0() + TimeDelta::seconds(3600), "");
+    let newer = UserToken::new(
+        "at-new",
+        "rt-new",
+        t0() + SignedDuration::from_secs(3600),
+        "",
+    );
     let (cred, ()) = tokio::join!(f.provider.credential(&cx), async {
         // Another writer (another process, say) stores a new token while the refresh is out.
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -509,7 +519,7 @@ async fn a_valid_response_exchanges_the_code_and_stores_the_token() {
         Some(UserToken::new(
             "at-1",
             "rt-1",
-            t0() + TimeDelta::seconds(3600),
+            t0() + SignedDuration::from_secs(3600),
             "idt-1"
         ))
     );
@@ -554,7 +564,7 @@ async fn an_unknown_foreign_or_expired_state_is_refused() {
         .unwrap_err();
     assert_eq!(err.to_string(), want);
     // Ten minutes after the request, the state has expired.
-    *f.now.lock() = t0() + TimeDelta::minutes(10);
+    *f.now.lock() = t0() + SignedDuration::from_mins(10);
     let err = f
         .provider
         .complete_consent(&alice(), &by_fields(&c.nonce))
@@ -658,8 +668,105 @@ async fn a_user_token_sends_a_bearer_and_hides_its_tokens() {
 fn the_store_keeps_a_token_until_its_refresh_token_expires_or_for_30_days() {
     assert_eq!(
         store_expires_at(t0(), Some(7200)),
-        t0() + TimeDelta::seconds(7200)
+        t0() + SignedDuration::from_secs(7200)
     );
-    assert_eq!(store_expires_at(t0(), None), t0() + TimeDelta::days(30));
-    assert_eq!(store_expires_at(t0(), Some(0)), t0() + TimeDelta::days(30));
+    assert_eq!(
+        store_expires_at(t0(), None),
+        t0() + SignedDuration::from_hours(24 * 30)
+    );
+    assert_eq!(
+        store_expires_at(t0(), Some(0)),
+        t0() + SignedDuration::from_hours(24 * 30)
+    );
+}
+
+/// The outcomes of gadk 0.5.x: a sum in years -262143 to 262142 counts as a time that far away, and
+/// any other sum, in either direction, as the end of the range.
+#[test]
+fn after_keeps_the_outcome_of_far_away_sums() {
+    // `-262143-01-01T00:00:00Z` and `+262142-12-31T23:59:59Z`.
+    const FIRST: i64 = -8_334_601_228_800;
+    const LAST: i64 = 8_210_266_876_799;
+    let now = t0() + SignedDuration::from_nanos(1);
+    let secs = time_unix::secs(now);
+    for (add, want) in [
+        (0, now),
+        (-1, now - SignedDuration::from_secs(1)),
+        (3600, now + SignedDuration::from_secs(3600)),
+        // Past year 9999 and before year -9999.
+        (1_000_000_000_000, Timestamp::MAX),
+        (-1_000_000_000_000, Timestamp::MIN),
+        (LAST - secs, Timestamp::MAX),
+        (LAST - secs + 1, Timestamp::MAX),
+        (FIRST - secs, Timestamp::MIN),
+        (FIRST - secs - 1, Timestamp::MAX),
+        (i64::MAX / 1_000, Timestamp::MAX),
+        (i64::MAX, Timestamp::MAX),
+        (i64::MIN, Timestamp::MAX),
+    ] {
+        assert_eq!(after(now, add), want, "after(now, {add})");
+    }
+    assert_eq!(after(Timestamp::MAX, 1), Timestamp::MAX);
+    assert_eq!(after(Timestamp::MIN, -1), Timestamp::MIN);
+    assert_eq!(after(Timestamp::MIN, 0), Timestamp::MIN);
+    assert_eq!(after(Timestamp::MAX, 0), Timestamp::MAX);
+    assert_eq!(store_expires_at(t0(), Some(i64::MAX)), Timestamp::MAX);
+    assert_eq!(
+        store_expires_at(t0(), Some(i64::MIN)),
+        t0() + SignedDuration::from_hours(24 * 30)
+    );
+}
+
+/// Whether a token with an extreme lifetime is used again a day after it was issued, as in gadk
+/// 0.5.x.
+#[tokio::test]
+async fn token_lifetimes_at_the_limits() {
+    for (expires_in, refresh_token_expires_in, reused) in [
+        (1_000_000_000_000, 1_000_000_000_000, true),
+        (i64::MAX, i64::MAX, true),
+        (0, i64::MAX, false),
+        (-1, i64::MAX, false),
+        (-1_000_000_000_000, i64::MAX, false),
+        (i64::MIN, i64::MAX, true),
+    ] {
+        let name = format!("expires_in {expires_in}");
+        let body = json!({
+            "access_token": "at-2",
+            "expires_in": expires_in,
+            "refresh_token_expires_in": refresh_token_expires_in,
+        });
+        let srv = token_server(Reply::json(body.to_string())).await;
+        let f = fixture(srv.url());
+        let spent = UserToken::new("at-1", "rt-1", Timestamp::MIN, "");
+        seed(&f, "alice", spent).await;
+        f.provider.credential(&alice()).await.unwrap();
+        assert_eq!(srv.calls(), 1, "{name}: an expired token was not refreshed");
+
+        *f.now.lock() = t0() + SignedDuration::from_hours(24);
+        let cred = f.provider.credential(&alice()).await.unwrap();
+        assert_eq!(bearer_of(cred).await, "Bearer at-2", "{name}");
+        assert_eq!(srv.calls(), if reused { 1 } else { 2 }, "{name}");
+    }
+}
+
+/// A consent request made at the end of the range can be answered until the clock reaches the
+/// limit, and one made at its start expires ten minutes later.
+#[test]
+fn pending_requests_at_the_limits() {
+    let pending = |created_at| Pending {
+        verifier: String::new(),
+        app_name: String::new(),
+        user_id: String::new(),
+        created_at,
+        used: false,
+        lock: Arc::default(),
+    };
+    let late = Timestamp::MAX - SignedDuration::from_secs(1);
+    assert!(!pending(late).expired(late));
+    assert!(pending(late).expired(Timestamp::MAX));
+    let ten_minutes = SignedDuration::from_secs(PENDING_SECS);
+    let early = pending(Timestamp::MIN);
+    assert!(!early.expired(Timestamp::MIN));
+    assert!(!early.expired(Timestamp::MIN + ten_minutes - SignedDuration::from_nanos(1)));
+    assert!(early.expired(Timestamp::MIN + ten_minutes));
 }

@@ -15,9 +15,10 @@
 
 //! Port of ADK-Go `internal/compactioninternal/summary_event_test.go`.
 
-use chrono::{DateTime, TimeZone, Utc};
 use gadk_genai::{Content, FunctionCall, Part};
+use gadk_platform::time_unix;
 use gadk_session::{Event, EventRef};
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 
 use crate::compaction::apply::apply;
@@ -25,8 +26,8 @@ use crate::compaction::summary_event::new_summary_event;
 use crate::compaction::test_support::{at, ids, model_text_event, text_event};
 
 /// Go `time.Unix(n, 0)`.
-fn unix(n: i64) -> DateTime<Utc> {
-    Utc.timestamp_opt(n, 0).unwrap()
+fn unix(n: i64) -> Timestamp {
+    time_unix::from_unix(n, 0).unwrap()
 }
 
 /// Go `&session.Event{Timestamp: time.Unix(n, 0)}`.

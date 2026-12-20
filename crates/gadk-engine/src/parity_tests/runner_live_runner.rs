@@ -20,7 +20,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeZone, Utc};
 use futures::StreamExt;
 use gadk_agent::{
     Agent, AgentConfig, AgentError, AgentState, AgentType, EventStream, InvocationContext,
@@ -30,11 +29,12 @@ use gadk_genai::{
     Blob, Content, FunctionCall, FunctionResponse, Part, ROLE_MODEL, ROLE_USER, Transcription,
 };
 use gadk_model::RealtimeInput;
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_text};
 use gadk_session::{
     CreateRequest, DeleteRequest, Event, GetRequest, InMemorySessionService, ListRequest, Session,
     SessionError, SessionService,
 };
+use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use serde_json::json;
 
@@ -634,8 +634,8 @@ async fn test_runner_run_live_buffered_event_exits() {
     ];
     for tc in cases {
         const SESSION_ID: &str = "bufferedExits";
-        let start: DateTime<Utc> = Utc.with_ymd_and_hms(2026, 9, 1, 0, 0, 0).unwrap();
-        let timestamp = move |id: &str| -> DateTime<Utc> {
+        let start: Timestamp = time_text::parse("2026-09-01T00:00:00Z").unwrap();
+        let timestamp = move |id: &str| -> Timestamp {
             let secs = match id {
                 "partial" => 0,
                 "call" => 1,
@@ -643,7 +643,7 @@ async fn test_runner_run_live_buffered_event_exits() {
                 "later" => 3,
                 other => panic!("unexpected event id {other}"),
             };
-            start + chrono::Duration::seconds(secs)
+            start + SignedDuration::from_secs(secs)
         };
         let cancel_run = tc.cancel_run;
         let sequence: Sequence = Arc::new(move |ctx: InvocationContext| {
@@ -894,8 +894,8 @@ async fn test_runner_run_live_send_drops_nil_parts() {
 }
 
 /// Go `time.Date(2026, time.March, d, h, 0, 0, 0, time.UTC)`.
-fn march(day: u32, hour: u32) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 3, day, hour, 0, 0).unwrap()
+fn march(day: u32, hour: u32) -> Timestamp {
+    time_text::parse(&format!("2026-03-{day:02}T{hour:02}:00:00Z")).unwrap()
 }
 
 /// A runner over `agent` whose platform clock always reads `run_time` (Go
@@ -904,7 +904,7 @@ fn new_timed_runner(
     agent: Arc<dyn Agent>,
     svc: Arc<dyn SessionService>,
     plugins: Vec<Plugin>,
-    run_time: DateTime<Utc>,
+    run_time: Timestamp,
 ) -> Runner {
     Runner::new(RunnerConfig {
         app_name: APP.into(),
@@ -930,10 +930,10 @@ async fn test_runner_run_live_stamps_events_yielded_without_timestamp() {
     let own_time = march(1, 9);
     struct Case {
         name: &'static str,
-        own: DateTime<Utc>,
+        own: Timestamp,
         replace: bool,
         rewrite: bool,
-        want: DateTime<Utc>,
+        want: Timestamp,
     }
     let zero = gadk_session::zero_time();
     let cases = [

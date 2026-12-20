@@ -20,20 +20,20 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, TimeDelta, Utc};
 use gadk_auth::{
     ApiKey, Bearer, Credential, CredentialKey, CredentialStore, EXPIRY_SKEW,
     InMemoryCredentialStore,
 };
+use jiff::{SignedDuration, Timestamp};
 
 /// Go `time.Now().Add(left)`.
-fn now_plus(left: TimeDelta) -> DateTime<Utc> {
-    Utc::now() + left
+fn now_plus(left: SignedDuration) -> Timestamp {
+    Timestamp::now() + left
 }
 
-/// A `time.Duration` constant (`auth.ExpirySkew`) as a `TimeDelta`.
-fn td(d: Duration) -> TimeDelta {
-    TimeDelta::from_std(d).unwrap()
+/// A `time.Duration` constant (`auth.ExpirySkew`) as a `SignedDuration`.
+fn td(d: Duration) -> SignedDuration {
+    SignedDuration::try_from(d).unwrap()
 }
 
 fn res_key() -> CredentialKey {
@@ -65,7 +65,11 @@ async fn test_in_memory_credential_store_get_set() {
         "Get() on empty store = {got:?}, want Ok(None)"
     );
     if let Err(err) = s
-        .set(&key, Arc::clone(&cred), now_plus(TimeDelta::hours(1)))
+        .set(
+            &key,
+            Arc::clone(&cred),
+            now_plus(SignedDuration::from_hours(1)),
+        )
         .await
     {
         panic!("Set() error = {err}");
@@ -97,17 +101,25 @@ async fn test_in_memory_credential_store_expiry() {
         value: "v".into(),
     });
 
-    s.set(&key, Arc::clone(&cred), now_plus(TimeDelta::hours(1)))
-        .await
-        .unwrap();
+    s.set(
+        &key,
+        Arc::clone(&cred),
+        now_plus(SignedDuration::from_hours(1)),
+    )
+    .await
+    .unwrap();
     assert!(
         s.get(&key).await.unwrap().is_some(),
         "Get() with far-future expiry = miss, want hit"
     );
 
-    s.set(&key, Arc::clone(&cred), now_plus(-TimeDelta::seconds(1)))
-        .await
-        .unwrap();
+    s.set(
+        &key,
+        Arc::clone(&cred),
+        now_plus(-SignedDuration::from_secs(1)),
+    )
+    .await
+    .unwrap();
     assert!(
         s.get(&key).await.unwrap().is_none(),
         "Get() with past expiry = hit, want miss"
@@ -119,8 +131,8 @@ async fn test_in_memory_credential_store_expiry() {
 #[tokio::test]
 async fn test_in_memory_credential_store_expiry_boundaries() {
     let tests = [
-        ("an hour left", TimeDelta::hours(1), true),
-        ("long past", -TimeDelta::hours(1), false),
+        ("an hour left", SignedDuration::from_hours(1), true),
+        ("long past", -SignedDuration::from_hours(1), false),
         ("inside the skew window", td(EXPIRY_SKEW / 2), false),
     ];
     for (name, left, want_hit) in tests {
@@ -142,7 +154,7 @@ async fn test_in_memory_credential_store_overwrite() {
     let first = bearer("a");
     let second = bearer("b");
 
-    let expiry = now_plus(TimeDelta::hours(1));
+    let expiry = now_plus(SignedDuration::from_hours(1));
     s.set(&key, Arc::clone(&first), expiry).await.unwrap();
     s.set(&key, Arc::clone(&second), expiry).await.unwrap();
     let got = s.get(&key).await.unwrap();
@@ -152,13 +164,13 @@ async fn test_in_memory_credential_store_overwrite() {
     }
 }
 
-// parity: skipped TestInMemoryCredentialStoreSetRequiresCredentialAndExpiry: set takes Arc<dyn Credential> and DateTime<Utc>, so neither a nil credential nor Go's zero time.Time{} can be passed (spec R6)
+// parity: skipped TestInMemoryCredentialStoreSetRequiresCredentialAndExpiry: set takes Arc<dyn Credential> and Timestamp, so neither a nil credential nor Go's zero time.Time{} can be passed (spec R6)
 
 #[tokio::test]
 async fn test_in_memory_credential_store_delete() {
     let s = InMemoryCredentialStore::new();
     let key = res_key();
-    s.set(&key, bearer("t"), now_plus(TimeDelta::hours(1)))
+    s.set(&key, bearer("t"), now_plus(SignedDuration::from_hours(1)))
         .await
         .unwrap();
     if let Err(err) = s.delete(&key).await {
@@ -180,7 +192,7 @@ async fn test_in_memory_credential_store_zero_value() {
     let s = InMemoryCredentialStore::default();
     let key = res_key();
     if let Err(err) = s
-        .set(&key, bearer("t"), now_plus(TimeDelta::hours(1)))
+        .set(&key, bearer("t"), now_plus(SignedDuration::from_hours(1)))
         .await
     {
         panic!("Set() on a zero store error = {err}");
@@ -210,7 +222,7 @@ async fn test_expiry_skew_boundary() {
     let tests = [
         (
             "well outside the margin",
-            td(EXPIRY_SKEW) + TimeDelta::minutes(1),
+            td(EXPIRY_SKEW) + SignedDuration::from_mins(1),
             true,
         ),
         ("exactly the margin", td(EXPIRY_SKEW), false),

@@ -23,9 +23,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use gadk_agent::go_quote;
 use gadk_platform::go_parse_rfc3339;
+use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 use tokio::time::Instant;
 
@@ -391,7 +391,7 @@ pub struct Retrieval {
     /// Authenticates outbound requests as the end user.
     pub credential: Arc<dyn crate::Credential>,
     /// When it expires, if the service said.
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
 }
 
 pub(crate) const CLOUD_PLATFORM_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
@@ -548,7 +548,7 @@ pub(crate) fn valid_header_field_name(s: &str) -> bool {
 
 /// Parses an expiry time (RFC 3339; empty or unparseable → None) by the rules of
 /// [`go_parse_rfc3339`].
-pub(crate) fn parse_expire_time(v: &str) -> Option<DateTime<Utc>> {
+pub(crate) fn parse_expire_time(v: &str) -> Option<Timestamp> {
     if v.is_empty() {
         return None;
     }
@@ -600,7 +600,7 @@ pub(crate) enum Outcome {
     Cred {
         header: String,
         token: String,
-        expires_at: Option<DateTime<Utc>>,
+        expires_at: Option<Timestamp>,
     },
     /// Still pending; poll again.
     Pending,
@@ -731,7 +731,7 @@ mod tests {
             ("", None),
         ];
         for (input, want) in cases {
-            let want = want.map(|w| DateTime::parse_from_rfc3339(w).unwrap().with_timezone(&Utc));
+            let want = want.map(|w| gadk_platform::time_text::parse(w).unwrap());
             assert_eq!(
                 parse_expire_time(input),
                 want,
@@ -1118,6 +1118,18 @@ mod tests {
         }
     }
 
+    /// An expiry later than `Timestamp::MAX` reads as it, never as "no expiry".
+    #[test]
+    fn expire_times_past_the_limit_read_as_it() {
+        for text in [
+            "9999-12-31T23:59:59Z",
+            "9999-12-31T23:59:59.999999999Z",
+            "9999-12-31T23:59:59-23:59",
+        ] {
+            assert_eq!(parse_expire_time(text), Some(Timestamp::MAX), "{text}");
+        }
+    }
+
     /// Expiry times read as Unix nanoseconds (`null` when refused), recorded from gadk 0.5.x.
     /// Do not edit the data file.
     #[test]
@@ -1134,7 +1146,7 @@ mod tests {
         ]
         .into_iter()
         .map(|text| {
-            let nanos = parse_expire_time(text).and_then(|t| t.timestamp_nanos_opt());
+            let nanos = parse_expire_time(text).and_then(|t| i64::try_from(t.as_nanosecond()).ok());
             (text, serde_json::Value::from(nanos))
         })
         .collect();

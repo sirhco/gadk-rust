@@ -20,16 +20,16 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeZone, Utc};
 use gadk_agent::AgentError;
 use gadk_genai::{Content, GenerateContentResponseUsageMetadata, ROLE_MODEL, ROLE_USER};
 use gadk_model::LlmRequest;
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_unix};
 use gadk_session::compaction::{Config, SummarizeResult, Summarizer};
 use gadk_session::{
     CreateRequest, DeleteRequest, Event, GetRequest, InMemorySessionService, ListRequest, Session,
     SessionError, SessionService,
 };
+use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -84,11 +84,11 @@ pub(super) async fn tail_retention_fixture(n: i64) -> (Arc<dyn SessionService>, 
         .await
         .expect("Create() error");
     let platform = Platform::default();
-    let base: DateTime<Utc> = Utc.timestamp_opt(1, 0).unwrap();
+    let base: Timestamp = time_unix::from_unix(1, 0).unwrap();
     for i in 0..n {
         let mut q = Event::new(&platform, "inv");
         q.author = "user".into();
-        q.timestamp = base + chrono::Duration::seconds(2 * i);
+        q.timestamp = base + SignedDuration::from_secs(2 * i);
         q.response.content = Some(Content::from_text("question", ROLE_USER));
         svc.append_event(&*sess, &mut q)
             .await
@@ -96,7 +96,7 @@ pub(super) async fn tail_retention_fixture(n: i64) -> (Arc<dyn SessionService>, 
 
         let mut a = Event::new(&platform, "inv");
         a.author = "assistant".into();
-        a.timestamp = base + chrono::Duration::seconds(2 * i + 1);
+        a.timestamp = base + SignedDuration::from_secs(2 * i + 1);
         a.response.content = Some(Content::from_text("answer", ROLE_MODEL));
         a.response.usage_metadata = Some(GenerateContentResponseUsageMetadata {
             prompt_token_count: 5000,
@@ -163,7 +163,7 @@ async fn test_compaction_processor_appends_through_a_session_wrapper() {
     let summarizer = Arc::new(fixedSummarizer::default());
     let mut seed = Event::new(&Platform::default(), "seed-inv");
     seed.author = "user".into();
-    seed.timestamp = Utc.timestamp_opt(100, 0).unwrap();
+    seed.timestamp = time_unix::from_unix(100, 0).unwrap();
     seed.response.content = Some(Content::from_text("seed", ROLE_USER));
     let wrapped: Arc<dyn Session> = Arc::new(WrappedSession::new(sess, seed));
 
@@ -204,7 +204,7 @@ async fn test_compaction_processor_skips_on_cancelled_context() {
 #[allow(non_camel_case_types)]
 struct racingSummarizer {
     svc: Arc<dyn SessionService>,
-    raced: Mutex<Option<(String, DateTime<Utc>)>>,
+    raced: Mutex<Option<(String, Timestamp)>>,
 }
 
 #[async_trait]
@@ -216,7 +216,7 @@ impl Summarizer for racingSummarizer {
         let other = self.svc.get(get_req()).await.expect("racing Get() error");
         let mut late = Event::new(&Platform::default(), "other-invocation");
         late.author = "user".into();
-        late.timestamp = events[0].timestamp + chrono::Duration::milliseconds(1);
+        late.timestamp = events[0].timestamp + SignedDuration::from_millis(1);
         late.response.content = Some(Content::from_text("CONCURRENT", ROLE_USER));
         self.svc
             .append_event(&*other, &mut late)
@@ -299,7 +299,7 @@ impl SessionService for StraggleOnAppend {
                 .expect("straggler Get() error");
             let mut late = Event::new(&Platform::default(), "straggler-invocation");
             late.author = "user".into();
-            late.timestamp = start + chrono::Duration::milliseconds(1);
+            late.timestamp = start + SignedDuration::from_millis(1);
             late.response.content = Some(Content::from_text("PLEASE DO NOT LOSE ME", ROLE_USER));
             self.inner
                 .append_event(&*other, &mut late)
