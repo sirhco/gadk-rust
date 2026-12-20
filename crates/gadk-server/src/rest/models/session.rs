@@ -205,4 +205,38 @@ mod tests {
             }
         );
     }
+
+    /// Session JSON, recorded from gadk 0.5.x. Do not edit the data file.
+    #[tokio::test]
+    async fn last_update_times_match_the_recording() {
+        use gadk_session::SessionService as _;
+
+        let times = [
+            (1_767_323_045, 999_999_999),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ]
+        .map(|(secs, nanos)| chrono::DateTime::from_timestamp(secs, nanos).unwrap());
+        let mut texts = Vec::new();
+        for t in times {
+            let platform = gadk_platform::Platform::default().with_time(move || t);
+            let session = gadk_session::InMemorySessionService::with_platform(platform)
+                .create(gadk_session::CreateRequest {
+                    app_name: "a".into(),
+                    user_id: "u".into(),
+                    session_id: Some("s".into()),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            let session = Session::from_session(&*session).unwrap();
+            let json = gadk_model::to_go_json(&session).unwrap();
+            texts.push(String::from_utf8(json).unwrap());
+        }
+
+        let got = Value::from(texts);
+        let recorded: Value =
+            serde_json::from_str(include_str!("../../../testdata/time/rest_session.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

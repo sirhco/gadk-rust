@@ -243,4 +243,35 @@ mod tests {
             ) + "\n"
         );
     }
+
+    /// `last_update_time` values, recorded from gadk 0.5.x. Do not edit the data file.
+    #[tokio::test]
+    async fn last_update_times_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+        let mut secs = Vec::new();
+        for t in times {
+            let platform = Platform::default().with_time(move || t);
+            let session = InMemorySessionService::with_platform(platform)
+                .create(CreateRequest {
+                    app_name: "a".into(),
+                    user_id: "u".into(),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            secs.push(crate::agentengine::models::from_session(&*session).last_update_time);
+        }
+
+        let got = serde_json::json!(secs);
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../../testdata/time/last_update_time.json"))
+                .unwrap();
+        assert_eq!(got, recorded);
+    }
 }

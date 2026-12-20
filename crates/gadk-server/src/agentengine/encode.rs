@@ -1214,4 +1214,37 @@ mod tests {
         assert_eq!(checked, 8);
         assert!(lines.lock().is_empty(), "{:?}", lines.lock());
     }
+
+    /// Event timestamps and durations as the stream writes them, recorded from gadk 0.5.x. Do
+    /// not edit the data file.
+    #[test]
+    fn times_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+        let durations = [
+            TimeDelta::nanoseconds(1_500_000_001),
+            TimeDelta::nanoseconds(-1_500_000_001),
+            TimeDelta::zero(),
+            TimeDelta::hours(3_000_000),
+            TimeDelta::hours(-3_000_000),
+        ];
+
+        let (log, _) = recording_log();
+        let events = times.map(|timestamp| {
+            let ev = Event {
+                timestamp,
+                ..Default::default()
+            };
+            line(&emit_json(&ev, &log).unwrap()).to_owned()
+        });
+        let got = json!({ "events": events, "nanos": durations.map(nanos) });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../../testdata/time/encode.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

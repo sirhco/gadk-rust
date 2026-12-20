@@ -529,4 +529,46 @@ mod tests {
                 .unwrap();
         assert!(plain["actions"].get("rewindBeforeInvocationId").is_none());
     }
+
+    /// Event JSON written, and epoch seconds read back (Unix microseconds, or the error text),
+    /// recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn times_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| DateTime::<Utc>::from_timestamp(secs, nanos).unwrap());
+
+        let written = times.map(|timestamp| {
+            wire(&Event::from_session_event(&gadk_session::Event {
+                timestamp,
+                ..Default::default()
+            }))
+        });
+        let read: serde_json::Value = [
+            1_767_323_045.123_456,
+            1_767_323_045.0,
+            1_767_323_045.123_456_7,
+            -1.000_000_5,
+            253_402_207_199.0,
+            -62_135_596_801.0,
+            1_767_323_045_000.0,
+            1e300,
+            f64::NAN,
+        ]
+        .into_iter()
+        .map(|secs| match timestamp_from_epoch_seconds(secs) {
+            Ok(t) => (format!("{secs:?}"), json!(t.timestamp_micros())),
+            Err(e) => (format!("{secs:?}"), e.into()),
+        })
+        .collect();
+
+        let got = json!({ "written": written, "read": read });
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../../testdata/time/rest_event.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

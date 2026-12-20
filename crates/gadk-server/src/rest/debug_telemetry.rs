@@ -1169,4 +1169,17 @@ mod tests {
         assert!(inner.trace_ids_by_session_id.contains_key("s2"));
         assert!(inner.records_by_event_id.contains_key("e2"));
     }
+
+    /// The layout of a log's local `observed_timestamp`, at a fixed instant and offsets.
+    #[test]
+    fn observed_times_are_rfc3339_with_their_offset() {
+        let t = DateTime::from_timestamp(1_767_323_045, 123_456_000).unwrap();
+        let text = |offset_secs| {
+            let offset = chrono::FixedOffset::east_opt(offset_secs).unwrap();
+            go_format_rfc3339_nano(&t.with_timezone(&offset))
+        };
+        assert_eq!(text(19_800), "2026-01-02T08:34:05.123456+05:30");
+        assert_eq!(text(-12_600), "2026-01-01T23:34:05.123456-03:30");
+        assert_eq!(text(0), "2026-01-02T03:04:05.123456Z");
+    }
 }

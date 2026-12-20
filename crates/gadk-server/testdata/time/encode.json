@@ -1,0 +1,15 @@
+{
+  "events": [
+    "{\"actions\":{\"artifact_delta\":{},\"state_delta\":{}},\"author\":\"\",\"avg_logprobs\":0,\"finish_reason\":\"\",\"id\":\"\",\"invocation_id\":\"\",\"timestamp\":1767323045.123456}\n",
+    "{\"actions\":{\"artifact_delta\":{},\"state_delta\":{}},\"author\":\"\",\"avg_logprobs\":0,\"finish_reason\":\"\",\"id\":\"\",\"invocation_id\":\"\",\"timestamp\":1767323045}\n",
+    "{\"actions\":{\"artifact_delta\":{},\"state_delta\":{}},\"author\":\"\",\"avg_logprobs\":0,\"finish_reason\":\"\",\"id\":\"\",\"invocation_id\":\"\",\"timestamp\":-1.000001}\n",
+    "{\"actions\":{\"artifact_delta\":{},\"state_delta\":{}},\"author\":\"\",\"avg_logprobs\":0,\"finish_reason\":\"\",\"id\":\"\",\"invocation_id\":\"\",\"timestamp\":-62135596800}\n"
+  ],
+  "nanos": [
+    1500000001,
+    -1500000001,
+    0,
+    9223372036854775807,
+    -9223372036854775808
+  ]
+}
