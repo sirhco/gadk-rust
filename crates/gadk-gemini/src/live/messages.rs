@@ -396,7 +396,7 @@ impl RecvState {
             usage_metadata: msg.usage_metadata.map(live_usage_metadata),
             go_away: msg
                 .go_away
-                .map(|g| g.time_left.to_std().unwrap_or(Duration::ZERO)),
+                .map(|g| Duration::try_from(g.time_left).unwrap_or(Duration::ZERO)),
             ..LlmResponse::default()
         };
 

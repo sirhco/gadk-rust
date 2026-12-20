@@ -27,7 +27,6 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
 use gadk_genai::{
     Blob, CodeExecutionResult, Content, ExecutableCode, FileData, FunctionCall, FunctionResponse,
     GroundingChunk, GroundingChunkMaps, GroundingChunkMapsPlaceAnswerSources,
@@ -37,6 +36,7 @@ use gadk_genai::{
 };
 use gadk_platform::go_quote;
 use gadk_session::{Event, EventActions};
+use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use crate::error::{BoxError, wrap};
@@ -67,7 +67,7 @@ pub(crate) fn event_to_session_event(event: &Event) -> Result<Value, BoxError> {
     let mut m = Map::new();
     m.insert(
         "timestamp".into(),
-        Value::String(format_timestamp(&event.timestamp)),
+        Value::String(format_timestamp(event.timestamp)),
     );
     put_str(&mut m, "author", &event.author);
     put_str(&mut m, "invocationId", &event.invocation_id);
@@ -808,9 +808,9 @@ pub(crate) fn float32_field(v: &Value, key: &str) -> f32 {
 
 /// The `google.protobuf.Timestamp` field `key` of a protojson object (an event's `timestamp`,
 /// a session's `updateTime`); an absent or null one is the Unix epoch.
-pub(crate) fn timestamp_field(v: &Value, key: &str) -> Result<DateTime<Utc>, String> {
+pub(crate) fn timestamp_field(v: &Value, key: &str) -> Result<Timestamp, String> {
     match field(v, key) {
-        None => Ok(DateTime::UNIX_EPOCH),
+        None => Ok(Timestamp::UNIX_EPOCH),
         Some(Value::String(s)) => parse_timestamp(s),
         Some(other) => Err(format!("invalid google.protobuf.Timestamp value {other}")),
     }

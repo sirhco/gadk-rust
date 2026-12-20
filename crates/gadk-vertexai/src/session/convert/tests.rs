@@ -22,7 +22,6 @@
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use gadk_genai::{
     Blob, Citation, CitationMetadata, CodeExecutionResult, Content, ExecutableCode, FileData,
     FunctionCall, FunctionResponse, GenerateContentResponseUsageMetadata, GroundingChunk,
@@ -32,7 +31,9 @@ use gadk_genai::{
     RAGChunkPageSpan, RetrievalMetadata, SearchEntryPoint, Segment,
 };
 use gadk_model::LlmResponse;
+use gadk_platform::time_text;
 use gadk_session::{Event, EventActions, EventCompaction, EventRef, NodeInfo, zero_time};
+use jiff::{SignedDuration, Timestamp};
 use pretty_assertions::assert_eq;
 use serde_json::{Map, Value, json};
 
@@ -42,8 +43,9 @@ fn obj(v: Value) -> Map<String, Value> {
     v.as_object().expect("an object").clone()
 }
 
-fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32, nanos: i64) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(y, mo, d, h, mi, s).unwrap() + Duration::nanoseconds(nanos)
+fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32, nanos: i64) -> Timestamp {
+    let text = format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z");
+    time_text::parse(&text).unwrap() + SignedDuration::from_nanos(nanos)
 }
 
 /// An event as Go's JSON writes it, read back as a value (through bytes, as Go compares).
@@ -891,7 +893,7 @@ fn session_event_to_event_takes_identity_from_the_envelope() {
 fn session_event_to_event_without_timestamp_is_the_unix_epoch() {
     // Go: (*timestamppb.Timestamp)(nil).AsTime() is 1970-01-01T00:00:00Z.
     let got = session_event_to_event(&json!({"name": "a/b"})).unwrap();
-    assert_eq!(got.timestamp, DateTime::UNIX_EPOCH);
+    assert_eq!(got.timestamp, Timestamp::UNIX_EPOCH);
     assert_eq!(got.id, "b");
     assert_eq!(got.actions, EventActions::default());
 }
@@ -1015,7 +1017,7 @@ fn delta_event(key: &str) -> Event {
 
 fn compaction_event() -> Event {
     let start = utc(2026, 3, 4, 5, 6, 7, 123_456_789);
-    let end = start + Duration::seconds(5) + Duration::nanoseconds(987);
+    let end = start + SignedDuration::from_secs(5) + SignedDuration::from_nanos(987);
     Event {
         actions: EventActions {
             compaction: Some(EventCompaction {
@@ -1051,8 +1053,8 @@ fn hole_events() -> Vec<Event> {
         invocation_id: "inv-summary".into(),
         actions: EventActions {
             compaction: Some(EventCompaction {
-                start_timestamp: turn.timestamp - Duration::hours(1),
-                end_timestamp: turn.timestamp + Duration::hours(1),
+                start_timestamp: turn.timestamp - SignedDuration::from_hours(1),
+                end_timestamp: turn.timestamp + SignedDuration::from_hours(1),
                 compacted_content: Some(Content::from_text("summary", "model")),
                 excluded_events: vec![EventRef {
                     invocation_id: turn.invocation_id.clone(),
@@ -1120,7 +1122,7 @@ fn bytes_event() -> Event {
 
 fn timed(id: &str, invocation_id: &str, secs: i64) -> Event {
     Event {
-        timestamp: utc(2025, 1, 1, 0, 0, 0, 0) + Duration::seconds(secs),
+        timestamp: utc(2025, 1, 1, 0, 0, 0, 0) + SignedDuration::from_secs(secs),
         ..simple_event(id, invocation_id)
     }
 }
@@ -1221,7 +1223,7 @@ fn every_recorded_list_events_response_decodes() {
                 assert_eq!(got.invocation_id, wire["invocationId"], "{stem}");
                 assert_eq!(got.author, wire["author"], "{stem}");
                 assert_eq!(
-                    crate::protojson::format_timestamp(&got.timestamp),
+                    crate::protojson::format_timestamp(got.timestamp),
                     wire["timestamp"],
                     "{stem}"
                 );

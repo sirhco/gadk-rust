@@ -14,10 +14,10 @@
 
 //! The page for one experiment: the variants side by side, then the cases they disagree on.
 
-use chrono::SecondsFormat;
 use gadk_analytics::cost::CostSum;
 use gadk_eval::{CaseRun, Outcome};
 use gadk_eval_monitor::{CaseVerdicts, ExperimentReport, VariantStats, Verdict};
+use gadk_platform::time_text::{self, Fraction};
 use maud::{Markup, html};
 
 use super::cost::{NO_PRICES, PARTIAL_NOTE};
@@ -54,7 +54,7 @@ pub(crate) fn render(
             dt { "Experiment" } dd { (x.name) }
             dt { "Set" } dd { (x.set) }
             dt { "Generated" } dd class="mono" {
-                (x.generated_at.to_rfc3339_opts(SecondsFormat::Secs, true))
+                (time_text::format_with(x.generated_at, Fraction::Secs))
             }
         }
         h2 { "Variants" }

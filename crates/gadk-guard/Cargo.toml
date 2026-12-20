@@ -14,9 +14,10 @@ workspace = true
 [dependencies]
 gadk-eval = { workspace = true }
 gadk-model = { workspace = true }
+gadk-platform = { workspace = true }
 gadk-prompts = { workspace = true }
 async-trait = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

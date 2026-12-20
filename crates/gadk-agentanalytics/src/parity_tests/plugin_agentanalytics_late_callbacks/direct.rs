@@ -30,8 +30,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use chrono::{TimeZone, Utc};
 use gadk_engine::telemetry::d6::SpanIds;
+use gadk_platform::{time_text, time_unix};
 
 use crate::parity_tests::plugin_agentanalytics_bigquery_agent_analytics_plugin::support::tracked_invocations;
 use crate::trace::testkit::ManualClock;
@@ -204,7 +204,7 @@ fn test_trace_manager_completed_tombstones_stay_bounded() {
     let mut ids = Vec::new();
     let mut starts = Vec::new();
     for _ in 0..65 {
-        let id = id(&clock.now().to_rfc3339(), "root");
+        let id = id(&time_text::format(clock.now()), "root");
         starts.push(tm.invocation_span(&ctx, &id, None));
         tm.end_invocation(&ctx, &id);
         ids.push(id);
@@ -366,7 +366,7 @@ fn test_trace_manager_starting_late_span_survives_completion_pressure() {
         let ready_tx = parking_lot::Mutex::new(Some(ready_tx));
         let release_rx = parking_lot::Mutex::new(release_rx);
         let clock_calls = AtomicI64::new(0);
-        let fixed = Utc.timestamp_opt(1000, 0).unwrap();
+        let fixed = time_unix::from_unix(1000, 0).unwrap();
         tm.now = Arc::new(move || {
             if clock_calls.fetch_add(1, Ordering::SeqCst) + 1 == 2 {
                 if let Some(tx) = ready_tx.lock().take() {

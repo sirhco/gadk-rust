@@ -20,15 +20,15 @@ use std::any::Any;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeZone, Utc};
 use gadk_genai::{Content, FunctionCall, FunctionResponse, Part};
 use gadk_model::LlmResponse;
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_text};
 use gadk_session::compaction::{Config, SummarizeResult, Summarizer};
 use gadk_session::{
     Event, EventActions, EventCompaction, EventRef, Session, SessionError, State, ToolConfirmation,
     zero_time,
 };
+use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
@@ -37,8 +37,8 @@ use super::tail_retention::{TokenCounter, TurnScope, tail_retention};
 use super::{BoxError, ProgressGate};
 
 /// Go `epoch.Add(n * time.Second)`, epoch 2026-01-01T00:00:00Z.
-pub(crate) fn at(n: i64) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap() + chrono::Duration::seconds(n)
+pub(crate) fn at(n: i64) -> Timestamp {
+    time_text::parse("2026-01-01T00:00:00Z").unwrap() + SignedDuration::from_secs(n)
 }
 
 /// Go ids (an empty vector for Go's nil).
@@ -303,7 +303,7 @@ impl Session for StaticSession {
     fn events(&self) -> Vec<Event> {
         self.events.lock().clone()
     }
-    fn last_update_time(&self) -> DateTime<Utc> {
+    fn last_update_time(&self) -> Timestamp {
         zero_time()
     }
     fn as_any(&self) -> &dyn Any {

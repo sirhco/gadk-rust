@@ -16,8 +16,8 @@
 
 use std::sync::Arc;
 
-use chrono::SecondsFormat;
 use gadk_eval_monitor::ExperimentReport;
+use gadk_platform::time_text::{self, Fraction};
 use maud::{Markup, html};
 
 use super::layout::{Nav, page};
@@ -43,7 +43,7 @@ pub(crate) fn render(experiments: &[(String, Arc<ExperimentReport>)]) -> Markup 
                             td class="mono" { a href=(experiment_href(name)) { (x.name) } }
                             td { (x.set) }
                             td class="mono" {
-                                (x.generated_at.to_rfc3339_opts(SecondsFormat::Secs, true))
+                                (time_text::format_with(x.generated_at, Fraction::Secs))
                             }
                             td {
                                 @for s in x.variant_stats() {

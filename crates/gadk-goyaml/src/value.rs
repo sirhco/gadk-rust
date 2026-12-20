@@ -21,7 +21,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 
-use chrono::{DateTime, FixedOffset};
 use serde::de::value::StringDeserializer;
 use serde::de::{
     self, Deserialize, DeserializeSeed, Deserializer, IntoDeserializer, MapAccess, SeqAccess,
@@ -35,6 +34,7 @@ use crate::de::{
 use crate::error::{Error, failf};
 use crate::node::{Document, Kind, NodeId};
 use crate::resolve::NULL_TAG;
+use crate::timestamp::YamlTimestamp;
 
 /// The serde newtype-struct name [`GoValue`]'s `Deserialize` impl asks for: gadk-goyaml's
 /// deserializer answers it with the exact value decoded by yaml.v3's rules, handed over through a
@@ -61,8 +61,8 @@ pub enum GoValue {
     /// A string that is not valid UTF-8 (only from `!!binary`).
     // yaml.v3 yields a string here; a Rust `String` must be UTF-8, hence a separate variant.
     Bytes(Vec<u8>),
-    /// timestamp (an instant with nanoseconds and its offset).
-    Timestamp(DateTime<FixedOffset>),
+    /// timestamp (a date and time with nanoseconds and its offset).
+    Timestamp(YamlTimestamp),
     /// `[]interface{}`.
     Seq(Vec<GoValue>),
     /// `map[string]interface{}` (every key a string), in document order (encode sorts).
@@ -374,7 +374,7 @@ fn write_key_text(out: &mut String, v: &GoValue) {
         GoValue::Float(f) => out.push_str(&gadk_platform::go_format_float_g(*f, 64)),
         GoValue::String(s) => out.push_str(&gadk_platform::go_quote(s)),
         GoValue::Bytes(b) => out.push_str(&gadk_platform::go_quote_bytes(b)),
-        GoValue::Timestamp(t) => out.push_str(&gadk_platform::go_format_rfc3339_nano(t)),
+        GoValue::Timestamp(t) => out.push_str(&t.to_rfc3339_nano()),
         GoValue::Seq(items) => {
             out.push('[');
             for (i, item) in items.iter().enumerate() {
@@ -455,9 +455,7 @@ impl<'de> Deserializer<'de> for GoValueDeserializer {
             GoValue::Float(f) => visitor.visit_f64(f),
             GoValue::String(s) => visitor.visit_string(s),
             GoValue::Bytes(b) => visitor.visit_byte_buf(b),
-            GoValue::Timestamp(t) => {
-                visitor.visit_string(gadk_platform::go_format_rfc3339_nano(&t))
-            }
+            GoValue::Timestamp(t) => visitor.visit_string(t.to_rfc3339_nano()),
             GoValue::Seq(items) => visitor.visit_seq(GoSeq(items.into_iter())),
             GoValue::Map(entries) => visitor.visit_map(GoMap {
                 entries: entries
@@ -774,7 +772,7 @@ mod tests {
             ),
         ]);
         assert_eq!(key_text(&v), "{\"a\": [255, 1.5], \"b\": null}");
-        let t = DateTime::parse_from_rfc3339("2001-12-14T21:59:43.1Z").unwrap();
+        let t = crate::timestamp::timestamp("2001-12-14T21:59:43.1Z");
         assert_eq!(key_text(&GoValue::Timestamp(t)), "2001-12-14T21:59:43.1Z");
         let any = GoValue::MapAny(vec![
             (GoValue::String("x".into()), GoValue::Int(2)),
@@ -826,5 +824,58 @@ mod tests {
             decode(&aliased).unwrap_err().to_string(),
             "yaml: exceeded max depth of 127"
         );
+    }
+
+    /// What each YAML scalar decodes to, and the texts of the decoded value, recorded from gadk
+    /// 0.5.x. Do not edit the data file.
+    #[test]
+    fn timestamps_match_the_recording() {
+        use serde::Deserialize as _;
+        use serde_json::{Value, json};
+
+        let got: Value = [
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05Z",
+            "1969-12-31T23:59:58.9999995Z",
+            "2026-01-02T03:04:05.1234567891Z",
+            "2026-01-02t03:04:05.5-05:00",
+            "2026-01-02T03:04:05+05:30",
+            "2026-01-02T03:04:05-00:30",
+            "2026-01-02T03:04:05+23:59",
+            "2026-01-02T03:04:05+24:00",
+            "2026-01-02 03:04:05.5",
+            "2026-01-02 03:04:05",
+            "2026-01-02",
+            "2026-1-2",
+            "2024-02-29",
+            "2026-02-29",
+            "2026-01-02T24:00:00Z",
+            "2026-01-02T03:04:60Z",
+            "0000-01-01",
+            "0001-01-01T00:00:00Z",
+            "0001-01-01T00:00:00+05:00",
+            "9999-12-31",
+        ]
+        .into_iter()
+        .map(|text| {
+            let value = decode(text).unwrap();
+            let kind = match value {
+                GoValue::Timestamp(_) => "timestamp",
+                _ => "other",
+            };
+            let yaml = crate::marshal(&value, &Options::default()).unwrap();
+            let texts = json!({
+                "kind": kind,
+                "yaml": String::from_utf8(yaml).unwrap(),
+                "key": key_text(&value),
+                "json": serde_json::to_value(&value).unwrap(),
+                "string": String::deserialize(GoValueDeserializer(value)).unwrap(),
+            });
+            (text, texts)
+        })
+        .collect();
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/value.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

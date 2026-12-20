@@ -18,7 +18,7 @@
 //! R18: event JSON written by ADK-Go (via the Go probe) decodes into
 //! a gadk-session `Event` and re-encodes to the same JSON value.
 
-use chrono::{DateTime, Utc};
+use gadk_platform::time_text;
 use gadk_session::Event;
 use serde_json::Value;
 
@@ -33,10 +33,8 @@ fn normalize(v: &mut Value) {
             }
         }
         Value::String(s) => {
-            if let Ok(t) = DateTime::parse_from_rfc3339(s) {
-                *s = t
-                    .with_timezone(&Utc)
-                    .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+            if let Ok(t) = time_text::parse(s) {
+                *s = time_text::format_with(t, time_text::Fraction::Nanos);
             }
         }
         _ => {}

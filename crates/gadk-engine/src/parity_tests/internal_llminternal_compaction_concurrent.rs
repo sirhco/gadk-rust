@@ -20,9 +20,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use gadk_genai::{Content, ROLE_MODEL, ROLE_USER};
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_unix};
 use gadk_session::compaction::{Config, SummarizeResult, Summarizer};
 use gadk_session::{Event, GetRequest};
 use parking_lot::Mutex;
@@ -114,7 +113,7 @@ async fn test_compaction_survives_a_concurrent_writer() {
     // after the window was chosen.
     let mut straggler = Event::new(&Platform::default(), "concurrent-inv");
     straggler.author = "user".into();
-    straggler.timestamp = Utc.timestamp_opt(4, 0).unwrap();
+    straggler.timestamp = time_unix::from_unix(4, 0).unwrap();
     straggler.response.content = Some(Content::from_text("from the other writer", ROLE_USER));
     let straggler_inv = straggler.invocation_id.clone();
 
@@ -167,7 +166,7 @@ async fn concurrent_append_attempt() -> Option<String> {
         .map(|i| {
             let mut ev = Event::new(&platform, format!("writer-{i}"));
             ev.author = "user".into();
-            ev.timestamp = Utc.timestamp_opt(3 + i as i64, 0).unwrap();
+            ev.timestamp = time_unix::from_unix(3 + i as i64, 0).unwrap();
             ev.response.content = Some(Content::from_text("concurrent", ROLE_USER));
             ev
         })

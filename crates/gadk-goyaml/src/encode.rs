@@ -22,8 +22,6 @@
 
 use std::io::Write;
 
-use chrono::{DateTime, FixedOffset};
-
 use crate::api::{
     yaml_alias_event_initialize, yaml_document_end_event_initialize,
     yaml_document_start_event_initialize, yaml_emitter_delete, yaml_emitter_initialize,
@@ -40,6 +38,7 @@ use crate::resolve::{
     BINARY_TAG, MAP_TAG, SEQ_TAG, STR_TAG, encode_base64, is_base60_float, is_old_bool, long_tag,
     resolve, short_tag,
 };
+use crate::timestamp::YamlTimestamp;
 use crate::yamlh::{
     YamlEmitter, YamlEncoding, YamlEvent, YamlMappingStyle, YamlScalarStyle, YamlSequenceStyle,
 };
@@ -308,8 +307,8 @@ impl<'w> Encoder<'w> {
     }
 
     /// Writes a timestamp as RFC3339Nano text.
-    pub(crate) fn timev(&mut self, tag: &str, t: &DateTime<FixedOffset>) -> Result<(), Error> {
-        let s = gadk_platform::go_format_rfc3339_nano(t);
+    pub(crate) fn timev(&mut self, tag: &str, t: YamlTimestamp) -> Result<(), Error> {
+        let s = t.to_rfc3339_nano();
         self.emit_scalar(
             s.as_bytes(),
             b"",
@@ -713,9 +712,9 @@ mod tests {
         );
         assert_eq!(marshal_with(|e| e.floatv("", f64::NAN, 64)), ".nan\n");
         assert_eq!(marshal_with(|e| e.nilv()), "null\n");
-        let t = DateTime::parse_from_rfc3339("2001-12-14T21:59:43.1-05:00").unwrap();
+        let t = crate::timestamp::timestamp("2001-12-14T21:59:43.1-05:00");
         assert_eq!(
-            marshal_with(|e| e.timev("", &t)),
+            marshal_with(|e| e.timev("", t)),
             "2001-12-14T21:59:43.1-05:00\n"
         );
         // A tag is written in its short form.

@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use std::fmt::{self, Debug};
 use std::marker::PhantomData;
 
-use chrono::{DateTime, FixedOffset, Timelike};
+use jiff::tz::Offset;
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, Deserializer, MapAccess, Visitor};
 
@@ -76,7 +76,7 @@ fn ss<const N: usize>(entries: [(&str, &str); N]) -> BTreeMap<String, String> {
 
 /// A `time.Time` inside an `interface{}`, from RFC 3339 text.
 fn ts(v: &str) -> GoValue {
-    GoValue::Timestamp(DateTime::parse_from_rfc3339(v).unwrap())
+    GoValue::Timestamp(crate::timestamp::timestamp(v))
 }
 
 /// Sorts every `map[string]interface{}` by key (Go's maps are unordered; `DeepEquals`
@@ -1062,11 +1062,18 @@ fn test_unmarshal_full_timestamp() {
     let GoValue::Timestamp(t) = t else {
         panic!("want a time.Time, got {t:?}");
     };
-    let minus3 = FixedOffset::west_opt(3 * 3600).unwrap();
-    assert_eq!(*t.offset(), minus3);
-    assert_eq!(t.naive_local().to_string(), "2015-02-24 18:19:39.123456789");
-    assert_eq!(t.nanosecond(), 123_456_789);
-    assert_eq!(t.naive_utc().to_string(), "2015-02-24 21:19:39.123456789");
+    let minus3 = Offset::constant(-3);
+    assert_eq!(t.offset(), minus3);
+    let text = "%Y-%m-%d %H:%M:%S%.f";
+    assert_eq!(
+        t.datetime().strftime(text).to_string(),
+        "2015-02-24 18:19:39.123456789"
+    );
+    assert_eq!(t.datetime().subsec_nanosecond(), 123_456_789);
+    assert_eq!(
+        t.to_timestamp().unwrap().strftime(text).to_string(),
+        "2015-02-24 21:19:39.123456789"
+    );
 }
 
 /// `TestDecoderSingleDocument`: `Decoder.Decode` of every row with input.

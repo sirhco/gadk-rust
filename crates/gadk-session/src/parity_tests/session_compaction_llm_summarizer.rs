@@ -20,7 +20,6 @@ use std::any::Any;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, TimeZone, Utc};
 use futures::stream::{self, BoxStream, StreamExt};
 use gadk_genai::{
     Blob, Content, FinishReason, FunctionCall, FunctionResponse, GenerateContentConfig,
@@ -28,6 +27,8 @@ use gadk_genai::{
     ThinkingConfig, Tool, Type,
 };
 use gadk_model::{Llm, LlmRequest, LlmResponse, ModelError};
+use gadk_platform::time_text;
+use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
@@ -40,8 +41,8 @@ use crate::compaction::{
 use crate::{Event, EventActions, EventCompaction};
 
 /// Go `epoch`: 2026-01-01T00:00:00Z.
-fn at(n: i64) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap() + chrono::Duration::seconds(n)
+fn at(n: i64) -> Timestamp {
+    time_text::parse("2026-01-01T00:00:00Z").unwrap() + SignedDuration::from_secs(n)
 }
 
 /// Go `newEvent` (no parts → no content).

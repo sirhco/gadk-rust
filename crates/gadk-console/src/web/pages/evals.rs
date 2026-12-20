@@ -16,8 +16,8 @@
 
 use std::sync::Arc;
 
-use chrono::SecondsFormat;
 use gadk_eval_monitor::MonitorReport;
+use gadk_platform::time_text::{self, Fraction};
 use maud::{Markup, html};
 
 use super::layout::{Nav, page};
@@ -75,7 +75,7 @@ fn card(s: &SpecSummary) -> Markup {
 }
 
 fn stamp(r: &MonitorReport) -> String {
-    r.generated_at.to_rfc3339_opts(SecondsFormat::Secs, true)
+    time_text::format_with(r.generated_at, Fraction::Secs)
 }
 
 /// The pass-rate trend as inline SVG (oldest rate first; `None` is a gap): x = 4 + 112·i/(n−1)

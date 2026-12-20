@@ -18,9 +18,9 @@
 use std::collections::{HashMap, HashSet};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use gadk_genai::Content;
 use gadk_session::{Event, Session, zero_time};
+use jiff::Timestamp;
 use parking_lot::RwLock;
 use serde_json::{Map, Value};
 use unicode_normalization::UnicodeNormalization;
@@ -47,7 +47,7 @@ struct StoredValue {
     id: String,
     content: Content,
     author: String,
-    timestamp: Option<DateTime<Utc>>,
+    timestamp: Option<Timestamp>,
     custom_metadata: Map<String, Value>,
     /// Precomputed set of words in the content for simple keyword matching.
     words: HashSet<String>,

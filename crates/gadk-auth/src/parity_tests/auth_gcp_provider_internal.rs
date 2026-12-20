@@ -27,8 +27,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 use futures::FutureExt;
+use gadk_platform::time_text;
+use jiff::{SignedDuration, Timestamp};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
@@ -653,19 +654,13 @@ fn test_new_client_slots_are_unique_under_concurrency() {
 // parity: adapted: Go's zero time.Time{} ("no expiry") is None, and Go's (time, ok) pair is an Option
 #[test]
 fn test_cache_until_boundary() {
-    let now = Utc
-        .with_ymd_and_hms(2030, 1, 1, 0, 0, 0)
-        .single()
-        .expect("2030-01-01");
-    let skew = TimeDelta::from_std(EXPIRY_SKEW).expect("ExpirySkew");
-    let cap = TimeDelta::from_std(MAX_CACHED_LIFETIME).expect("maxCachedLifetime");
-    let ns = TimeDelta::nanoseconds(1);
-    let far = Utc
-        .with_ymd_and_hms(9999, 12, 31, 23, 59, 59)
-        .single()
-        .expect("9999-12-31");
+    let now = time_text::parse("2030-01-01T00:00:00Z").expect("2030-01-01");
+    let skew = SignedDuration::try_from(EXPIRY_SKEW).expect("ExpirySkew");
+    let cap = SignedDuration::try_from(MAX_CACHED_LIFETIME).expect("maxCachedLifetime");
+    let ns = SignedDuration::from_nanos(1);
+    let far = time_text::parse("9999-12-31T23:59:59Z").expect("9999-12-31");
     #[allow(clippy::type_complexity)]
-    let rows: [(&str, Option<DateTime<Utc>>, Option<DateTime<Utc>>); 8] = [
+    let rows: [(&str, Option<Timestamp>, Option<Timestamp>); 8] = [
         ("no expiry", None, None),
         ("already past", Some(now - ns), None),
         (
@@ -689,6 +684,36 @@ fn test_cache_until_boundary() {
     ];
     for (name, expires_at, want) in rows {
         assert_eq!(cache_until(now, expires_at), want, "{name}: cacheUntil()");
+    }
+}
+
+/// `cache_until` where `now` plus the cap, or plus the skew, is past `Timestamp::MAX`.
+#[test]
+fn cache_until_at_the_limits_of_the_range() {
+    let before_max = |secs| Timestamp::MAX - SignedDuration::from_secs(secs);
+    let start = time_text::parse("2030-01-01T00:00:00Z").expect("2030-01-01");
+    let rows = [
+        (start, Timestamp::MIN, None),
+        (
+            Timestamp::MIN,
+            Timestamp::MAX,
+            Some(Timestamp::MIN + SignedDuration::from_hours(1)),
+        ),
+        (before_max(3601), Timestamp::MAX, Some(before_max(1))),
+        // No cap left to apply: the service's own expiry.
+        (before_max(3599), Timestamp::MAX, Some(Timestamp::MAX)),
+        (before_max(3599), before_max(60), Some(before_max(60))),
+        (before_max(11), Timestamp::MAX, Some(Timestamp::MAX)),
+        (before_max(10), Timestamp::MAX, None),
+        (before_max(9), Timestamp::MAX, None),
+        (Timestamp::MAX, Timestamp::MAX, None),
+    ];
+    for (now, expires_at, want) in rows {
+        assert_eq!(
+            cache_until(now, Some(expires_at)),
+            want,
+            "cache_until({now}, {expires_at})"
+        );
     }
 }
 
@@ -750,7 +775,7 @@ impl CredentialStore for HangingStore {
         &self,
         key: &CredentialKey,
         cred: Arc<dyn Credential>,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     ) -> Result<(), crate::Error> {
         self.inner.set(key, cred, expires_at).await
     }

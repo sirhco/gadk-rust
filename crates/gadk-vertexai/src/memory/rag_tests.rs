@@ -20,7 +20,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use chrono::{DateTime, Utc};
 use gadk_genai::{Content, Part, ROLE_USER};
 use gadk_memory::{
     AddEventsRequest, MemoryEntry, MemoryError, MemoryService, SearchRequest, add_events_to_memory,
@@ -30,7 +29,9 @@ use gadk_model::ReqwestClient;
 use gadk_model::gcp_auth::NO_RUNTIME;
 use gadk_model::rest::test_util::{FakeResponse, FakeServer, RecordedRequest, bearer_credentials};
 use gadk_platform::env::MapEnv;
+use gadk_platform::time_unix;
 use gadk_session::{Event, zero_time};
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 use serde_json::{Map, Value, json};
 
@@ -61,12 +62,12 @@ fn service(config: VertexAiRagMemoryConfig) -> VertexAiRagMemoryService {
 }
 
 /// The time `secs` + `nanos` after the Unix epoch.
-fn at(secs: i64, nanos: u32) -> DateTime<Utc> {
-    DateTime::from_timestamp(secs, nanos).unwrap()
+fn at(secs: i64, nanos: u32) -> Timestamp {
+    time_unix::from_unix(secs, nanos).unwrap()
 }
 
 /// An event by `author` at `timestamp` whose content holds `parts`.
-fn event(author: &str, timestamp: DateTime<Utc>, parts: Vec<Part>) -> Event {
+fn event(author: &str, timestamp: Timestamp, parts: Vec<Part>) -> Event {
     Event {
         author: author.into(),
         timestamp,
@@ -93,7 +94,7 @@ fn session(app: &str, user: &str, id: &str, events: Vec<Event>) -> VertexSession
         user.into(),
         id.into(),
         Map::new(),
-        DateTime::UNIX_EPOCH,
+        Timestamp::UNIX_EPOCH,
     );
     s.set_events(events);
     s
@@ -663,7 +664,7 @@ async fn search_with_an_empty_query_sends_nothing() {
 // ---- R7: parsing retrieved contexts ----
 
 /// One memory entry as R7 builds it.
-fn entry(display: &str, author: &str, timestamp: Option<DateTime<Utc>>, text: &str) -> MemoryEntry {
+fn entry(display: &str, author: &str, timestamp: Option<Timestamp>, text: &str) -> MemoryEntry {
     let mut custom_metadata = Map::new();
     custom_metadata.insert("source_display_name".into(), Value::String(display.into()));
     MemoryEntry {

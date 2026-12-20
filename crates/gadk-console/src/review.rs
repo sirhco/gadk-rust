@@ -204,8 +204,9 @@ impl ReviewQueue {
 mod tests {
     use std::sync::Arc;
 
-    use chrono::{DateTime, TimeZone, Utc};
     use gadk_bigquery::{BigQueryClient, NoAuth};
+    use gadk_platform::time_text;
+    use jiff::Timestamp;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -264,8 +265,8 @@ mod tests {
         )
     }
 
-    fn end() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 23, 12, 0, 0).unwrap()
+    fn end() -> Timestamp {
+        time_text::parse("2026-11-23T12:00:00Z").unwrap()
     }
 
     #[test]

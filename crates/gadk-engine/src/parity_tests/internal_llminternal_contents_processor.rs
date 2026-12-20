@@ -19,7 +19,6 @@
 use std::any::Any;
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, Utc};
 use gadk_agent::{
     Agent, AgentConfig, AgentError, ContextBuilder, InvocationContext, Mode,
     REQUEST_CONFIRMATION_FUNCTION_CALL_NAME, new_agent,
@@ -29,6 +28,7 @@ use gadk_genai::{
 };
 use gadk_model::{Llm, LlmRequest, LlmResponse};
 use gadk_session::{Event, Session, SessionError, State, ToolConfirmation, zero_time};
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 use serde_json::{Map, Value, json};
 
@@ -106,7 +106,7 @@ impl Session for FakeSession {
     fn events(&self) -> Vec<Event> {
         self.events.clone()
     }
-    fn last_update_time(&self) -> DateTime<Utc> {
+    fn last_update_time(&self) -> Timestamp {
         zero_time()
     }
     fn as_any(&self) -> &dyn Any {
@@ -1303,7 +1303,7 @@ async fn test_contents_request_processor() {
 
 #[test]
 fn test_convert_foreign_event() {
-    let now = Utc::now();
+    let now = Timestamp::now();
     let foreign = |parts: Vec<Part>| Event {
         timestamp: now,
         author: "foreign".into(),

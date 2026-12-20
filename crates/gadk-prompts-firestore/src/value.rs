@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use gadk_platform::time_text::{self, Fraction};
 use gadk_prompts::{Label, PromptVersion, Rollout, StoreError, VersionMeta};
 use serde_json::{Map, Value, json};
 
@@ -134,7 +134,7 @@ pub(crate) fn version_fields(v: &PromptVersion) -> Value {
         "version": i(v.version),
         "template": s(&v.template),
         "config": config,
-        "created_at": { "timestampValue": v.meta.created_at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true) },
+        "created_at": { "timestampValue": time_text::format_with(v.meta.created_at, Fraction::Micros) },
         "author": s(&v.meta.author),
         "message": s(&v.meta.message),
         "hash": s(&v.meta.hash),
@@ -155,9 +155,7 @@ pub(crate) fn read_version(fields: &Map<String, Value>) -> Result<PromptVersion,
         .and_then(|v| v.get("timestampValue"))
         .and_then(Value::as_str)
         .ok_or_else(|| decode("field created_at: want timestampValue"))?;
-    let created_at: DateTime<Utc> = DateTime::parse_from_rfc3339(ts)
-        .map_err(|e| decode(format!("created_at: {e}")))?
-        .into();
+    let created_at = time_text::parse(ts).map_err(|e| decode(format!("created_at: {e}")))?;
     Ok(PromptVersion {
         name: get_str(fields, "name")?,
         version: get_u32(fields, "version")?,
@@ -175,6 +173,9 @@ pub(crate) fn read_version(fields: &Map<String, Value>) -> Result<PromptVersion,
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use gadk_platform::time_unix;
+    use jiff::Timestamp;
+
     use super::*;
 
     #[test]
@@ -185,7 +186,7 @@ mod tests {
             template: "t {x}".into(),
             config: Some(json!({"k": [1, 2]})),
             meta: VersionMeta {
-                created_at: "2026-11-15T01:02:03.000004Z".parse().unwrap(),
+                created_at: time_text::parse("2026-11-15T01:02:03.000004Z").unwrap(),
                 author: "me".into(),
                 message: "m".into(),
                 hash: "h".into(),
@@ -271,6 +272,63 @@ mod tests {
                 Err(StoreError::Decode(msg)) => assert!(msg.contains("production"), "{msg}"),
                 other => panic!("percent {percent}: {other:?}"),
             }
+        }
+    }
+
+    /// `created_at` written, and read as Unix nanoseconds, recorded from gadk 0.5.x. Do not
+    /// edit the data file.
+    #[test]
+    fn created_at_matches_the_recording() {
+        let version = |created_at: Timestamp| PromptVersion {
+            name: "p".into(),
+            version: 1,
+            template: "t".into(),
+            config: None,
+            meta: VersionMeta {
+                created_at,
+                author: "a".into(),
+                message: "m".into(),
+                hash: "h".into(),
+            },
+        };
+
+        let fields = |created_at| version_fields(&version(created_at));
+        let written = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ]
+        .map(|(secs, nanos)| {
+            fields(time_unix::from_unix(secs, nanos).unwrap())["created_at"].clone()
+        });
+        let read: Map<String, Value> = [
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05.1+02:30",
+            "1969-12-31T23:59:58.9999995Z",
+        ]
+        .into_iter()
+        .map(|text| {
+            let mut fields = fields(Timestamp::UNIX_EPOCH).as_object().unwrap().clone();
+            fields["created_at"] = json!({ "timestampValue": text });
+            let t = read_version(&fields).unwrap().meta.created_at;
+            (text.into(), i64::try_from(t.as_nanosecond()).ok().into())
+        })
+        .collect();
+
+        let got = json!({ "written": written, "read": read });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/value.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
+
+    /// The parse library's own message follows the recorded text.
+    #[test]
+    fn a_bad_created_at_names_the_field() {
+        let fields = json!({ "created_at": { "timestampValue": "x" } });
+        match read_version(fields.as_object().unwrap()) {
+            Err(StoreError::Decode(m)) => assert!(m.starts_with("created_at: "), "{m}"),
+            other => panic!("{other:?}"),
         }
     }
 }

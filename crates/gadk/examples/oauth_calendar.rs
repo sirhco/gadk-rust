@@ -78,7 +78,7 @@ async fn main() -> anyhow::Result<()> {
             .tool_filter(allowed_tools_predicate(&["events_list"])),
     )?);
 
-    let today = chrono::Local::now().format("%A %Y-%m-%d, UTC offset %:z");
+    let today = jiff::ZonedDateTime::now().strftime("%A %Y-%m-%d, UTC offset %:z");
     let agent = gadk::engine::llm::agent::new(LlmAgentConfig {
         name: "calendar_agent".to_string(),
         model: Some(model),

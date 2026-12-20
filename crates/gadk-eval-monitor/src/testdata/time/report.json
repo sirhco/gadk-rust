@@ -1,0 +1,4 @@
+{
+  "json": "{\"spec\":\"support\",\"generated_at\":\"2026-01-02T03:04:05.123456789Z\",\"window\":{\"from\":\"1969-12-31T23:59:58.999999500Z\",\"to\":\"2026-01-02T03:04:05.123456789Z\"},\"source\":\"bigquery:p.d.t\",\"runs\":[{\"run\":{\"invocation_id\":\"inv\",\"session_id\":\"session-inv\",\"trace_id\":null,\"agent\":\"agent\",\"started_at\":\"2026-01-02T03:04:05Z\",\"transcript\":{\"turns\":[{\"user\":\"hi\",\"reply\":\"hello\",\"calls\":[]}],\"error\":null},\"content_complete\":true,\"tools_complete\":true,\"notes\":[]},\"scores\":[{\"kind\":\"contains\",\"outcome\":\"fail\",\"score\":null,\"rationale\":\"r\"}]}]}",
+  "summary": "monitor support: 1 runs, 0 passed, 1 failed, 0 with errors; pass rate 0.0%\nwindow 1969-12-31T23:59:58Z .. 2026-01-02T03:04:05Z, source bigquery:p.d.t\n  contains       pass 0  fail 1  error 0\nnot passing:\n  inv (2026-01-02T03:04:05Z) fail: contains: r\n"
+}

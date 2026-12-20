@@ -25,7 +25,6 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use axum::body::Body;
-use chrono::{DateTime, Utc};
 use gadk_agent::{AgentConfig, Loader, SingleLoader};
 use gadk_session::{
     CreateRequest, DeleteRequest, Event, GetRequest, ListRequest, Session, SessionError,
@@ -33,6 +32,7 @@ use gadk_session::{
 };
 use http::StatusCode;
 use http::header::CONTENT_TYPE;
+use jiff::Timestamp;
 use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -105,7 +105,7 @@ pub struct TestSession {
     /// The session's events.
     pub session_events: TestEvents,
     /// The last update time (shared by clones, like the events).
-    pub updated_at: Arc<Mutex<DateTime<Utc>>>,
+    pub updated_at: Arc<Mutex<Timestamp>>,
 }
 
 impl TestSession {
@@ -114,7 +114,7 @@ impl TestSession {
         id: SessionKey,
         state: Map<String, Value>,
         events: Vec<Event>,
-        updated_at: DateTime<Utc>,
+        updated_at: Timestamp,
     ) -> Self {
         Self {
             id,
@@ -146,7 +146,7 @@ impl Session for TestSession {
         self.session_events.0.lock().clone()
     }
 
-    fn last_update_time(&self) -> DateTime<Utc> {
+    fn last_update_time(&self) -> Timestamp {
         *self.updated_at.lock()
     }
 
@@ -201,7 +201,7 @@ impl SessionService for FakeSessionService {
             key.clone(),
             req.state.unwrap_or_default(),
             Vec::new(),
-            Utc::now(),
+            Timestamp::now(),
         );
         sessions.insert(key, session.clone());
         Ok(Arc::new(session))
@@ -340,6 +340,8 @@ pub async fn post_json<T: DeserializeOwned>(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use gadk_platform::time_unix;
+
     use super::*;
 
     fn key(id: &str) -> SessionKey {
@@ -385,7 +387,7 @@ mod tests {
             .unwrap();
         let mut ev = Event {
             id: "e1".into(),
-            timestamp: DateTime::from_timestamp(5, 0).unwrap(),
+            timestamp: time_unix::from_unix(5, 0).unwrap(),
             ..Default::default()
         };
         svc.append_event(&*got, &mut ev).await.unwrap();
@@ -393,7 +395,7 @@ mod tests {
         assert_eq!(got.events().len(), 1);
         let stored = svc.session(&key("testID")).unwrap();
         assert_eq!(stored.events()[0].id, "e1");
-        assert_eq!(stored.last_update_time().timestamp(), 5);
+        assert_eq!(time_unix::secs(stored.last_update_time()), 5);
 
         let list = svc
             .list(ListRequest {
@@ -425,7 +427,7 @@ mod tests {
 
     #[tokio::test]
     async fn state_reads_missing_keys_as_null() {
-        let s = TestSession::new(key("s"), Map::new(), vec![], Utc::now());
+        let s = TestSession::new(key("s"), Map::new(), vec![], Timestamp::now());
         assert_eq!(s.state().get("nope").unwrap(), Value::Null);
         s.state().set("k", Value::from(1)).unwrap();
         assert_eq!(s.clone().state().get("k").unwrap(), Value::from(1));

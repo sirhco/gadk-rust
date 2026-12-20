@@ -47,11 +47,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use chrono::{FixedOffset, TimeZone, Utc};
 use gadk_genai::{Blob, Content, Part};
 use gadk_model::rest::test_util::{FakeResponse, FakeServer, RecordedRequest};
 use gadk_platform::BoxFuture;
 use gadk_platform::env::MapEnv;
+use gadk_platform::time_text;
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 
 use super::plugin_agentanalytics_batch_processor::support::{
@@ -666,22 +667,9 @@ fn test_gcs_object_path() {
         h("logs\nx")
     );
     let ts = utc(2026, 3, 4, 5, 6, 7, 0);
-    let eastern = FixedOffset::west_opt(5 * 3600).unwrap();
-    let late = eastern
-        .with_ymd_and_hms(2026, 3, 4, 23, 30, 0)
-        .unwrap()
-        .with_timezone(&Utc);
+    let late = time_text::parse("2026-03-04T23:30:00-05:00").unwrap();
     #[allow(clippy::type_complexity)]
-    let tests: [(
-        &str,
-        &str,
-        chrono::DateTime<Utc>,
-        [&str; 3],
-        usize,
-        usize,
-        &str,
-        &str,
-    ); 17] = [
+    let tests: [(&str, &str, Timestamp, [&str; 3], usize, usize, &str, &str); 17] = [
         (
             "all parts",
             "",
@@ -1418,11 +1406,7 @@ fn test_batch_processor_object_path() {
     };
 
     // from the row
-    let ts = FixedOffset::west_opt(5 * 3600)
-        .unwrap()
-        .with_ymd_and_hms(2026, 3, 4, 23, 30, 0)
-        .unwrap()
-        .with_timezone(&Utc);
+    let ts = time_text::parse("2026-03-04T23:30:00-05:00").unwrap();
     let row = part_of(&[
         ("timestamp", RowValue::Timestamp(ts)),
         ("event_id", RowValue::from("e")),
@@ -1432,9 +1416,9 @@ fn test_batch_processor_object_path() {
     assert_eq!(bp.object_path(&row, &u), "p/2026-03-05/t/s_e_c2_p3.jpg");
 
     // a row without ids or a time
-    let before = Utc::now().format("%Y-%m-%d").to_string();
+    let before = time_text::format_pattern(Timestamp::now(), "%Y-%m-%d");
     let got = bp.object_path(&Row::new(), &u);
-    let after = Utc::now().format("%Y-%m-%d").to_string();
+    let after = time_text::format_pattern(Timestamp::now(), "%Y-%m-%d");
     let rest = "/no_trace/no_span_no_event_c2_p3.jpg";
     assert!(
         got == format!("p/{before}{rest}") || got == format!("p/{after}{rest}"),

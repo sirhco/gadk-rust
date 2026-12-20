@@ -56,7 +56,7 @@ fn metadata_only_parts() -> Vec<(&'static str, Part)> {
             "video metadata-only",
             Part {
                 video_metadata: Some(gadk_genai::VideoMetadata {
-                    end_offset: chrono::TimeDelta::seconds(1),
+                    end_offset: jiff::SignedDuration::from_secs(1),
                     ..Default::default()
                 }),
                 ..Default::default()

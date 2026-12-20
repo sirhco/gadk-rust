@@ -22,13 +22,13 @@ use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::response::Response;
 use axum::routing::get;
-use chrono::{DateTime, Utc};
 use gadk_analytics::sessions::{
     CSV_CAP, CSV_ROW_CAP, MAX_ID_LEN, ROW_CAP, SESSION_CAP, SessionCursor, SessionQuery, TURN_CAP,
     USER_CAP, UserQuery, is_session_id,
 };
 use gadk_eval_monitor::ExportSource;
 use http::StatusCode;
+use jiff::Timestamp;
 
 use super::AppState;
 use super::pages::error::{error_page, source_error_in};
@@ -67,7 +67,7 @@ pub(crate) fn session_link(id: &str, range: TimeRange) -> String {
 
 /// `/sessions?range={range}[&user={user}][&agent={agent}]&after={last}&after_id={id}`: the
 /// sessions after the session `id` whose last activity is `last`.
-pub(crate) fn next_link(q: &SessionQuery, id: &str, last: DateTime<Utc>) -> String {
+pub(crate) fn next_link(q: &SessionQuery, id: &str, last: Timestamp) -> String {
     let mut out = format!("/sessions?range={}", q.range.as_str());
     if let Some(user) = &q.user {
         out.push_str(&format!("&user={}", percent_encode(user)));
@@ -147,7 +147,7 @@ fn filter_param(params: &[(String, String)], key: &str) -> Result<Option<String>
 /// (`after` and `after_id` must both be absent, or both valid).
 pub(crate) fn session_query(
     params: &[(String, String)],
-    end: DateTime<Utc>,
+    end: Timestamp,
 ) -> Result<SessionQuery, String> {
     let (after, after_id) = (first(params, "after"), first(params, "after_id"));
     let after = if after.is_empty() && after_id.is_empty() {
@@ -211,10 +211,7 @@ async fn list_users(
 /// # Errors
 ///
 /// The text of the 400 page: `agent is too long`.
-pub(crate) fn user_query(
-    params: &[(String, String)],
-    end: DateTime<Utc>,
-) -> Result<UserQuery, String> {
+pub(crate) fn user_query(params: &[(String, String)], end: Timestamp) -> Result<UserQuery, String> {
     let mut q = UserQuery::new(range_param(params, TimeRange::Days7), end);
     q.agent = filter_param(params, "agent")?;
     Ok(q)
@@ -230,7 +227,7 @@ pub(crate) fn user_query(
 pub(crate) fn turns_query(
     id: &str,
     params: &[(String, String)],
-    end: DateTime<Utc>,
+    end: Timestamp,
 ) -> Result<SessionQuery, &'static str> {
     if !is_session_id(id) {
         return Err(INVALID_SESSION_ID);
@@ -395,7 +392,7 @@ async fn session_page(
 async fn conversation(
     export: Option<&Result<Arc<dyn ExportSource>, String>>,
     ids: &[String],
-    from: DateTime<Utc>,
+    from: Timestamp,
 ) -> Conversation {
     match export {
         None => Conversation::Unavailable(NO_EXPORT.to_owned()),
@@ -417,12 +414,12 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
-    use chrono::{DateTime, TimeDelta, Utc};
     use gadk_bigquery::{BigQueryClient, NoAuth};
     use gadk_eval::{RunTranscript, TurnRecord};
     use gadk_eval_monitor::ProductionRun;
     use http::StatusCode;
     use http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+    use jiff::{SignedDuration, Timestamp};
     use serde_json::{Value, json};
 
     use crate::prices::PriceTable;
@@ -453,8 +450,8 @@ mod tests {
     }
 
     /// `fixed_now` minus `secs` seconds and 250 microseconds.
-    fn ago(secs: i64) -> DateTime<Utc> {
-        fixed_now() - TimeDelta::seconds(secs) - TimeDelta::microseconds(250)
+    fn ago(secs: i64) -> Timestamp {
+        fixed_now() - SignedDuration::from_secs(secs) - SignedDuration::from_micros(250)
     }
 
     fn failed() -> Result<(u16, String), String> {
@@ -966,7 +963,7 @@ mod tests {
         assert_eq!(ex.calls.load(Ordering::SeqCst), 1);
         assert_eq!(
             *ex.froms.lock().unwrap(),
-            vec![fixed_now() - TimeDelta::days(7)],
+            vec![fixed_now() - SignedDuration::from_hours(24 * 7)],
             "runs from the window start"
         );
         let turns = fake.body(1);

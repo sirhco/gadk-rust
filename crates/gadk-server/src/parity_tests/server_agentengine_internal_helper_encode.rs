@@ -23,7 +23,9 @@ use std::collections::BTreeMap;
 
 use bytes::Bytes;
 use gadk_genai::{Content, Part};
+use gadk_platform::time_unix;
 use gadk_session::{Event, RequestInput};
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::agentengine::Log;
@@ -432,9 +434,9 @@ fn test_omit_empty() {
 
 #[test]
 // parity: adapted: gadk converts a `time.Time` only as a struct field (there is no GoSnake for a
-// bare chrono time), so each time is converted as a session event's `timestamp`
+// bare timestamp), so each time is converted as a session event's `timestamp`
 fn test_time_fractional_seconds() {
-    let converted_timestamp = |t: chrono::DateTime<chrono::Utc>| {
+    let converted_timestamp = |t: Timestamp| {
         let event = Event {
             timestamp: t,
             ..Default::default()
@@ -445,8 +447,7 @@ fn test_time_fractional_seconds() {
 
     // Verify microsecond resolution is preserved (e.g., matching adkrest UnixMicro / 1e6)
     let want = 1733040000.123456;
-    let got =
-        converted_timestamp(chrono::DateTime::from_timestamp_micros(1733040000123456).unwrap());
+    let got = converted_timestamp(time_unix::from_micros(1733040000123456).unwrap());
     assert_eq!(
         got,
         Some(GoValue::Float(want)),
@@ -454,7 +455,7 @@ fn test_time_fractional_seconds() {
     );
 
     // Verify whole-second timestamps
-    let got_whole = converted_timestamp(chrono::DateTime::from_timestamp(1700000000, 0).unwrap());
+    let got_whole = converted_timestamp(time_unix::from_unix(1700000000, 0).unwrap());
     assert_eq!(
         got_whole,
         Some(GoValue::Float(1700000000.0)),
@@ -464,7 +465,7 @@ fn test_time_fractional_seconds() {
     // Verify EmitJSON serialization output
     let event = Event {
         id: "event-1".into(),
-        timestamp: chrono::DateTime::from_timestamp_micros(1733040000123456).unwrap(),
+        timestamp: time_unix::from_micros(1733040000123456).unwrap(),
         ..Default::default()
     };
     let body = emit_json(&event, &Log(None)).expect("EmitJSON() failed");

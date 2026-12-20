@@ -19,7 +19,7 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::migrate::TableDef;
 use crate::rows::{AppStateRow, EventRow, SessionRow, UserStateRow};
@@ -247,7 +247,7 @@ impl Tx {
         app_name: &str,
         user_id: &str,
         session_id: &str,
-        after: Option<DateTime<Utc>>,
+        after: Option<Timestamp>,
         limit: Option<i64>,
     ) -> sqlx::Result<Vec<EventRow>> {
         dispatch!(

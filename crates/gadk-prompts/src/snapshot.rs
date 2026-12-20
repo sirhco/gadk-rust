@@ -70,6 +70,8 @@ impl PromptSnapshot {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use jiff::Timestamp;
+
     use super::*;
     use crate::model::{VersionMeta, content_hash};
 
@@ -80,7 +82,7 @@ mod tests {
             template: format!("t{n}"),
             config: None,
             meta: VersionMeta {
-                created_at: chrono::Utc::now(),
+                created_at: Timestamp::now(),
                 author: String::new(),
                 message: String::new(),
                 hash: content_hash(&format!("t{n}"), None),

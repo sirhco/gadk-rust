@@ -20,8 +20,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Timelike, Utc};
+use gadk_platform::time_unix;
 use gadk_session::{Event, EventCompaction, EventRef, GetRequest, Session, SessionService};
+use jiff::{SignedDuration, Timestamp};
 
 use super::summary_event::ref_key;
 use super::window::{is_subsumed_among, names_hole, same_range};
@@ -39,9 +40,9 @@ pub(crate) const REPAIR_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const REF_RESOLUTION_NANOS: u32 = 1_000;
 
 /// Truncates `t` to [`REF_RESOLUTION_NANOS`].
-pub(crate) fn truncate_to_ref(t: DateTime<Utc>) -> DateTime<Utc> {
-    t.with_nanosecond(t.nanosecond() / REF_RESOLUTION_NANOS * REF_RESOLUTION_NANOS)
-        .unwrap_or(t)
+pub(crate) fn truncate_to_ref(t: Timestamp) -> Timestamp {
+    let nanos = time_unix::subsec_nanos(t) / REF_RESOLUTION_NANOS * REF_RESOLUTION_NANOS;
+    time_unix::from_unix(time_unix::secs(t), nanos).unwrap_or(t)
 }
 
 /// Summaries stand in for the events they cover; `events` is not modified.
@@ -465,9 +466,13 @@ pub(crate) fn repair_after_append(
     }
     let mut corrected = stored.clone();
     corrected.id = String::new();
-    // Strictly after the record it corrects, at the resolution storage keeps.
-    corrected.timestamp =
-        stored.timestamp + chrono::Duration::nanoseconds(i64::from(REF_RESOLUTION_NANOS));
+    // Strictly after the record it corrects, at the resolution storage keeps. At the end of
+    // `Timestamp`'s range the two get the same time; the SQL stores then order them by event id,
+    // so the correction may not take effect.
+    corrected.timestamp = stored
+        .timestamp
+        .checked_add(SignedDuration::from_nanos(i64::from(REF_RESOLUTION_NANOS)))
+        .unwrap_or(Timestamp::MAX);
     let mut fixed = rng.clone();
     fixed.excluded_events.extend(stragglers);
     corrected.actions.compaction = Some(fixed);
@@ -479,4 +484,64 @@ fn same_summary_content(a: &EventCompaction, b: &EventCompaction) -> bool {
     let at = text_parts(a.compacted_content.as_ref()).join("\n");
     let bt = text_parts(b.compacted_content.as_ref()).join("\n");
     !at.is_empty() && at == bt
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::compaction::test_support::{StaticSession, text_event};
+
+    #[test]
+    fn truncate_to_ref_rounds_down_to_a_microsecond() {
+        let at = |secs, nanos| time_unix::from_unix(secs, nanos).unwrap();
+        for (t, want) in [
+            (
+                at(1_767_323_045, 123_456_789),
+                at(1_767_323_045, 123_456_000),
+            ),
+            (at(0, 999), at(0, 0)),
+            (at(-1, 999_999_999), at(-1, 999_999_000)),
+            (at(-2, 1), at(-2, 0)),
+            (Timestamp::MIN, Timestamp::MIN),
+            (
+                Timestamp::MIN + SignedDuration::from_nanos(1_999),
+                Timestamp::MIN + SignedDuration::from_nanos(1_000),
+            ),
+            (
+                Timestamp::MAX,
+                Timestamp::MAX - SignedDuration::from_nanos(999),
+            ),
+        ] {
+            assert_eq!(truncate_to_ref(t), want, "{t}");
+        }
+    }
+
+    /// For a record whose stored time is the limit, a correction is still built, at that same time.
+    /// Whether it takes effect depends on how the store orders events of equal time.
+    #[test]
+    fn repairs_a_record_at_the_end_of_the_range() {
+        let stored = Event {
+            timestamp: Timestamp::MAX,
+            actions: gadk_session::EventActions {
+                compaction: Some(EventCompaction {
+                    start_timestamp: Timestamp::MIN,
+                    end_timestamp: Timestamp::MAX,
+                    compacted_content: None,
+                    excluded_events: vec![],
+                }),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let straggler = text_event("late", "inv", 3, "q");
+        let latest = StaticSession::new(vec![straggler.clone()]);
+        let fixed = repair_after_append(&stored, &HashSet::new(), &*latest).unwrap();
+        assert_eq!(fixed.timestamp, Timestamp::MAX);
+        let holes = fixed.actions.compaction.unwrap().excluded_events;
+        assert_eq!(holes.len(), 1);
+        assert_eq!(holes[0].timestamp, straggler.timestamp);
+    }
 }

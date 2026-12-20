@@ -15,11 +15,11 @@
 
 //! The audio cache manager for the live flow.
 
-use chrono::{DateTime, Utc};
 use gadk_agent::{AgentError, InvocationContext};
 use gadk_genai::{Content, FileData, Part};
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_unix};
 use gadk_session::Event;
+use jiff::Timestamp;
 
 use crate::runner::wrap;
 
@@ -27,8 +27,8 @@ use crate::runner::wrap;
 struct Caches {
     input: Vec<Vec<u8>>,
     output: Vec<Vec<u8>>,
-    input_start: DateTime<Utc>,
-    output_start: DateTime<Utc>,
+    input_start: Timestamp,
+    output_start: Timestamp,
     input_mime: String,
     output_mime: String,
 }
@@ -51,8 +51,8 @@ impl AudioCacheManager {
             inner: parking_lot::Mutex::new(Caches {
                 input: Vec::new(),
                 output: Vec::new(),
-                input_start: DateTime::<Utc>::default(),
-                output_start: DateTime::<Utc>::default(),
+                input_start: Timestamp::UNIX_EPOCH,
+                output_start: Timestamp::UNIX_EPOCH,
                 input_mime: "audio/pcm".into(),
                 output_mime: "audio/pcm".into(),
             }),
@@ -152,7 +152,7 @@ async fn flush_cache(
     chunks: Vec<Vec<u8>>,
     cache_type: &str,
     mime_type: String,
-    start: DateTime<Utc>,
+    start: Timestamp,
 ) -> Result<Event, AgentError> {
     let combined: Vec<u8> = chunks.concat();
     let ext = if mime_type == "audio/mp3" {
@@ -162,7 +162,7 @@ async fn flush_cache(
     };
     let filename = format!(
         "adk_live_audio_storage_{cache_type}_{}.{ext}",
-        start.timestamp_millis()
+        time_unix::millis(start)
     );
 
     let part = Part::from_bytes(combined.into(), &mime_type);
@@ -296,7 +296,7 @@ mod tests {
         let ev = &events[0];
         let file = format!(
             "adk_live_audio_storage_output_audio_{}.mp3",
-            start.timestamp_millis()
+            time_unix::millis(start)
         );
         let fd = ev.response.content.as_ref().unwrap().parts[0]
             .file_data
@@ -320,5 +320,32 @@ mod tests {
         let ctx = ctx(Arc::new(Failing), Platform::default()).await;
         let err = mgr.flush_caches(&ctx, true, false).await.unwrap_err();
         assert_eq!(err.to_string(), "failed to save audio artifact: disk full");
+    }
+
+    /// Artifact names, recorded from gadk 0.5.x. Do not edit the data file.
+    #[tokio::test]
+    async fn artifact_names_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
+
+        let mut uris = Vec::new();
+        for t in times {
+            let platform = Platform::deterministic(7).with_time(move || t);
+            let mgr = AudioCacheManager::new();
+            mgr.cache_output(&platform, b"a", "audio/mp3");
+            let ctx = ctx(Arc::new(Versioned(3)), platform).await;
+            let events = mgr.flush_caches(&ctx, true, true).await.unwrap();
+            let content = events[0].response.content.as_ref().unwrap();
+            uris.push(content.parts[0].file_data.clone().unwrap().file_uri);
+        }
+        let got = serde_json::json!(uris);
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../../testdata/time/audio_names.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

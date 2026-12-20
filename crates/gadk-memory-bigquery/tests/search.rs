@@ -124,7 +124,7 @@ fn reply_row(event_id: &str, session_id: &str, distance: &str, metadata: &str) -
     vec![
         json!(event_id),
         json!("user"),
-        json!(ts().timestamp_micros().to_string()),
+        json!(gadk_platform::time_unix::micros(ts()).to_string()),
         json!(serde_json::to_string(&hello()).unwrap()),
         json!(metadata),
         json!(session_id),

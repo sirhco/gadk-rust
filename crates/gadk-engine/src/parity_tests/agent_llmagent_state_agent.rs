@@ -358,7 +358,7 @@ struct LogActivityResult {
 }
 
 fn now() -> String {
-    chrono::Utc::now().to_rfc3339()
+    gadk_platform::time_text::format(jiff::Timestamp::now())
 }
 
 /// Port of Go GetWeather; Go draws the values from math/rand, the port uses fixed values

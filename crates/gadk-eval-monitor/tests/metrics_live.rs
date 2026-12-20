@@ -27,8 +27,8 @@
 
 use std::collections::BTreeMap;
 
-use chrono::Utc;
 use gadk_eval_monitor::{CloudMetricsWriter, MetricPoint, MetricValue, MetricsWriter};
+use jiff::Timestamp;
 
 #[tokio::test]
 #[ignore = "needs GADK_EVAL_MONITOR_LIVE_PROJECT and ADC"]
@@ -38,7 +38,7 @@ async fn live_metrics_write() {
     };
     let writer = CloudMetricsWriter::new().unwrap();
     let labels = BTreeMap::from([("spec".to_owned(), "live-test".to_owned())]);
-    let point = MetricPoint::new("check/ping", labels, MetricValue::Int(1), Utc::now());
+    let point = MetricPoint::new("check/ping", labels, MetricValue::Int(1), Timestamp::now());
     writer.write(&project, &[point]).await.unwrap();
     println!("wrote custom.googleapis.com/gadk/check/ping to {project}");
 }

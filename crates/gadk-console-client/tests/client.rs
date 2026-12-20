@@ -23,13 +23,14 @@ use axum::Router;
 use axum::extract::State;
 use axum::http::{StatusCode, Uri, header::CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
-use chrono::{DateTime, Utc};
 use gadk_console_client::{
     Client, Error, GetOpenApiQuery, GetPromptAgreementNamesQuery, GetPromptAgreementQuery,
     GetPromptVersionsQuery, GetSessionTurnsQuery, GetTraceScoresQuery, GetUsageBreakdownQuery,
     GetUsageTopTracesQuery, GetUsageTrendQuery, ListPendingReviewsQuery, ListSessionsQuery,
     ListUsersQuery, Range, UsageRange,
 };
+use gadk_platform::time_unix;
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 /// One canned reply: the exact request target (path and query, as sent), the status and the body.
@@ -191,7 +192,7 @@ async fn usage_trend_and_top_traces() {
 async fn sessions_send_every_parameter_form_encoded() {
     let target = "/api/v1/sessions?range=1h&user=a+b&agent=triage&after=2026-11-16T11%3A58%3A59.999750Z&after_id=s-1";
     let (base, server) = serve(vec![(target, 200, envelope(json!([session("s-2")]), None))]).await;
-    let after: DateTime<Utc> = "2026-11-16T11:58:59.999750Z".parse().unwrap();
+    let after: Timestamp = "2026-11-16T11:58:59.999750Z".parse().unwrap();
     let q = ListSessionsQuery::new()
         .range(Range::H1)
         .user("a b")
@@ -732,6 +733,27 @@ async fn dot_and_empty_path_parameters_are_refused() {
     assert!(seen(&server).is_empty(), "{:?}", seen(&server));
 }
 
+/// `end` is read through a `with` module, which makes serde require the key unless the field is
+/// also `default`.
+#[test]
+fn a_turn_without_the_end_key_has_no_end() {
+    let turn = json!({
+        "invocation_id": "e-1",
+        "trace_id": null,
+        "start": "2026-11-16T11:00:00Z",
+        "errors": 0,
+        "tools": [],
+        "tokens": [],
+        "scores": [],
+        "cost_usd": null,
+        "cost_partial": false,
+    });
+    let t: gadk_console_client::TurnRow = serde_json::from_value(turn.clone()).unwrap();
+    assert_eq!(t.end, None);
+    let t: gadk_console_client::PricedTurnRow = serde_json::from_value(turn).unwrap();
+    assert_eq!(t.end, None);
+}
+
 #[test]
 fn a_pending_trace_from_an_older_console_has_no_judge() {
     let p: gadk_console_client::PendingTrace = serde_json::from_value(json!({
@@ -751,4 +773,55 @@ fn a_pending_trace_from_an_older_console_has_no_judge() {
     }))
     .unwrap();
     assert_eq!(p.judge, Some(vec![]));
+}
+
+/// The `after` cursor as sent, recorded from gadk 0.5.x. Do not edit the data file.
+#[tokio::test]
+async fn after_matches_the_recording() {
+    let times = [
+        (1_767_323_045, 123_456_789),
+        (1_767_323_045, 120_000_000),
+        (1_767_323_045, 0),
+        (-2, 999_999_500),
+    ]
+    .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
+    let (base, server) = serve(vec![]).await;
+    let client = Client::new(&base).unwrap();
+    for t in times {
+        let query = ListSessionsQuery::default().after(t);
+        client.list_sessions(&query).await.unwrap_err();
+    }
+
+    let got = json!(seen(&server));
+    let recorded: Value =
+        serde_json::from_str(include_str!("../testdata/time/after.json")).unwrap();
+    assert_eq!(got, recorded);
+}
+
+/// JSON of every type with a time field, recorded from gadk 0.5.x: the text read and the text
+/// written back. Do not edit the data file.
+#[test]
+fn types_match_the_recording() {
+    use gadk_console_client as types;
+
+    fn check<T: serde::Serialize + serde::de::DeserializeOwned>(recorded: &Value, name: &str) {
+        for (text, want) in recorded[name].as_object().unwrap() {
+            let value: T = serde_json::from_str(text).unwrap();
+            let got = serde_json::to_string(&value).unwrap();
+            assert_eq!(Some(got.as_str()), want.as_str(), "{name} {text}");
+        }
+    }
+
+    let recorded: Value =
+        serde_json::from_str(include_str!("../testdata/time/types.json")).unwrap();
+    assert_eq!(recorded.as_object().unwrap().len(), 9);
+    check::<types::SessionRow>(&recorded, "SessionRow");
+    check::<types::PricedSessionRow>(&recorded, "PricedSessionRow");
+    check::<types::TurnRow>(&recorded, "TurnRow");
+    check::<types::PricedTurnRow>(&recorded, "PricedTurnRow");
+    check::<types::UserRow>(&recorded, "UserRow");
+    check::<types::PricedUserRow>(&recorded, "PricedUserRow");
+    check::<types::ScoreRow>(&recorded, "ScoreRow");
+    check::<types::PendingTrace>(&recorded, "PendingTrace");
+    check::<types::UsageTrend>(&recorded, "UsageTrend");
 }

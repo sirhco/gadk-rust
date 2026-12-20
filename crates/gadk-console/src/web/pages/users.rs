@@ -122,7 +122,7 @@ pub(crate) fn render(q: &UserQuery, p: &UserPage, prices: Option<&PriceTable>) -
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone, Utc};
+    use gadk_platform::time_unix;
 
     use super::*;
 
@@ -134,7 +134,7 @@ mod tests {
             0,
             0,
             0,
-            Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
+            time_unix::from_unix(1_700_000_000, 0).unwrap(),
             Vec::new(),
         )
     }
@@ -142,7 +142,7 @@ mod tests {
     fn html_for(users: &[&str]) -> String {
         let q = UserQuery::new(
             TimeRange::ALL[0],
-            Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
+            time_unix::from_unix(1_700_000_000, 0).unwrap(),
         );
         let p = UserPage::new(users.iter().map(|u| row(u)).collect(), false, false);
         render(&q, &p, None).into_string()

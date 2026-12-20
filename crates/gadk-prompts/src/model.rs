@@ -16,7 +16,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -43,7 +43,8 @@ pub struct PromptVersion {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VersionMeta {
     /// When the version was created.
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub created_at: Timestamp,
     /// Who created the version (empty when not given).
     #[serde(default)]
     pub author: String,
@@ -298,7 +299,7 @@ mod tests {
             template: "t {x}".into(),
             config: Some(json!({"temperature": 0.2})),
             meta: VersionMeta {
-                created_at: "2026-11-15T00:00:00Z".parse().unwrap(),
+                created_at: gadk_platform::time_text::parse("2026-11-15T00:00:00Z").unwrap(),
                 author: "me".into(),
                 message: "m".into(),
                 hash: content_hash("t {x}", Some(&json!({"temperature": 0.2}))),
@@ -316,5 +317,27 @@ mod tests {
         );
         assert_eq!(Selector::Version(3).to_string(), "v3");
         assert_eq!(Selector::Latest.to_string(), "latest");
+    }
+
+    /// The JSON written after reading each key, recorded from gadk 0.5.x. Do not edit the data
+    /// file.
+    #[test]
+    fn version_meta_json_matches_the_recording() {
+        let got: Value = [
+            r#"{"created_at":"2026-01-02T03:04:05.123456789Z","author":"a","message":"m","hash":"h"}"#,
+            r#"{"created_at":"2026-01-02T03:04:05Z","hash":"h"}"#,
+            r#"{"created_at":"1969-12-31T23:59:58.9999995Z","hash":"h"}"#,
+            r#"{"created_at":"2026-01-02 03:04:05.1+02:30","hash":"h"}"#,
+            r#"{"hash":"h"}"#,
+        ]
+        .into_iter()
+        .map(|text| match serde_json::from_str::<VersionMeta>(text) {
+            Ok(meta) => (text, serde_json::to_string(&meta).unwrap()),
+            Err(_) => (text, "error".to_owned()),
+        })
+        .collect();
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/version_meta.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

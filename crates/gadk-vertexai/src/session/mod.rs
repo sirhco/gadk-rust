@@ -270,11 +270,12 @@ mod tests {
     use std::collections::HashMap;
     use std::time::Duration;
 
-    use chrono::{DateTime, Utc};
     use gadk_model::gcp_auth::NO_RUNTIME;
     use gadk_model::rest::test_util::{FakeResponse, RecordedRequest, ScriptedClient};
     use gadk_platform::env::MapEnv;
+    use gadk_platform::{time_text, time_unix};
     use gadk_session::State;
+    use jiff::Timestamp;
     use pretty_assertions::assert_eq;
     use serde_json::{Map, Value, json};
     use tokio::time::Instant;
@@ -494,7 +495,7 @@ mod tests {
             "u".into(),
             String::new(),
             Map::new(),
-            Utc::now(),
+            Timestamp::now(),
         );
         let err = svc
             .append_event(&local, &mut Event::default())
@@ -583,7 +584,7 @@ mod tests {
         assert!(session.state().get("gone").is_err());
         assert_eq!(
             session.last_update_time(),
-            "2025-01-02T03:04:05.120Z".parse::<DateTime<Utc>>().unwrap()
+            time_text::parse("2025-01-02T03:04:05.120Z").unwrap()
         );
 
         let reqs = http.requests();
@@ -875,8 +876,8 @@ mod tests {
         fn events(&self) -> Vec<Event> {
             Vec::new()
         }
-        fn last_update_time(&self) -> DateTime<Utc> {
-            Utc::now()
+        fn last_update_time(&self) -> Timestamp {
+            Timestamp::now()
         }
         fn as_any(&self) -> &dyn std::any::Any {
             self
@@ -907,9 +908,51 @@ mod tests {
         );
 
         event.response.partial = true;
-        let local = VertexSession::new("1".into(), "u".into(), "s1".into(), Map::new(), Utc::now());
+        let local = VertexSession::new(
+            "1".into(),
+            "u".into(),
+            "s1".into(),
+            Map::new(),
+            Timestamp::now(),
+        );
         svc.append_event(&local, &mut event).await.unwrap();
         assert_eq!(http.hits(), 1, "a partial event is not sent");
         assert!(local.events().is_empty(), "a partial event is not stored");
+    }
+
+    /// The event filter sent for `after`, recorded from gadk 0.5.x. Do not edit the data file.
+    #[tokio::test]
+    async fn after_filters_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ]
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
+        let mut urls = Vec::new();
+        for t in times {
+            let http = ScriptedClient::new(|req: &RecordedRequest| {
+                if route(req).1.ends_with("/events") {
+                    FakeResponse::json("{}")
+                } else {
+                    session_json("u")
+                }
+            });
+            service(&http)
+                .get(GetRequest {
+                    after: Some(t),
+                    ..get_request()
+                })
+                .await
+                .unwrap();
+            let sent = http.requests();
+            let list = sent.iter().find(|r| route(r).1.ends_with("/events"));
+            urls.push(list.unwrap().url.clone());
+        }
+
+        let got = json!(urls);
+        let recorded: Value =
+            serde_json::from_str(include_str!("../../testdata/time/after.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

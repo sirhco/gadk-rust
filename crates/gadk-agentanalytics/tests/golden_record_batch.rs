@@ -40,6 +40,8 @@ use gadk_agentanalytics::write::arrow_batch::{
     MAX_APPEND_REQUEST_BYTES, build_record_batch, estimate_row_bytes, serialize_record,
     split_batch_by_estimated_bytes,
 };
+use gadk_platform::time_unix;
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 use serde_json::{Map, Value, json};
 
@@ -178,6 +180,22 @@ fn null_counts(batch: &RecordBatch) -> Value {
     )
 }
 
+/// The recorded `message` of the case `name` as gadk writes it. The last timestamp of the
+/// `timestamps` case, 9999-12-31T23:59:59.999999Z, is later than `Timestamp::MAX`, so gadk reads
+/// and writes it as that limit.
+fn with_capped_timestamp(name: &str, mut message: Vec<u8>) -> Vec<u8> {
+    let recorded = 253_402_300_799_999_999_i64.to_le_bytes();
+    let found: Vec<usize> = (0..message.len().saturating_sub(7))
+        .filter(|&i| message[i..i + 8] == recorded)
+        .collect();
+    assert_eq!(found.len(), usize::from(name == "timestamps"), "{name}");
+    for i in found {
+        let latest = time_unix::micros(Timestamp::MAX);
+        message[i..i + 8].copy_from_slice(&latest.to_le_bytes());
+    }
+    message
+}
+
 #[test]
 fn record_batches_decode_like_gos() {
     let cases = cases("record_batch/corpus.json");
@@ -209,7 +227,8 @@ fn record_batches_decode_like_gos() {
 
         let go = decode(&schema, &go_bytes);
         let rust = decode(&schema, &rust_bytes);
-        assert_eq!(rust, go, "{name}: decoded batches");
+        let want = decode(&schema, &with_capped_timestamp(name, go_bytes));
+        assert_eq!(rust, want, "{name}: decoded batches");
         assert_eq!(
             Value::Array(decoded_rows(&go)),
             case["decoded"],
@@ -273,6 +292,7 @@ fn record_batch_messages_match_gos_layout() {
                 .join(case["file"].as_str().unwrap()),
         )
         .unwrap();
+        let go_bytes = with_capped_timestamp(name, go_bytes);
         let record = build_record_batch(&rows_of(&case), &schema).unwrap();
         let rust_bytes = serialize_record(&record, None).unwrap();
         let (go_len, go_nodes, go_buffers) = layout(&go_bytes);

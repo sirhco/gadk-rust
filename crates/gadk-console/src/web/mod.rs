@@ -22,6 +22,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use http::StatusCode;
 use http::header::CONTENT_TYPE;
+use jiff::Timestamp;
 
 use crate::traces::TraceSource;
 
@@ -49,10 +50,10 @@ pub(crate) struct AppState {
     pub guards: Option<Arc<crate::guards::GuardCache>>,                // Some with --reports
     pub csrf: Arc<str>,                                                // 64 hex chars
     pub port: u16,                                                     // the bound port
-    pub now: fn() -> chrono::DateTime<chrono::Utc>, // Utc::now in production; fixed in tests
+    pub now: fn() -> Timestamp, // Timestamp::now in production; fixed in tests
     pub prices: Option<Arc<crate::prices::PriceTable>>, // the --prices file, if any
     pub usage: Option<Arc<gadk_analytics::AnalyticsSource>>, // Some with --traces bigquery://… only
-    pub author: String,                             // the author of console scores
+    pub author: String,         // the author of console scores
     pub datasets: Option<Arc<crate::datasets::Datasets>>, // Some with --datasets and BigQuery
     // Some with BigQuery: the conversation text of `/sessions/{id}`, or why it is unavailable.
     pub export: Option<Result<Arc<dyn gadk_eval_monitor::ExportSource>, String>>,

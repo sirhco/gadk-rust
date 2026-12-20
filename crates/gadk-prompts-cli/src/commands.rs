@@ -18,6 +18,7 @@ use std::io::{Read, Write};
 use std::process::Command as Process;
 
 use clap::ArgMatches;
+use gadk_platform::time_text::{self, Fraction};
 use gadk_prompts::{Label, NewVersion, PromptStore, PromptVersion, Rollout, Selector, StoreError};
 
 fn io(e: std::io::Error) -> StoreError {
@@ -245,9 +246,7 @@ fn show(out: &mut dyn Write, v: &PromptVersion) -> Result<(), StoreError> {
         v.name,
         v.version,
         v.meta.hash,
-        v.meta
-            .created_at
-            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        time_text::format_with(v.meta.created_at, Fraction::Secs),
         v.meta.author
     )
     .map_err(io)?;
@@ -257,4 +256,46 @@ fn show(out: &mut dyn Write, v: &PromptVersion) -> Result<(), StoreError> {
         writeln!(out).map_err(io)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use gadk_platform::time_unix;
+    use gadk_prompts::VersionMeta;
+    use serde_json::Value;
+
+    use super::*;
+
+    /// The first line `show` prints, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn show_matches_the_recording() {
+        let got: Value = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ]
+        .map(|(secs, nanos)| {
+            let version = PromptVersion {
+                name: "p".into(),
+                version: 1,
+                template: "t".into(),
+                config: None,
+                meta: VersionMeta {
+                    created_at: time_unix::from_unix(secs, nanos).unwrap(),
+                    author: "a".into(),
+                    message: String::new(),
+                    hash: "h".into(),
+                },
+            };
+            let mut out = Vec::new();
+            show(&mut out, &version).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            text.lines().next().unwrap().to_owned()
+        })
+        .to_vec()
+        .into();
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/show.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

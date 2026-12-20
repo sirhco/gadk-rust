@@ -22,7 +22,7 @@ pub use gadk_analytics::{BigQueryTable, Service, SourceError, TimeRange, TraceId
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 /// A trace-list request.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -47,7 +47,7 @@ pub struct TraceSummary {
     /// The root span's name (empty when the trace has no spans).
     pub root_name: String,
     /// The root span's start (the Unix epoch when the trace has no spans).
-    pub start: DateTime<Utc>,
+    pub start: Timestamp,
     /// The root span's duration in milliseconds.
     pub duration_ms: f64,
     /// The root span's `gen_ai.agent.name` label.
@@ -75,9 +75,9 @@ pub struct RawSpan {
     /// The span name.
     pub name: String,
     /// When the span started.
-    pub start: DateTime<Utc>,
+    pub start: Timestamp,
     /// When the span ended.
-    pub end: DateTime<Utc>,
+    pub end: Timestamp,
     /// The span's labels.
     pub labels: BTreeMap<String, String>,
 }
@@ -86,7 +86,7 @@ pub struct RawSpan {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LogEntry {
     /// When the entry was written.
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     /// 16 lowercase hex, as written by gadk-telemetry.
     pub span_id: Option<String>,
     /// The entry's severity, as Cloud Logging reports it.
@@ -149,13 +149,20 @@ pub trait TraceSource: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::SignedDuration;
 
     #[test]
     fn time_range_durations_and_default() {
-        assert_eq!(TimeRange::Hour1.duration(), chrono::TimeDelta::hours(1));
-        assert_eq!(TimeRange::Hours6.duration(), chrono::TimeDelta::hours(6));
-        assert_eq!(TimeRange::Hours24.duration(), chrono::TimeDelta::hours(24));
-        assert_eq!(TimeRange::Days7.duration(), chrono::TimeDelta::days(7));
+        assert_eq!(TimeRange::Hour1.duration(), SignedDuration::from_hours(1));
+        assert_eq!(TimeRange::Hours6.duration(), SignedDuration::from_hours(6));
+        assert_eq!(
+            TimeRange::Hours24.duration(),
+            SignedDuration::from_hours(24)
+        );
+        assert_eq!(
+            TimeRange::Days7.duration(),
+            SignedDuration::from_hours(24 * 7)
+        );
         assert_eq!(TimeRange::default(), TimeRange::Hour1);
         assert_eq!(TraceQuery::default().range, TimeRange::Hour1);
     }

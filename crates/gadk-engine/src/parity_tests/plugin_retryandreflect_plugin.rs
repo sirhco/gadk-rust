@@ -21,7 +21,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use chrono::{DateTime, Utc};
 use futures::future::ready;
 use gadk_agent::{
     AfterRunCallback, AfterToolCallback, AgentError, Context, InvocationContext,
@@ -30,6 +29,7 @@ use gadk_agent::{
 use gadk_genai::{Content, FunctionCall, FunctionResponse, Part};
 use gadk_model::LlmResponse;
 use gadk_session::{CreateRequest, Event, InMemorySessionService, Session, SessionService, State};
+use jiff::Timestamp;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
@@ -789,7 +789,7 @@ impl Session for EventsCountingSession {
         self.events_reads.fetch_add(1, Ordering::SeqCst);
         self.inner.events()
     }
-    fn last_update_time(&self) -> DateTime<Utc> {
+    fn last_update_time(&self) -> Timestamp {
         self.inner.last_update_time()
     }
     fn as_any(&self) -> &dyn Any {

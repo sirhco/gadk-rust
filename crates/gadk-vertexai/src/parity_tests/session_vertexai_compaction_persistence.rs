@@ -19,14 +19,15 @@
 //! is empty and it has no state or artifact delta, so `rawEvent` is the only slot that can
 //! hold it, and `event_needs_raw_event` decides whether `rawEvent` is written at all.
 
-use chrono::{DateTime, Utc};
 use gadk_genai::Content;
+use gadk_platform::time_unix;
 use gadk_session::{Event, EventActions, EventCompaction};
+use jiff::Timestamp;
 
 use crate::session::convert::{event_from_raw_event, event_needs_raw_event, event_to_raw_event};
 
-fn unix(secs: i64) -> DateTime<Utc> {
-    DateTime::from_timestamp(secs, 0).unwrap()
+fn unix(secs: i64) -> Timestamp {
+    time_unix::from_unix(secs, 0).unwrap()
 }
 
 fn compaction_event() -> Event {

@@ -38,6 +38,7 @@ use gadk_platform::Platform;
 use gadk_session::{
     Event, GetRequest, InMemorySessionService, Session, SessionError, SessionService, State,
 };
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -118,8 +119,8 @@ impl Session for FakeSession {
         Vec::new()
     }
 
-    fn last_update_time(&self) -> chrono::DateTime<chrono::Utc> {
-        chrono::DateTime::<chrono::Utc>::default()
+    fn last_update_time(&self) -> Timestamp {
+        Timestamp::UNIX_EPOCH
     }
 
     fn as_any(&self) -> &dyn Any {

@@ -19,13 +19,14 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use chrono::{DateTime, Utc};
 use gadk_analytics::cost::{
     LABEL_CACHED, LABEL_INPUT, LABEL_MODEL, LABEL_OPERATION, LABEL_OUTPUT, LABEL_REASONING,
     OP_GENERATE_CONTENT,
 };
 use gadk_analytics::row::{from_bigquery, param, text, timestamp, ts_param};
 use gadk_bigquery::{BigQueryClient, QueryOptions};
+use gadk_platform::time_unix;
+use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 
 use super::{
@@ -182,7 +183,7 @@ pub struct BigQueryTraceSource {
     compute_project: String,
     table: BigQueryTable,
     max_bytes_billed: i64,
-    pub(crate) now: fn() -> DateTime<Utc>,
+    pub(crate) now: fn() -> Timestamp,
 }
 
 impl std::fmt::Debug for BigQueryTraceSource {
@@ -223,7 +224,7 @@ impl BigQueryTraceSource {
             compute_project: compute_project.into(),
             table,
             max_bytes_billed,
-            now: Utc::now,
+            now: Timestamp::now,
         }
     }
 
@@ -298,7 +299,7 @@ ORDER BY timestamp, event_type LIMIT @limit"
 
 /// One decoded `agent_events` row.
 struct Row {
-    ts: DateTime<Utc>,
+    ts: Timestamp,
     event_type: String,
     agent: Option<String>,
     session: Option<String>,
@@ -430,8 +431,11 @@ fn spans(rows: &[Row]) -> Vec<RawSpan> {
                 .filter_map(|r| r.latency.as_ref()?.get("total_ms")?.as_f64())
                 .filter(|ms| ms.is_finite() && *ms >= 0.0)
                 .filter_map(|ms| {
-                    let micros = chrono::TimeDelta::microseconds((ms * 1000.0) as i64);
-                    start.checked_add_signed(micros)
+                    // The latency is stored data: an end outside the range of a `Timestamp` is
+                    // capped, and one no timestamp text can name is ignored. `start` is in
+                    // microseconds, BigQuery's precision.
+                    let end = time_unix::micros(start).checked_add((ms * 1000.0) as i64)?;
+                    time_unix::from_micros(end)
                 })
                 .max();
             let end = by_latency.map_or(latest, |t| t.max(latest));
@@ -569,7 +573,9 @@ impl TraceSource for BigQueryTraceSource {
                     text(row, "tool").as_deref(),
                 ),
                 start,
-                duration_ms: (last - start).num_microseconds().unwrap_or(0) as f64 / 1000.0,
+                duration_ms: i64::try_from(last.duration_since(start).as_micros()).unwrap_or(0)
+                    as f64
+                    / 1000.0,
                 agent,
                 session: text(row, "session_id"),
             });
@@ -613,8 +619,9 @@ impl TraceSource for BigQueryTraceSource {
 mod tests {
     use std::sync::Arc;
 
-    use chrono::{DateTime, TimeZone, Utc};
     use gadk_bigquery::{BigQueryClient, NoAuth};
+    use gadk_platform::{time_text, time_unix};
+    use jiff::{SignedDuration, Timestamp};
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
 
@@ -695,13 +702,13 @@ ORDER BY timestamp, event_type LIMIT @limit"
     const QUERIES: &str =
         "https://bigquery.googleapis.com/bigquery/v2/projects/billing-proj/queries";
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap()
+    fn now() -> Timestamp {
+        time_text::parse("2026-11-20T12:00:00Z").unwrap()
     }
 
     /// Microseconds since the epoch, as `useInt64Timestamp` sends TIMESTAMP cells.
-    fn micros(t: DateTime<Utc>) -> String {
-        t.timestamp_micros().to_string()
+    fn micros(t: Timestamp) -> String {
+        time_unix::micros(t).to_string()
     }
 
     fn source(fake: &Arc<FakeHttp>) -> BigQueryTraceSource {
@@ -732,11 +739,11 @@ ORDER BY timestamp, event_type LIMIT @limit"
     }
 
     fn list_row(i: usize, event: &str) -> Vec<Value> {
-        let start = now() - chrono::TimeDelta::minutes(i as i64);
+        let start = now() - SignedDuration::from_mins(i as i64);
         vec![
             json!(trace_id(i)),
             json!(micros(start)),
-            json!(micros(start + chrono::TimeDelta::milliseconds(1500))),
+            json!(micros(start + SignedDuration::from_millis(1500))),
             json!(event),
             json!("weather_bot"),
             json!("s-1"),
@@ -757,7 +764,7 @@ ORDER BY timestamp, event_type LIMIT @limit"
         let first = &page.traces[0];
         assert_eq!(first.trace_id.as_str(), trace_id(1));
         assert_eq!(first.root_name, "invocation");
-        assert_eq!(first.start, now() - chrono::TimeDelta::minutes(1));
+        assert_eq!(first.start, now() - SignedDuration::from_mins(1));
         assert_eq!(first.duration_ms, 1500.0);
         assert_eq!(first.agent.as_deref(), Some("weather_bot"));
         assert_eq!(first.session.as_deref(), Some("s-1"));
@@ -908,7 +915,7 @@ ORDER BY timestamp, event_type LIMIT @limit"
     ) -> Vec<Value> {
         let json_text = |v: Option<Value>| v.map_or(Value::Null, |v| json!(v.to_string()));
         vec![
-            json!(micros(now() + chrono::TimeDelta::milliseconds(ms))),
+            json!(micros(now() + SignedDuration::from_millis(ms))),
             json!(event),
             json!("weather_bot"),
             json!("s-1"),
@@ -1016,8 +1023,8 @@ ORDER BY timestamp, event_type LIMIT @limit"
         ]
     }
 
-    fn at(ms: i64) -> DateTime<Utc> {
-        now() + chrono::TimeDelta::milliseconds(ms)
+    fn at(ms: i64) -> Timestamp {
+        now() + SignedDuration::from_millis(ms)
     }
 
     #[tokio::test]
@@ -1229,6 +1236,30 @@ ORDER BY timestamp, event_type LIMIT @limit"
             let llm = &detail.spans[0];
             assert_eq!((llm.start, llm.end), (at(7), at(7)), "total_ms {total_ms}");
         }
+    }
+
+    /// A latency that ends past the latest `Timestamp`, but at a time gadk 0.5.x could still
+    /// hold (the year 33,700), ends at the latest one.
+    #[tokio::test]
+    async fn get_caps_a_far_off_end() {
+        let rows = vec![ev(
+            7,
+            "LLM_RESPONSE",
+            Some(LLM),
+            None,
+            None,
+            None,
+            Some(json!({ "total_ms": 1e15 })),
+            "OK",
+            None,
+        )];
+        let fake = FakeHttp::new(vec![reply(&GET_FIELDS, rows, false)]);
+        let detail = source(&fake)
+            .get(&TraceId::parse(ID).unwrap())
+            .await
+            .unwrap();
+        let llm = &detail.spans[0];
+        assert_eq!((llm.start, llm.end), (at(7), Timestamp::MAX));
     }
 
     /// `USER_MESSAGE_RECEIVED` matches exactly; `INVOCATION_` matches as a prefix.

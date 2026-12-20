@@ -21,8 +21,8 @@
 //! the agent-analytics table; tests use a fake.
 //!
 //! ```
-//! use chrono::{TimeDelta, Utc};
 //! use gadk_eval_monitor::{AlertQuery, AlertSource, MonitorError, TokenUsage, UsageGroup};
+//! use jiff::{SignedDuration, Timestamp};
 //!
 //! /// A source with one fixed group.
 //! struct Fixed;
@@ -43,16 +43,16 @@
 //!
 //! # #[tokio::main(flavor = "current_thread")]
 //! # async fn main() -> Result<(), MonitorError> {
-//! let now = Utc::now();
+//! let now = Timestamp::now();
 //! let groups = Fixed
-//!     .usage(&AlertQuery::new(now - TimeDelta::hours(24), now))
+//!     .usage(&AlertQuery::new(now - SignedDuration::from_hours(24), now))
 //!     .await?;
 //! assert_eq!(groups[0].calls, 120);
 //! # Ok(())
 //! # }
 //! ```
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 use crate::error::MonitorError;
 use crate::prices::TokenUsage;
@@ -62,14 +62,14 @@ use crate::prices::TokenUsage;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AlertQuery {
     /// The window start (inclusive).
-    pub from: DateTime<Utc>,
+    pub from: Timestamp,
     /// The window end (exclusive).
-    pub to: DateTime<Utc>,
+    pub to: Timestamp,
 }
 
 impl AlertQuery {
     /// The calls logged in `[from, to)`.
-    pub fn new(from: DateTime<Utc>, to: DateTime<Utc>) -> Self {
+    pub fn new(from: Timestamp, to: Timestamp) -> Self {
         Self { from, to }
     }
 }
@@ -124,7 +124,7 @@ pub trait AlertSource: Send + Sync {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeDelta;
+    use jiff::SignedDuration;
 
     use super::*;
     use crate::testutil::at;
@@ -154,7 +154,7 @@ mod tests {
     #[async_trait::async_trait]
     impl AlertSource for Window {
         async fn usage(&self, q: &AlertQuery) -> Result<Vec<UsageGroup>, MonitorError> {
-            let secs = u64::try_from((q.to - q.from).num_seconds()).unwrap();
+            let secs = u64::try_from(q.to.duration_since(q.from).as_secs()).unwrap();
             Ok(vec![UsageGroup::new(
                 "m",
                 "",
@@ -169,7 +169,7 @@ mod tests {
     #[tokio::test]
     async fn the_trait_is_object_safe() {
         let source: std::sync::Arc<dyn AlertSource> = std::sync::Arc::new(Window);
-        let q = AlertQuery::new(at(0), at(0) + TimeDelta::hours(1));
+        let q = AlertQuery::new(at(0), at(0) + SignedDuration::from_hours(1));
         assert_eq!(source.usage(&q).await.unwrap()[0].calls, 3600);
     }
 }

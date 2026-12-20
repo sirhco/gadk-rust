@@ -18,9 +18,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use chrono::TimeDelta;
 use gadk_analytics::testutil::{FakeHttp, param_value, reply};
+use gadk_platform::time_unix;
 use http::StatusCode;
+use jiff::SignedDuration;
 use serde_json::{Value, json};
 
 use super::tests::{api_get, assert_api_headers, bq_state, error_body};
@@ -61,13 +62,13 @@ fn detail() -> TraceDetail {
     let spans = [("a", "e-2", 600), ("b", "e-1", 500), ("c", "e-1", 400)]
         .into_iter()
         .map(|(id, inv, ago)| {
-            let start = fixed_now() - TimeDelta::seconds(ago);
+            let start = fixed_now() - SignedDuration::from_secs(ago);
             RawSpan {
                 span_id: format!("000000000000000{id}"),
                 parent_id: None,
                 name: "span".into(),
                 start,
-                end: start + TimeDelta::seconds(1),
+                end: start + SignedDuration::from_secs(1),
                 labels: BTreeMap::from([("invocation_id".to_owned(), inv.to_owned())]),
             }
         })
@@ -91,11 +92,11 @@ fn with_trace(fake: &Arc<FakeHttp>, detail: Result<TraceDetail, SourceError>) ->
 
 #[tokio::test]
 async fn scores_are_looked_up_by_the_spans_invocations_and_first_start() {
-    let at = fixed_now() - TimeDelta::seconds(120);
+    let at = fixed_now() - SignedDuration::from_secs(120);
     let fake = FakeHttp::new(vec![reply(
         &SCORE_FIELDS,
         vec![vec![
-            json!(at.timestamp_micros().to_string()),
+            json!(time_unix::micros(at).to_string()),
             json!("console"),
             json!("chris"),
             json!("quality"),
@@ -151,10 +152,10 @@ async fn scores_are_looked_up_by_the_spans_invocations_and_first_start() {
 
 #[tokio::test]
 async fn judge_scores_carry_p_pass_only_when_set() {
-    let at = fixed_now() - TimeDelta::seconds(120);
+    let at = fixed_now() - SignedDuration::from_secs(120);
     let cells = |p_pass: Value| {
         vec![
-            json!(at.timestamp_micros().to_string()),
+            json!(time_unix::micros(at).to_string()),
             json!("judge"),
             json!("m"),
             json!("m/llm_judge"),

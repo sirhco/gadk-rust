@@ -37,8 +37,9 @@
 
 use std::path::Path;
 
-use chrono::{DateTime, TimeDelta, Utc};
 use gadk_eval::ScorerSpec;
+use gadk_platform::time_unix;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 
 use crate::error::MonitorError;
@@ -66,7 +67,7 @@ pub struct MonitorSpec {
     /// Where the runs come from.
     pub source: SourceSpec,
     /// How far back from now runs are listed.
-    pub window: TimeDelta,
+    pub window: SignedDuration,
     /// Only runs of this root agent, when set.
     pub agent: Option<String>,
     /// The most runs graded (1-1000).
@@ -103,11 +104,9 @@ impl MonitorSpec {
     }
 
     /// The query for the window ending at `now`: runs started in `[now - window, now)`.
-    pub fn query(&self, now: DateTime<Utc>) -> TranscriptQuery {
+    pub fn query(&self, now: Timestamp) -> TranscriptQuery {
         TranscriptQuery {
-            from: now
-                .checked_sub_signed(self.window)
-                .unwrap_or(DateTime::<Utc>::MIN_UTC),
+            from: time_unix::saturating_sub(now, self.window),
             to: now,
             agent: self.agent.clone(),
             limit: self.limit,
@@ -303,7 +302,7 @@ scorers: [contains: "x"]
             s.source.describe(),
             "bigquery:my-proj.agent_analytics.agent_events"
         );
-        assert_eq!(s.window, TimeDelta::hours(24));
+        assert_eq!(s.window, SignedDuration::from_hours(24));
         assert_eq!(s.agent.as_deref(), Some("support_bot"));
         assert_eq!(s.limit, 50);
         assert_eq!(s.min_pass_rate, Some(0.9));
@@ -326,7 +325,7 @@ scorers: [contains: "x"]
     #[test]
     fn applies_defaults() {
         let s = MonitorSpec::from_yaml(MINIMAL).unwrap();
-        assert_eq!(s.window, TimeDelta::minutes(30));
+        assert_eq!(s.window, SignedDuration::from_mins(30));
         assert_eq!(s.agent, None);
         assert_eq!(s.limit, DEFAULT_LIMIT);
         assert_eq!(s.min_pass_rate, None);
@@ -336,7 +335,7 @@ scorers: [contains: "x"]
              judge: { model: gemini-3.8-flash }\nscorers: [llm_judge: be nice]\n",
         )
         .unwrap();
-        assert_eq!(s.window, TimeDelta::days(7));
+        assert_eq!(s.window, SignedDuration::from_hours(24 * 7));
         assert_eq!(
             s.judge,
             Some(JudgeSpec::new(
@@ -350,12 +349,30 @@ scorers: [contains: "x"]
     #[test]
     fn query_covers_the_window_ending_now() {
         let s = MonitorSpec::from_yaml(FULL).unwrap();
-        let now = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let now = time_unix::from_unix(1_800_000_000, 0).unwrap();
         let q = s.query(now);
         assert_eq!(q.to, now);
-        assert_eq!(q.from, now - TimeDelta::hours(24));
+        assert_eq!(q.from, now - SignedDuration::from_hours(24));
         assert_eq!(q.agent.as_deref(), Some("support_bot"));
         assert_eq!(q.limit, 50);
+    }
+
+    /// A `window` has no maximum in a spec, so it can reach past the earliest time.
+    #[test]
+    fn a_query_is_capped_at_the_ends_of_time() {
+        let now = time_unix::from_unix(1_800_000_000, 0).unwrap();
+        let from = |window| {
+            let mut s = MonitorSpec::from_yaml(FULL).unwrap();
+            s.window = window;
+            s.query(now).from
+        };
+        let parsed = MonitorSpec::from_yaml(&FULL.replace("window: 24h", "window: 9999999d"))
+            .unwrap()
+            .window;
+        assert_eq!(from(parsed), Timestamp::MIN);
+        assert_eq!(from(SignedDuration::MAX), Timestamp::MIN);
+        // Only code can set a negative window.
+        assert_eq!(from(SignedDuration::MIN), Timestamp::MAX);
     }
 
     #[test]

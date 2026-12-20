@@ -1,0 +1,58 @@
+{
+  "GenerateContentResponse": {
+    "{\"createTime\":\"2026-01-02T03:04:05.123456789Z\"}": "{\"createTime\":\"2026-01-02T03:04:05.123456789Z\"}",
+    "{\"createTime\":\"2026-01-02T03:04:05Z\",\"modelVersion\":\"m\",\"modelStatus\":{\"retirementTime\":\"1969-12-31T23:59:58.999999500Z\"}}": "{\"createTime\":\"2026-01-02T03:04:05Z\",\"modelVersion\":\"m\",\"modelStatus\":{\"retirementTime\":\"1969-12-31T23:59:58.999999500Z\"}}",
+    "{\"modelVersion\":\"m\"}": "{\"modelVersion\":\"m\"}"
+  },
+  "File": {
+    "{\"name\":\"f\",\"createTime\":\"2026-01-02T03:04:05.123456789Z\",\"expirationTime\":\"2026-01-02T03:04:05Z\",\"updateTime\":\"1969-12-31T23:59:58.999999500Z\",\"uri\":\"u\"}": "{\"name\":\"f\",\"createTime\":\"2026-01-02T03:04:05.123456789Z\",\"expirationTime\":\"2026-01-02T03:04:05Z\",\"updateTime\":\"1969-12-31T23:59:58.999999500Z\",\"uri\":\"u\"}",
+    "{\"name\":\"f\"}": "{\"name\":\"f\"}"
+  },
+  "Interval": {
+    "{\"endTime\":\"2026-01-02T03:04:05.123456789Z\",\"startTime\":\"1969-12-31T23:59:58.999999500Z\"}": "{\"endTime\":\"2026-01-02T03:04:05.123456789Z\",\"startTime\":\"1969-12-31T23:59:58.999999500Z\"}",
+    "{\"endTime\":\"2026-01-02T03:04:05.120Z\"}": "{\"endTime\":\"2026-01-02T03:04:05.120Z\"}",
+    "{\"startTime\":\"2026-01-02T03:04:05.123456Z\"}": "{\"startTime\":\"2026-01-02T03:04:05.123456Z\"}",
+    "{}": "{}",
+    "{\"endTime\":null,\"startTime\":null}": "{}",
+    "{\"endTime\":\"2026-01-02T03:04:05.5+02:30\"}": "{\"endTime\":\"2026-01-02T00:34:05.500Z\"}",
+    "{\"endTime\":\"2026-01-02 03:04:05 +0000\"}": "{\"endTime\":\"2026-01-02T03:04:05Z\"}",
+    "{\"endTime\":\"0001-01-01T00:00:00Z\"}": "{\"endTime\":\"0001-01-01T00:00:00Z\"}"
+  },
+  "ModelStatus": {
+    "{\"message\":\"m\",\"retirementTime\":\"2026-01-02T03:04:05.123456789Z\"}": "{\"message\":\"m\",\"retirementTime\":\"2026-01-02T03:04:05.123456789Z\"}",
+    "{\"message\":\"m\"}": "{\"message\":\"m\"}"
+  },
+  "VideoMetadata": {
+    "{\"endOffset\":\"90s\",\"fps\":2.5,\"startOffset\":\"3s\"}": "{\"endOffset\":\"90s\",\"fps\":2.5,\"startOffset\":\"3s\"}",
+    "{\"endOffset\":\"10s\",\"startOffset\":\"0s\"}": "{\"endOffset\":\"10s\",\"startOffset\":\"0s\"}",
+    "{\"fps\":1.0}": "{\"fps\":1.0}",
+    "{}": "{}",
+    "{\"endOffset\":\"2.5s\",\"startOffset\":\"1.5s\"}": "{\"endOffset\":\"2s\",\"startOffset\":\"2s\"}",
+    "{\"startOffset\":\"-1.5s\"}": "{\"startOffset\":\"-2s\"}",
+    "{\"startOffset\":\"-300ms\"}": "{\"startOffset\":\"-0s\"}",
+    "{\"startOffset\":\"2562047h47m16.854775807s\"}": "{\"startOffset\":\"9223372037s\"}"
+  },
+  "Transcription": {
+    "{\"text\":\"t\",\"startOffset\":\"1s\",\"endOffset\":\"90s\"}": "{\"text\":\"t\",\"startOffset\":\"1s\",\"endOffset\":\"90s\"}",
+    "{\"text\":\"t\"}": "{\"text\":\"t\"}",
+    "{\"text\":\"t\",\"startOffset\":\"\",\"endOffset\":\"1h0.1s\"}": "{\"text\":\"t\",\"endOffset\":\"3600s\"}"
+  },
+  "LiveServerGoAway": {
+    "{\"timeLeft\":\"50s\"}": "{\"timeLeft\":\"50s\"}",
+    "{}": "{}",
+    "{\"timeLeft\":\"1.000000001s\"}": "{\"timeLeft\":\"1s\"}",
+    "{\"timeLeft\":null}": "{}"
+  },
+  "VoiceActivity": {
+    "{\"audioOffset\":\"4s\"}": "{\"audioOffset\":\"4s\"}",
+    "{}": "{}"
+  },
+  "StreamableHTTPTransport": {
+    "{\"sseReadTimeout\":\"300s\",\"timeout\":\"5s\",\"url\":\"u\"}": "{\"sseReadTimeout\":\"300s\",\"timeout\":\"5s\",\"url\":\"u\"}",
+    "{\"url\":\"u\"}": "{\"url\":\"u\"}"
+  },
+  "GroundingChunkMapsRoute": {
+    "{\"distanceMeters\":5,\"duration\":\"61s\"}": "{\"distanceMeters\":5,\"duration\":\"61s\"}",
+    "{\"distanceMeters\":5}": "{\"distanceMeters\":5}"
+  }
+}

@@ -45,8 +45,9 @@
 //! matching call) change neither `content_complete` nor `tools_complete`; a truncated row still
 //! sets the value it carries.
 
-use chrono::{DateTime, SecondsFormat, Utc};
 use gadk_eval::{RunTranscript, ToolCall, TurnRecord};
+use gadk_platform::time_text::{self, Fraction};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 use crate::source::ProductionRun;
@@ -78,7 +79,7 @@ pub struct EventRow {
     /// The `event_type` column.
     pub event_type: String,
     /// The `timestamp` column.
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     /// The `content` column; `None` when NULL.
     pub content: Option<Value>,
     /// The `content_parts` column, one JSON object per part.
@@ -101,7 +102,7 @@ pub struct RunHeader {
     /// The root agent's name.
     pub agent: String,
     /// When the invocation started.
-    pub started_at: DateTime<Utc>,
+    pub started_at: Timestamp,
 }
 
 /// A turn being rebuilt.
@@ -130,7 +131,7 @@ pub fn build_run(header: RunHeader, rows: &[EventRow]) -> ProductionRun {
             notes.push(format!(
                 "{} at {}: {reason}",
                 row.event_type,
-                row.timestamp.to_rfc3339_opts(SecondsFormat::Micros, true)
+                time_text::format_with(row.timestamp, Fraction::Micros)
             ));
         };
         if row.is_truncated {
@@ -320,12 +321,13 @@ fn response_texts(response: &str) -> Option<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    use gadk_platform::time_unix;
     use serde_json::json;
 
     use super::*;
 
-    fn at(secs: i64) -> DateTime<Utc> {
-        DateTime::from_timestamp(secs, 0).unwrap()
+    fn at(secs: i64) -> Timestamp {
+        time_unix::from_unix(secs, 0).unwrap()
     }
 
     fn header() -> RunHeader {
@@ -888,5 +890,24 @@ mod tests {
             ]
         );
         assert_eq!(TOOL_RESULT_NOTE, "TOOL_COMPLETED ");
+    }
+
+    /// Notes that name a row's time, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn note_times_match_the_recording() {
+        let rows = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ]
+        .map(|(secs, nanos)| EventRow {
+            timestamp: time_unix::from_unix(secs, nanos).unwrap(),
+            ..row(0, "USER_MESSAGE_RECEIVED", Value::Null)
+        });
+
+        let got = json!(build_run(header(), &rows).notes);
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/mapping.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

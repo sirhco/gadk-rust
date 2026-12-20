@@ -23,11 +23,12 @@ use std::any::Any;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use gadk_agent::tool_util::append_instructions;
 use gadk_agent::{Context, Tool, ToolError};
 use gadk_memory::MemoryEntry;
 use gadk_model::LlmRequest;
+use gadk_platform::{time_text, time_unix};
+use jiff::Timestamp;
 
 use crate::go_fmt::wrap_err;
 
@@ -103,8 +104,11 @@ fn format_memories(memories: &[MemoryEntry]) -> String {
         if text.is_empty() {
             continue;
         }
-        if let Some(ts) = mem.timestamp.as_ref().filter(|t| !is_go_zero(t)) {
-            lines.push(format!("Time: {}", ts.format("%Y-%m-%dT%H:%M:%SZ")));
+        if let Some(ts) = mem.timestamp.filter(|t| !is_go_zero(*t)) {
+            lines.push(format!(
+                "Time: {}",
+                time_text::format_pattern(ts, "%Y-%m-%dT%H:%M:%SZ")
+            ));
         }
         if mem.author.is_empty() {
             lines.push(text);
@@ -116,8 +120,8 @@ fn format_memories(memories: &[MemoryEntry]) -> String {
 }
 
 /// Whether the time is the "unset" time (`0001-01-01T00:00:00Z`).
-fn is_go_zero(t: &DateTime<Utc>) -> bool {
-    t.timestamp() == GO_ZERO_UNIX_SECONDS && t.timestamp_subsec_nanos() == 0
+fn is_go_zero(t: Timestamp) -> bool {
+    time_unix::secs(t) == GO_ZERO_UNIX_SECONDS && time_unix::subsec_nanos(t) == 0
 }
 
 /// The non-empty, non-thought part texts joined with one space.
@@ -132,4 +136,36 @@ fn extract_text(mem: &MemoryEntry) -> String {
         .map(|p| p.text.as_str())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use gadk_genai::Content;
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// The instruction lines of memories with a time, recorded from gadk 0.5.x. Do not edit the
+    /// data file.
+    #[test]
+    fn times_match_the_recording() {
+        let entry = |secs, nanos| MemoryEntry {
+            content: Some(Content::from_text("t", "user")),
+            timestamp: Some(time_unix::from_unix(secs, nanos).unwrap()),
+            ..Default::default()
+        };
+        let got = json!(
+            [
+                entry(1_767_323_045, 123_456_789),
+                entry(1_767_323_045, 0),
+                entry(-2, 999_999_500),
+                entry(GO_ZERO_UNIX_SECONDS, 0),
+                entry(GO_ZERO_UNIX_SECONDS, 1),
+            ]
+            .map(|e| format_memories(&[e]))
+        );
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/preload_memory.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
 }

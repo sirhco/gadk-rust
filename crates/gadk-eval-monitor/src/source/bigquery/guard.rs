@@ -28,8 +28,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use gadk_model::HttpClient;
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 use super::{
@@ -215,7 +215,7 @@ impl GuardSource for BigQueryGuardSource {
         self.inner.build_runs(&columns, headers, from).await
     }
 
-    async fn rollout_start(&self, q: &GuardQuery) -> Result<Option<DateTime<Utc>>, MonitorError> {
+    async fn rollout_start(&self, q: &GuardQuery) -> Result<Option<Timestamp>, MonitorError> {
         self.columns("guards", false).await?;
         let rows = self
             .inner
@@ -530,7 +530,7 @@ fn cell_version(row: &Map<String, Value>) -> Result<u32, MonitorError> {
 
 /// The `first` cell of a [`rollout_start_sql`] reply: `None` without a row or with a NULL (or
 /// missing) cell.
-fn first_call(rows: &[Map<String, Value>]) -> Result<Option<DateTime<Utc>>, MonitorError> {
+fn first_call(rows: &[Map<String, Value>]) -> Result<Option<Timestamp>, MonitorError> {
     match rows.first() {
         Some(row) if !matches!(row.get("first"), None | Some(Value::Null)) => {
             cell_timestamp(row, "first").map(Some)

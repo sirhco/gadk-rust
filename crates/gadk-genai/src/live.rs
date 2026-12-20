@@ -24,7 +24,7 @@ use crate::response::{GroundingMetadata, ModalityTokenCount, TrafficType, URLCon
 use crate::serde_util::{base64_bytes, go_duration, i64_string, i64_string_opt, is_zero};
 use crate::tool::Tool;
 use bytes::Bytes;
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -303,10 +303,10 @@ pub struct LiveServerGoAway {
     /// Time left before the connection is closed; zero is omitted.
     #[serde(
         default,
-        skip_serializing_if = "TimeDelta::is_zero",
+        skip_serializing_if = "SignedDuration::is_zero",
         with = "go_duration"
     )]
-    pub time_left: TimeDelta,
+    pub time_left: SignedDuration,
 }
 
 /// Update of the session resumption state. Only sent if `session_resumption` was set in the
@@ -344,10 +344,10 @@ pub struct VoiceActivity {
     /// Offset of the activity in the input audio.
     #[serde(
         default,
-        skip_serializing_if = "TimeDelta::is_zero",
+        skip_serializing_if = "SignedDuration::is_zero",
         with = "go_duration"
     )]
-    pub audio_offset: TimeDelta,
+    pub audio_offset: SignedDuration,
 }
 
 /// Response message for API call.

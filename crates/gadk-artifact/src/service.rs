@@ -16,8 +16,8 @@
 //! The artifact service API: [`ArtifactService`], its request/response types, request
 //! validation, and [`ArtifactError`].
 
-use chrono::{DateTime, Utc};
 use gadk_genai::Part;
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 use crate::artifact_util::is_artifact_ref;
@@ -348,7 +348,7 @@ pub struct ArtifactVersion {
     /// Contains only string values; empty when no custom metadata was saved.
     pub custom_metadata: Map<String, Value>,
     /// When this artifact version was created.
-    pub create_time: DateTime<Utc>,
+    pub create_time: Timestamp,
     /// The media type associated with the stored part. It may be empty when the part was
     /// saved without a media type.
     pub mime_type: String,

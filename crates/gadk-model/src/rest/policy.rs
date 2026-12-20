@@ -19,8 +19,8 @@
 
 use std::time::Duration;
 
-use chrono::{DateTime, NaiveDateTime, Utc};
 use http::{HeaderMap, StatusCode};
+use jiff::{Timestamp, civil::DateTime, tz::Offset};
 
 /// Both SDKs' default retry count (2 retries: up to 3 attempts).
 pub const DEFAULT_MAX_RETRIES: u32 = 2;
@@ -98,7 +98,7 @@ impl RetryPolicy {
     /// in `[0, delay/4)` (`rand`).
     pub fn retry_delay(&self, headers: Option<&HeaderMap>, retry_count: u32) -> RetryAfter {
         if let Some(decision) =
-            headers.and_then(|h| parse_retry_after(h, Utc::now(), self.retry_after))
+            headers.and_then(|h| parse_retry_after(h, Timestamp::now(), self.retry_after))
         {
             return decision;
         }
@@ -431,7 +431,7 @@ fn duration_from_nanos(nanos: f64) -> Duration {
 /// for syntax only (one of `Mon`..`Sun`, case-sensitive, not against the date), and the zone is
 /// any 3 to 5 ASCII letters, in any case, read as UTC whatever it names. Numeric offsets and
 /// zone shapes like `GMT+3` are rejected.
-fn parse_rfc1123(v: &str) -> Option<DateTime<Utc>> {
+fn parse_rfc1123(v: &str) -> Option<Timestamp> {
     const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     let (weekday, rest) = v.split_at_checked(3)?;
     if !WEEKDAYS.contains(&weekday) {
@@ -442,8 +442,71 @@ fn parse_rfc1123(v: &str) -> Option<DateTime<Utc>> {
     if !(3..=5).contains(&zone.len()) || !zone.bytes().all(|b| b.is_ascii_alphabetic()) {
         return None;
     }
-    let naive = NaiveDateTime::parse_from_str(stamp, "%d %b %Y %H:%M:%S").ok()?;
-    Some(naive.and_utc())
+    parse_stamp(stamp)
+}
+
+/// Parses `02 Jan 2026 15:04:05` in UTC: one or two digits per field and up to four for the year
+/// (any number after a sign), the month in any case, and any white space before a field. Second 60
+/// reads as 59, and a date [`Timestamp`] cannot hold as [`Timestamp::MIN`] or
+/// [`Timestamp::MAX`].
+///
+/// These are the forms gadk 0.5.x accepted. jiff's `strptime` is not used because it refuses signed
+/// years of more than four digits, accepts a space after the sign, and gives no instant for the
+/// last hours of 9999, which must read as [`Timestamp::MAX`].
+fn parse_stamp(text: &str) -> Option<Timestamp> {
+    const MONTHS: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    let (day, rest) = digits(text.trim_start(), 2)?;
+    let (month, rest) = rest.trim_start().split_at_checked(3)?;
+    let month = (1..)
+        .zip(MONTHS)
+        .find(|(_, m)| month.eq_ignore_ascii_case(m))?
+        .0;
+    let rest = rest.trim_start();
+    let (year, rest) = if let Some(rest) = rest.strip_prefix('-') {
+        let (year, rest) = digits(rest, usize::MAX)?;
+        (-year, rest)
+    } else if let Some(rest) = rest.strip_prefix('+') {
+        digits(rest, usize::MAX)?
+    } else {
+        digits(rest, 4)?
+    };
+    let (hour, rest) = digits(rest.trim_start(), 2)?;
+    let (minute, rest) = digits(rest.strip_prefix(':')?.trim_start(), 2)?;
+    let (second, rest) = digits(rest.strip_prefix(':')?.trim_start(), 2)?;
+    if !rest.is_empty() || second > 60 || !(-262_143..=262_142).contains(&year) {
+        return None;
+    }
+    let (day, hour) = (i8::try_from(day).ok()?, i8::try_from(hour).ok()?);
+    let (minute, second) = (
+        i8::try_from(minute).ok()?,
+        i8::try_from(second.min(59)).ok()?,
+    );
+    // The calendar repeats every 400 years, so this checks the fields of a year jiff cannot hold.
+    let in_cycle = i16::try_from(2000 + year.rem_euclid(400)).ok()?;
+    let in_cycle = DateTime::new(in_cycle, month, day, hour, minute, second, 0).ok()?;
+    let limit = if year < 0 {
+        Timestamp::MIN
+    } else {
+        Timestamp::MAX
+    };
+    let at = i16::try_from(year)
+        .ok()
+        .and_then(|year| in_cycle.with().year(year).build().ok())
+        .and_then(|at| Offset::UTC.to_timestamp(at).ok());
+    Some(at.unwrap_or(limit))
+}
+
+/// The number in the first `1..=max` digits of `text`, and the rest.
+fn digits(text: &str, max: usize) -> Option<(i64, &str)> {
+    let len = text
+        .bytes()
+        .take(max)
+        .take_while(u8::is_ascii_digit)
+        .count();
+    let (number, rest) = text.split_at(len);
+    Some((number.parse().ok()?, rest))
 }
 
 /// Parses the server-directed wait: `Retry-After-Ms` (float milliseconds), then `Retry-After`
@@ -459,7 +522,7 @@ fn parse_rfc1123(v: &str) -> Option<DateTime<Utc>> {
 ///   before `now` → zero, beyond the limit → `Stop`.
 pub fn parse_retry_after(
     headers: &HeaderMap,
-    now: DateTime<Utc>,
+    now: Timestamp,
     rule: RetryAfterRule,
 ) -> Option<RetryAfter> {
     match rule {
@@ -468,7 +531,7 @@ pub fn parse_retry_after(
     }
 }
 
-fn parse_unbounded(headers: &HeaderMap, now: DateTime<Utc>) -> Option<RetryAfter> {
+fn parse_unbounded(headers: &HeaderMap, now: Timestamp) -> Option<RetryAfter> {
     let ms = header_str(headers, "retry-after-ms");
     if !ms.is_empty()
         && let Ok(v) = go_parse_float(ms)
@@ -484,15 +547,11 @@ fn parse_unbounded(headers: &HeaderMap, now: DateTime<Utc>) -> Option<RetryAfter
     }
     let at = parse_rfc1123(secs)?;
     Some(RetryAfter::Wait(
-        (at - now).to_std().unwrap_or(Duration::ZERO),
+        Duration::try_from(at.duration_since(now)).unwrap_or(Duration::ZERO),
     ))
 }
 
-fn parse_stop_above(
-    headers: &HeaderMap,
-    now: DateTime<Utc>,
-    limit: Duration,
-) -> Option<RetryAfter> {
+fn parse_stop_above(headers: &HeaderMap, now: Timestamp, limit: Duration) -> Option<RetryAfter> {
     let limit = if limit.is_zero() {
         DEFAULT_MAX_RETRY_AFTER
     } else {
@@ -524,7 +583,7 @@ fn parse_stop_above(
             Err(_) => {}
         }
         if date && let Some(at) = parse_rfc1123(v) {
-            let Ok(wait) = (at - now).to_std() else {
+            let Ok(wait) = Duration::try_from(at.duration_since(now)) else {
                 return Some(RetryAfter::Wait(Duration::ZERO));
             };
             if wait > limit {
@@ -539,7 +598,7 @@ fn parse_stop_above(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::TimeZone;
+    use gadk_platform::{time_text, time_unix};
     use http::HeaderValue;
 
     /// Header name/value pairs.
@@ -555,8 +614,8 @@ mod tests {
         h
     }
 
-    fn now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 7, 12, 0, 0).unwrap()
+    fn now() -> Timestamp {
+        time_text::parse("2026-11-07T12:00:00Z").unwrap()
     }
 
     fn wait(d: Duration) -> Option<RetryAfter> {
@@ -1137,5 +1196,68 @@ mod tests {
                 retry_dropped_body: false,
             }
         );
+    }
+
+    /// Dates read as Unix seconds (`null` when refused), recorded from gadk 0.5.x. Do not edit
+    /// the data file.
+    #[test]
+    fn rfc1123_dates_match_the_recording() {
+        let got: serde_json::Value = [
+            "Fri, 02 Jan 2026 03:04:05 GMT",
+            "Mon, 02 Jan 2026 03:04:05 pst",
+            "Fri, 2 Jan 2026 03:04:05 GMT",
+            "Fri,  2 Jan 2026 03:04:05 GMT",
+            "Fri, 02 jan 2026 03:04:05 GMT",
+            "Fri, 02 January 2026 03:04:05 GMT",
+            "Fri, 02 Jan 26 03:04:05 GMT",
+            "Fri, 02 Jan 2026 3:4:5 GMT",
+            "Wed, 31 Dec 1969 23:59:58 GMT",
+            "Thu, 29 Feb 2024 00:00:00 GMT",
+            "Sun, 29 Feb 2026 00:00:00 GMT",
+            "Fri, 02 Jan 2026 24:00:00 GMT",
+            "Fri, 02 Jan 2026 03:04:05 +0000",
+            "Fri, 02 Jan 2026 03:04 GMT",
+            "fri, 02 Jan 2026 03:04:05 GMT",
+            "",
+        ]
+        .into_iter()
+        .map(|text| (text, parse_rfc1123(text).map(time_unix::secs)))
+        .map(|(text, secs)| (text, serde_json::Value::from(secs)))
+        .collect();
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/time/rfc1123.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
+
+    #[test]
+    fn rfc1123_dates_at_the_limits() {
+        let time = |text: &str| Some(time_text::parse_relaxed(text).unwrap());
+        let cases = [
+            // Dates a `Timestamp` cannot hold read as its limits.
+            ("31 Dec 9999 23:59:59", Some(Timestamp::MAX)),
+            ("29 Feb +12024 00:00:00", Some(Timestamp::MAX)),
+            ("31 Dec +262142 23:59:59", Some(Timestamp::MAX)),
+            ("01 Jan -262143 00:00:00", Some(Timestamp::MIN)),
+            // Past the years gadk accepts, or not a real date.
+            ("01 Jan +262143 00:00:00", None),
+            ("31 Dec -262144 23:59:59", None),
+            ("29 Feb +12023 00:00:00", None),
+            ("02 Jan +99999999999999999999 03:04:05", None),
+            // Only a year with a sign has more than four digits.
+            ("02 Jan 12026 03:04:05", None),
+            ("02 Jan +002026 03:04:05", time("2026-01-02T03:04:05Z")),
+            ("02 Jan -0044 03:04:05", time("-0044-01-02T03:04:05Z")),
+            ("02 Jan - 2026 03:04:05", None),
+            // Second 60 reads as 59.
+            ("02 Jan 2026 03:04:60", time("2026-01-02T03:04:59Z")),
+            ("02 Jan 2026 03:04:61", None),
+            // White space is optional before a field and refused after the last one.
+            (" 2Jan2026 3: 4: 5", time("2026-01-02T03:04:05Z")),
+            ("02 Jan 2026 03 :04:05", None),
+            ("02 Jan 2026 03:04:05 ", None),
+        ];
+        for (stamp, want) in cases {
+            assert_eq!(parse_rfc1123(&format!("Fri, {stamp} GMT")), want, "{stamp}");
+        }
     }
 }

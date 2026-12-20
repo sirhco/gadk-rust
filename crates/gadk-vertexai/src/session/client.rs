@@ -19,13 +19,13 @@
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
-use gadk_platform::go_quote;
+use gadk_platform::{go_quote, time_text};
 use gadk_session::{
     CreateRequest, DeleteRequest, Event, GetRequest, KEY_PREFIX_TEMP, ListRequest, SessionError,
     zero_time,
 };
 use http::Method;
+use jiff::Timestamp;
 use regex::Regex;
 use serde_json::{Map, Value};
 
@@ -249,7 +249,7 @@ impl SessionClient {
         &self,
         app_name: &str,
         session_id: &str,
-        after: Option<DateTime<Utc>>,
+        after: Option<Timestamp>,
         num_recent_events: usize,
     ) -> Result<Vec<Event>, SessionError> {
         let parent = self.session_name(app_name, session_id)?;
@@ -257,7 +257,7 @@ impl SessionClient {
         // The filter is added only when `after` is set and not the zero time.
         if let Some(after) = after.filter(|t| *t != zero_time()) {
             // The UTC time as RFC 3339 with seconds and a `+00:00` offset, quoted.
-            let formatted = after.format("%Y-%m-%dT%H:%M:%S+00:00").to_string();
+            let formatted = time_text::format_pattern(after, "%Y-%m-%dT%H:%M:%S+00:00");
             query.push(("filter", format!("timestamp>={}", go_quote(&formatted))));
         }
         let items = self

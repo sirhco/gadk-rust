@@ -25,14 +25,15 @@ gadk-bigquery = { workspace = true }
 gadk-cloudtrace = { workspace = true }
 gadk-eval = { workspace = true }
 gadk-eval-monitor = { workspace = true }
+gadk-platform = { workspace = true }
 gadk-prompts = { workspace = true }
 gadk-prompts-cli = { workspace = true, features = ["firestore"] }
 async-trait = { workspace = true }
 axum = { workspace = true, features = ["form"] }
 bytes = { workspace = true }
-chrono = { workspace = true }
 clap = { workspace = true }
 http = { workspace = true }
+jiff = { workspace = true }
 maud = { workspace = true }
 rand = { workspace = true }
 reqwest = { workspace = true }

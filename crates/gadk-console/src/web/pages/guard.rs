@@ -32,12 +32,12 @@ pub(crate) fn render(name: &str, r: &GuardReport) -> Markup {
             dd {
                 (r.prompt) "/" (r.label) " v" (r.baseline) " → v" (r.rollout) " (" (r.percent) "%)"
             }
-            dt { "Window" } dd class="mono" { (secs(&r.window.from)) " – " (secs(&r.window.to)) }
+            dt { "Window" } dd class="mono" { (secs(r.window.from)) " – " (secs(r.window.to)) }
             @if let Some(stats) = &r.stats {
                 dt { "Stats" } dd { (stats.summary()) }
             }
             dt { "Source" } dd class="mono" { (r.source) }
-            dt { "Generated" } dd class="mono" { (secs(&r.generated_at)) }
+            dt { "Generated" } dd class="mono" { (secs(r.generated_at)) }
             dt { "Report" } dd class="mono" { (name) }
         }
         table {
@@ -99,8 +99,8 @@ fn interval(unit: Unit, i: Option<(f64, f64)>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeDelta;
     use gadk_eval_monitor::{Action, GuardStats};
+    use jiff::SignedDuration;
 
     use super::render;
     use crate::web::testutil::guard;
@@ -204,7 +204,12 @@ mod tests {
         let mut r = guard("g", 1_800_000_000, "support", 50, Action::Abort, true);
         let out = render(NAME, &r).into_string();
         assert!(!out.contains("<dt>Stats</dt>"), "{out}");
-        r.stats = Some(GuardStats::new(true, 0.95, 2, TimeDelta::days(30)));
+        r.stats = Some(GuardStats::new(
+            true,
+            0.95,
+            2,
+            SignedDuration::from_hours(24 * 30),
+        ));
         let out = render(NAME, &r).into_string();
         assert!(
             out.contains(concat!(

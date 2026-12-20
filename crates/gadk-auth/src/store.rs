@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::credential::Credential;
 use crate::error::Error;
@@ -51,7 +51,7 @@ pub trait CredentialStore: Send + Sync {
         &self,
         key: &CredentialKey,
         cred: Arc<dyn Credential>,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     ) -> Result<(), Error>;
     /// Removes the entry for `key`.
     async fn delete(&self, key: &CredentialKey) -> Result<(), Error>;
@@ -77,7 +77,7 @@ pub struct InMemoryCredentialStore {
 struct StoreState {
     entries: HashMap<CredentialKey, CacheEntry>,
     /// When the last sweep ran, on the store's own clock; `None` means a sweep is due.
-    last_sweep: Option<DateTime<Utc>>,
+    last_sweep: Option<Timestamp>,
     /// The sweep interval; only tests set it. `None` and `Some(Duration::ZERO)` both mean
     /// [`SWEEP_INTERVAL`], so it cannot ask for a sweep on every call.
     sweep_every: Option<Duration>,
@@ -85,13 +85,13 @@ struct StoreState {
 
 struct CacheEntry {
     cred: Arc<dyn Credential>,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
 }
 
 impl InMemoryCredentialStore {
-    /// An empty store on the wall clock (`Utc::now`).
+    /// An empty store on the wall clock (`Timestamp::now`).
     pub fn new() -> Self {
-        Self::with_time_provider(Arc::new(Utc::now))
+        Self::with_time_provider(Arc::new(Timestamp::now))
     }
 
     /// The same store reading `clock`: every expiry check and the sweep pacing use it.
@@ -149,7 +149,7 @@ impl CredentialStore for InMemoryCredentialStore {
         &self,
         key: &CredentialKey,
         cred: Arc<dyn Credential>,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     ) -> Result<(), Error> {
         let mut state = self.state.lock();
         let now = self.clock.now();
@@ -174,14 +174,14 @@ impl StoreState {
     /// Drops every expired entry, at most once per sweep interval.
     /// `now` is always the store's own clock. A clock that steps backwards gives a negative gap,
     /// which is under the interval, so no sweep runs until it catches up.
-    fn sweep(&mut self, now: DateTime<Utc>) {
+    fn sweep(&mut self, now: Timestamp) {
         let every = match self.sweep_every {
             Some(every) if !every.is_zero() => every,
             _ => SWEEP_INTERVAL,
         };
         if let Some(last) = self.last_sweep {
-            let every = TimeDelta::from_std(every).unwrap_or(TimeDelta::MAX);
-            if now.signed_duration_since(last) < every {
+            let every = SignedDuration::try_from(every).unwrap_or(SignedDuration::MAX);
+            if now.duration_since(last) < every {
                 return;
             }
         }
@@ -195,13 +195,13 @@ pub(crate) const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Whether an entry is expired: `!(expires_at > now + EXPIRY_SKEW)`. The gcp provider's caching
 /// floor (`cache_until`) is its complement. Exactly [`EXPIRY_SKEW`] left counts as spent. A `now`
-/// so close to the end of `DateTime`'s range that adding the skew overflows leaves nothing later,
+/// so close to [`Timestamp::MAX`] that adding the skew overflows leaves nothing later,
 /// so it is expired.
-pub(crate) fn expired(now: DateTime<Utc>, expires_at: DateTime<Utc>) -> bool {
-    let skew = TimeDelta::from_std(EXPIRY_SKEW).unwrap_or(TimeDelta::MAX);
-    match now.checked_add_signed(skew) {
-        Some(limit) => expires_at <= limit,
-        None => true,
+pub(crate) fn expired(now: Timestamp, expires_at: Timestamp) -> bool {
+    let skew = SignedDuration::try_from(EXPIRY_SKEW).unwrap_or(SignedDuration::MAX);
+    match now.checked_add(skew) {
+        Ok(limit) => expires_at <= limit,
+        Err(_) => true,
     }
 }
 
@@ -221,7 +221,7 @@ impl InMemoryCredentialStore {
     }
 
     /// When the last sweep ran (`None` = never).
-    pub(crate) fn swept(&self) -> Option<DateTime<Utc>> {
+    pub(crate) fn swept(&self) -> Option<Timestamp> {
         self.state.lock().last_sweep
     }
 
@@ -234,7 +234,7 @@ impl InMemoryCredentialStore {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use chrono::TimeZone;
+    use gadk_platform::time_text;
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -242,9 +242,9 @@ mod tests {
 
     /// A clock the test moves by hand.
     fn manual_clock(
-        start: DateTime<Utc>,
+        start: Timestamp,
     ) -> (
-        Arc<parking_lot::Mutex<DateTime<Utc>>>,
+        Arc<parking_lot::Mutex<Timestamp>>,
         Arc<dyn gadk_platform::TimeProvider>,
     ) {
         let now = Arc::new(parking_lot::Mutex::new(start));
@@ -252,8 +252,8 @@ mod tests {
         (now, Arc::new(move || *read.lock()))
     }
 
-    fn t0() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2030, 1, 1, 0, 0, 0).unwrap()
+    fn t0() -> Timestamp {
+        time_text::parse("2030-01-01T00:00:00Z").unwrap()
     }
 
     fn key(user: &str) -> CredentialKey {
@@ -275,7 +275,7 @@ mod tests {
     async fn injected_clock_judges_expiry() {
         let (now, clock) = manual_clock(t0());
         let s = InMemoryCredentialStore::with_time_provider(clock);
-        s.set(&key("u"), bearer(), t0() + TimeDelta::seconds(11))
+        s.set(&key("u"), bearer(), t0() + SignedDuration::from_secs(11))
             .await
             .unwrap();
         assert!(
@@ -283,7 +283,7 @@ mod tests {
             "11s left at t0 = miss, want hit"
         );
 
-        *now.lock() = t0() + TimeDelta::seconds(1);
+        *now.lock() = t0() + SignedDuration::from_secs(1);
         assert!(
             s.get(&key("u")).await.unwrap().is_none(),
             "exactly EXPIRY_SKEW left = hit, want miss"
@@ -300,15 +300,15 @@ mod tests {
         s.set(&key("gone"), bearer(), t0()).await.unwrap();
         assert_eq!(s.swept(), Some(t0()));
 
-        *now.lock() = t0() + TimeDelta::seconds(59);
+        *now.lock() = t0() + SignedDuration::from_secs(59);
         s.get(&key("other")).await.unwrap();
         assert_eq!(s.size(), 1, "a sweep ran inside SWEEP_INTERVAL");
         assert_eq!(s.swept(), Some(t0()));
 
-        *now.lock() = t0() + TimeDelta::seconds(60);
+        *now.lock() = t0() + SignedDuration::from_secs(60);
         s.get(&key("other")).await.unwrap();
         assert_eq!(s.size(), 0, "no sweep at SWEEP_INTERVAL");
-        assert_eq!(s.swept(), Some(t0() + TimeDelta::seconds(60)));
+        assert_eq!(s.swept(), Some(t0() + SignedDuration::from_secs(60)));
     }
 
     /// Go's zero `sweepEvery` is the sentinel for the default, not "always".
@@ -319,7 +319,7 @@ mod tests {
         s.set_sweep_every(Duration::ZERO);
         s.set(&key("gone"), bearer(), t0()).await.unwrap();
 
-        *now.lock() = t0() + TimeDelta::seconds(1);
+        *now.lock() = t0() + SignedDuration::from_secs(1);
         s.delete(&key("other")).await.unwrap();
         assert_eq!(s.size(), 1, "a zero interval swept on the next call");
         assert_eq!(s.swept(), Some(t0()));
@@ -332,17 +332,53 @@ mod tests {
         let s = InMemoryCredentialStore::with_time_provider(clock);
         s.set(&key("gone"), bearer(), t0()).await.unwrap();
 
-        *now.lock() = t0() - TimeDelta::hours(1);
+        *now.lock() = t0() - SignedDuration::from_hours(1);
         s.get(&key("other")).await.unwrap();
         assert_eq!(s.size(), 1);
         assert_eq!(s.swept(), Some(t0()));
     }
 
-    /// `expired` at the very end of `DateTime`'s range does not panic.
+    /// `expired` at both ends of `Timestamp`'s range.
     #[test]
     fn expired_does_not_overflow() {
-        assert!(expired(DateTime::<Utc>::MAX_UTC, DateTime::<Utc>::MAX_UTC));
-        assert!(!expired(DateTime::<Utc>::MIN_UTC, DateTime::<Utc>::MAX_UTC));
+        let before_max = |secs| Timestamp::MAX - SignedDuration::from_secs(secs);
+        assert!(expired(Timestamp::MAX, Timestamp::MAX));
+        assert!(!expired(Timestamp::MIN, Timestamp::MAX));
+        // The last `now` the skew can be added to, and the first it cannot.
+        assert!(!expired(before_max(11), Timestamp::MAX));
+        assert!(expired(before_max(10), Timestamp::MAX));
+        assert!(expired(before_max(9), Timestamp::MAX));
+        assert!(expired(before_max(9), t0()));
+        assert!(expired(t0(), Timestamp::MIN));
+        assert!(expired(Timestamp::MIN, Timestamp::MIN));
+    }
+
+    /// An entry that expires at `Timestamp::MAX` is served and survives sweeps; one at
+    /// `Timestamp::MIN` is not served. A clock that jumps over the whole range sweeps.
+    #[tokio::test]
+    async fn entries_at_the_limits_of_the_range() {
+        let (now, clock) = manual_clock(t0());
+        let s = InMemoryCredentialStore::with_time_provider(clock);
+        s.set(&key("never"), bearer(), Timestamp::MAX)
+            .await
+            .unwrap();
+        s.set(&key("past"), bearer(), Timestamp::MIN).await.unwrap();
+        assert!(s.get(&key("past")).await.unwrap().is_none());
+
+        *now.lock() = t0() + SignedDuration::from_hours(24 * 365_000);
+        assert!(s.get(&key("never")).await.unwrap().is_some());
+        assert_eq!(s.swept(), Some(*now.lock()));
+
+        // Backwards to the start of the range: no sweep.
+        let last = s.swept();
+        *now.lock() = Timestamp::MIN;
+        assert!(s.get(&key("never")).await.unwrap().is_some());
+        assert_eq!(s.swept(), last);
+
+        *now.lock() = Timestamp::MAX;
+        assert!(s.get(&key("never")).await.unwrap().is_none());
+        assert_eq!(s.swept(), Some(Timestamp::MAX));
+        assert_eq!(s.size(), 0);
     }
 
     /// Debug shows the entry count and nothing about keys or credentials.
@@ -358,9 +394,13 @@ mod tests {
             user_id: "user-id-marker".into(),
             key: "slot-marker".into(),
         };
-        s.set(&k, bearer(), Utc::now() + TimeDelta::hours(1))
-            .await
-            .unwrap();
+        s.set(
+            &k,
+            bearer(),
+            Timestamp::now() + SignedDuration::from_hours(1),
+        )
+        .await
+        .unwrap();
         let got = format!("{s:?} {s:#?}");
         assert!(got.contains("entries: 1"), "{got}");
         for secret in [

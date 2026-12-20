@@ -28,10 +28,10 @@
 //! ```
 //! use std::sync::Arc;
 //!
-//! use chrono::{TimeZone, Utc};
 //! use gadk_analytics::testutil::{FakeHttp, reply};
 //! use gadk_analytics::{AnalyticsSource, BigQueryTable};
 //! use gadk_bigquery::{BigQueryClient, NoAuth};
+//! use jiff::Timestamp;
 //!
 //! # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
 //! // One scripted `jobs.query` reply: one score of the trace.
@@ -53,7 +53,7 @@
 //!     BigQueryTable::new("data-proj", "agent_analytics", "agent_events"),
 //!     1_073_741_824,
 //! );
-//! let start = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
+//! let start: Timestamp = "2026-11-20T12:00:00Z".parse().unwrap();
 //! let scores = source
 //!     .trace_scores("0123456789abcdef0123456789abcdef", &[], start)
 //!     .await?;
@@ -63,7 +63,7 @@
 //! # }).unwrap();
 //! ```
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -257,7 +257,8 @@ impl TraceRoot {
 #[non_exhaustive]
 pub struct ScoreRow {
     /// When the score was written.
-    pub timestamp: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub timestamp: Timestamp,
     /// `app` or `console` (empty when the row has none).
     pub source: String,
     /// Who scored (empty when the row has none).
@@ -282,7 +283,7 @@ pub struct ScoreRow {
 impl ScoreRow {
     /// A score row with every field given and no judge model or P(pass).
     pub fn new(
-        timestamp: DateTime<Utc>,
+        timestamp: Timestamp,
         source: String,
         author: String,
         name: String,
@@ -345,7 +346,7 @@ impl AnalyticsSource {
         &self,
         trace_id: &str,
         invocation_ids: &[String],
-        trace_start: DateTime<Utc>,
+        trace_start: Timestamp,
     ) -> Result<TraceScores, SourceError> {
         let sql = trace_scores_sql(&self.table_path()?);
         let params = vec![
@@ -518,8 +519,9 @@ LIMIT @limit"
 mod tests {
     use std::sync::Arc;
 
-    use chrono::{TimeZone, Utc};
     use gadk_bigquery::{BigQueryClient, NoAuth};
+    use gadk_platform::{time_text, time_unix};
+    use jiff::SignedDuration;
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
 
@@ -583,12 +585,12 @@ mod tests {
 
     #[tokio::test]
     async fn trace_scores_read_feedback_rows_of_the_trace_and_its_invocations() {
-        let at = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
+        let at = time_text::parse("2026-11-20T12:00:00Z").unwrap();
         let fake = FakeHttp::new(vec![reply(
             &SCORE_FIELDS,
             vec![
                 vec![
-                    json!(at.timestamp_micros().to_string()),
+                    json!(time_unix::micros(at).to_string()),
                     json!("console"),
                     json!("chris"),
                     json!("quality"),
@@ -597,7 +599,7 @@ mod tests {
                     json!("clear answer"),
                 ],
                 vec![
-                    json!((at.timestamp_micros() - 60_000_000).to_string()),
+                    json!((time_unix::micros(at) - 60_000_000).to_string()),
                     json!("app"),
                     json!("user-1"),
                     json!("thumbs"),
@@ -609,7 +611,7 @@ mod tests {
             false,
         )]);
         let ids = vec!["e-1".to_owned(), "e-2".to_owned()];
-        let start = Utc.with_ymd_and_hms(2026, 11, 20, 11, 0, 0).unwrap();
+        let start = time_text::parse("2026-11-20T11:00:00Z").unwrap();
         let scores = source(&fake)
             .trace_scores(TRACE, &ids, start)
             .await
@@ -630,7 +632,7 @@ mod tests {
                     p_pass: None,
                 },
                 ScoreRow {
-                    timestamp: at - chrono::TimeDelta::seconds(60),
+                    timestamp: at - SignedDuration::from_secs(60),
                     source: "app".into(),
                     author: "user-1".into(),
                     name: "thumbs".into(),
@@ -1027,9 +1029,9 @@ FROM UNNEST(@contents) AS c"
 
     #[tokio::test]
     async fn trace_scores_note_more_than_the_cap() {
-        let at = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
+        let at = time_text::parse("2026-11-20T12:00:00Z").unwrap();
         let row = vec![
-            json!(at.timestamp_micros().to_string()),
+            json!(time_unix::micros(at).to_string()),
             json!("app"),
             json!("u"),
             json!("thumbs"),
@@ -1049,12 +1051,12 @@ FROM UNNEST(@contents) AS c"
 
     #[tokio::test]
     async fn trace_scores_read_the_judge_model() {
-        let at = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
+        let at = time_text::parse("2026-11-20T12:00:00Z").unwrap();
         let fake = FakeHttp::new(vec![reply(
             &MODEL_SCORE_FIELDS,
             vec![
                 vec![
-                    json!(at.timestamp_micros().to_string()),
+                    json!(time_unix::micros(at).to_string()),
                     json!("judge"),
                     json!("m"),
                     json!("m/llm_judge"),
@@ -1064,7 +1066,7 @@ FROM UNNEST(@contents) AS c"
                     json!("gemini-3.8-flash@global"),
                 ],
                 vec![
-                    json!((at.timestamp_micros() - 60_000_000).to_string()),
+                    json!((time_unix::micros(at) - 60_000_000).to_string()),
                     json!("console"),
                     json!("chris"),
                     json!("quality"),
@@ -1096,7 +1098,7 @@ FROM UNNEST(@contents) AS c"
 
     #[test]
     fn a_new_score_row_has_no_judge_model() {
-        let at = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
+        let at = time_text::parse("2026-11-20T12:00:00Z").unwrap();
         let row = ScoreRow::new(
             at,
             "judge".into(),
@@ -1117,10 +1119,10 @@ FROM UNNEST(@contents) AS c"
 
     #[tokio::test]
     async fn trace_scores_read_p_pass_as_a_finite_number() {
-        let at = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
+        let at = time_text::parse("2026-11-20T12:00:00Z").unwrap();
         let cells = |p_pass: Value| {
             vec![
-                json!(at.timestamp_micros().to_string()),
+                json!(time_unix::micros(at).to_string()),
                 json!("judge"),
                 json!("m"),
                 json!("m/llm_judge"),
@@ -1160,7 +1162,7 @@ FROM UNNEST(@contents) AS c"
 
     #[test]
     fn score_row_with_p_pass_drops_non_finite_values() {
-        let at = Utc.timestamp_opt(1_800_000_000, 0).unwrap();
+        let at = time_unix::from_unix(1_800_000_000, 0).unwrap();
         let row = ScoreRow::new(
             at,
             "judge".into(),

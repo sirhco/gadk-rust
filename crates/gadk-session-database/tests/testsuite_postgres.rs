@@ -22,9 +22,11 @@ mod common;
 
 use std::sync::Arc;
 
-use chrono::Utc;
+use gadk_platform::{Platform, time_text};
 use gadk_session::testsuite::{SuiteOptions, run};
-use gadk_session::{CreateRequest, DeleteRequest, Event, SessionService};
+use gadk_session::{CreateRequest, DeleteRequest, Event, GetRequest, Session, SessionService};
+use gadk_session_database::DatabaseSessionService;
+use jiff::{SignedDuration, Timestamp};
 
 fn url() -> Option<String> {
     let url = std::env::var("GADK_TEST_POSTGRES_URL")
@@ -81,7 +83,7 @@ async fn delete_cascades_events() {
     let mut ev = Event {
         id: "e1".into(),
         author: "user".into(),
-        timestamp: Utc::now(),
+        timestamp: Timestamp::now(),
         ..Default::default()
     };
     svc.append_event(s.as_ref(), &mut ev).await.unwrap();
@@ -138,7 +140,7 @@ async fn append_event_locks_app_then_user_rows() {
     let mut ev = Event {
         id: "e1".into(),
         author: "user".into(),
-        timestamp: Utc::now(),
+        timestamp: Timestamp::now(),
         actions: gadk_session::EventActions {
             state_delta: delta.as_object().cloned(),
             ..Default::default()
@@ -156,5 +158,124 @@ async fn append_event_locks_app_then_user_rows() {
             "insert user_states on conflict do nothing",
             "select user_states for update",
         ]
+    );
+}
+
+/// The session `id` of app `app` and user `u`, with its events at or after `after`.
+async fn read(
+    svc: &DatabaseSessionService,
+    id: &str,
+    after: Option<Timestamp>,
+) -> Arc<dyn Session> {
+    svc.get(GetRequest {
+        app_name: "app".into(),
+        user_id: "u".into(),
+        session_id: id.into(),
+        after,
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+}
+
+/// Times read from rows inserted with SQL literals, as 0.5.x and other writers leave them.
+#[tokio::test]
+async fn reads_stored_times_as_the_same_instants() {
+    let Some(url) = url() else { return };
+    let (svc, schema) = common::pg_service(&url).await;
+    let mut got = Vec::new();
+    for (id, literal) in [
+        ("micros", "'2026-01-02 03:04:05.123456+00'"),
+        ("offset", "'2026-01-02 03:04:05.123456-06'"),
+        ("before-1970", "'1969-12-31 23:59:58.999999+00'"),
+        ("null", "NULL"),
+        ("late", "'9999-12-31 23:59:59+00'"),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO sessions (app_name, user_id, id, state, create_time, update_time) VALUES ('app', 'u', '{id}', '{{}}', {literal}::timestamptz, {literal}::timestamptz)"
+        )))
+        .execute(svc.pg_pool().unwrap())
+        .await
+        .unwrap();
+        got.push(read(&svc, id, None).await.last_update_time());
+    }
+    common::drop_pg_schema(&url, &schema).await;
+    let want = [
+        time_text::parse("2026-01-02T03:04:05.123456Z").unwrap(),
+        time_text::parse("2026-01-02T09:04:05.123456Z").unwrap(),
+        time_text::parse("1969-12-31T23:59:58.999999Z").unwrap(),
+        gadk_session::zero_time(),
+        Timestamp::MAX,
+    ];
+    assert_eq!(got, want);
+}
+
+/// The stored column values, the `after` filter and the stale-session check at PostgreSQL's
+/// microsecond precision.
+#[tokio::test]
+async fn times_are_stored_and_compared_at_microsecond_precision() {
+    let Some(url) = url() else { return };
+    let (svc, schema) = common::pg_service(&url).await;
+    let created = time_text::parse("2026-01-02T03:04:05.123456789Z").unwrap();
+    let svc = svc.with_platform(Platform::default().with_time(move || created));
+    let s = svc
+        .create(CreateRequest {
+            app_name: "app".into(),
+            user_id: "u".into(),
+            session_id: Some("s".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let first_read = read(&svc, "s", None).await;
+    let at = time_text::parse("2026-01-02T03:04:06.000001Z").unwrap();
+    // The caller's session still has the nanoseconds that the row lost, and is not stale.
+    for (id, time) in [("e1", at), ("e2", at + SignedDuration::from_micros(1))] {
+        let mut ev = Event {
+            id: id.into(),
+            timestamp: time + SignedDuration::from_nanos(999),
+            ..Default::default()
+        };
+        svc.append_event(s.as_ref(), &mut ev).await.unwrap();
+    }
+    let stale = svc
+        .append_event(first_read.as_ref(), &mut Event::default())
+        .await
+        .unwrap_err();
+    let mut after = Vec::new();
+    for micros in [0, 1, 2] {
+        let from = at + SignedDuration::from_micros(micros);
+        let ids: Vec<String> = read(&svc, "s", Some(from))
+            .await
+            .events()
+            .into_iter()
+            .map(|e| e.id)
+            .collect();
+        after.push(ids.join(","));
+    }
+    let columns: (String, String, String) = sqlx::query_as(
+        "SELECT (create_time AT TIME ZONE 'UTC')::text, (update_time AT TIME ZONE 'UTC')::text, pg_typeof(update_time)::text FROM sessions",
+    )
+    .fetch_one(svc.pg_pool().unwrap())
+    .await
+    .unwrap();
+    common::drop_pg_schema(&url, &schema).await;
+
+    assert_eq!(
+        first_read.last_update_time(),
+        time_text::parse("2026-01-02T03:04:05.123456Z").unwrap()
+    );
+    assert_eq!(after, ["e1,e2", "e2", ""], "events at or after a time");
+    assert_eq!(
+        columns,
+        (
+            "2026-01-02 03:04:05.123456".to_string(),
+            "2026-01-02 03:04:06.000002".to_string(),
+            "timestamp with time zone".to_string()
+        )
+    );
+    assert_eq!(
+        stale.to_string(),
+        "stale session error: last update time from request (2026-01-02T03:04:05.123456Z) is older than in database (2026-01-02T03:04:06.000002Z)"
     );
 }

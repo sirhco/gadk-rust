@@ -16,11 +16,12 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, TimeDelta, Utc};
 use gadk_analytics::cost::{CostSum, Usage};
 use gadk_analytics::usage::{
     BREAKDOWN_CAP, Breakdown, ModelCalls, TopTrace, Trend, TrendCell, UsageRange,
 };
+use gadk_platform::time_text;
+use jiff::{SignedDuration, Timestamp};
 use maud::{Markup, html};
 
 use super::cost::{NO_PRICES, PARTIAL_NOTE, token_cells};
@@ -155,13 +156,25 @@ fn total(cells: &[TrendCell], count: usize, prices: Option<&PriceTable>) -> Vec<
     out
 }
 
+/// The start of the bucket with index `bucket` when buckets are `bucket_seconds` wide and the
+/// first starts at `start`, capped at the latest [`Timestamp`].
+pub(crate) fn bucket_time(start: Timestamp, bucket: usize, bucket_seconds: i64) -> Timestamp {
+    let offset = i64::try_from(bucket)
+        .unwrap_or(i64::MAX)
+        .saturating_mul(bucket_seconds);
+    // The error is for calendar spans only.
+    start
+        .saturating_add(SignedDuration::from_secs(offset))
+        .unwrap_or(Timestamp::MAX)
+}
+
 /// The `Over time` chart of `values` (one per `bucket_seconds`-wide bucket from `start`, at
 /// least two): a 600×120 line scaled to the largest value, labeled with the largest and the
 /// latest value and the first and last buckets' start times (UTC).
 fn chart(
     values: &[f64],
     bucket_label: &str,
-    start: DateTime<Utc>,
+    start: Timestamp,
     bucket_seconds: i64,
     cost: bool,
 ) -> Markup {
@@ -194,7 +207,7 @@ fn chart(
     } else {
         "%H:%M"
     };
-    let last = start + TimeDelta::seconds(bucket_seconds * (n as i64 - 1));
+    let last = bucket_time(start, n.saturating_sub(1), bucket_seconds);
     let label = format!(
         "{} per {bucket_label}",
         if cost { "cost" } else { "tokens" }
@@ -204,8 +217,8 @@ fn chart(
             polyline points=(points(&xy)) fill="none" {}
             text x="8" y="12" text-anchor="start" { "max " (value(max)) }
             text x="592" y="12" text-anchor="end" { "latest " (value(latest)) }
-            text x="8" y="116" text-anchor="start" { (start.format(format)) }
-            text x="592" y="116" text-anchor="end" { (last.format(format)) }
+            text x="8" y="116" text-anchor="start" { (time_text::format_pattern(start, format)) }
+            text x="592" y="116" text-anchor="end" { (time_text::format_pattern(last, format)) }
         }
     }
 }
@@ -289,7 +302,7 @@ pub(crate) fn render(
     top: &[TopTrace],
     trend: &Trend,
     prices: Option<&PriceTable>,
-    start: DateTime<Utc>,
+    start: Timestamp,
 ) -> Markup {
     let Grouped {
         all,
@@ -404,7 +417,7 @@ pub(crate) fn render(
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone, Utc};
+    use gadk_platform::time_unix;
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -493,7 +506,7 @@ mod tests {
 
     #[test]
     fn chart_draws_tokens_per_hour() {
-        let start = Utc.with_ymd_and_hms(2026, 11, 15, 12, 0, 0).unwrap();
+        let start = time_text::parse("2026-11-15T12:00:00Z").unwrap();
         assert_eq!(
             chart(&[0.0, 2000.0, 1000.0], "hour", start, 3600, false).into_string(),
             r#"<svg class="usage-chart" viewBox="0 0 600 120" role="img" aria-label="tokens per hour"><polyline points="8.0,100.0 300.0,10.0 592.0,55.0" fill="none"></polyline><text x="8" y="12" text-anchor="start">max 2,000</text><text x="592" y="12" text-anchor="end">latest 1,000</text><text x="8" y="116" text-anchor="start">12:00</text><text x="592" y="116" text-anchor="end">14:00</text></svg>"#
@@ -502,7 +515,7 @@ mod tests {
 
     #[test]
     fn chart_draws_cost_per_day_with_dates() {
-        let start = Utc.with_ymd_and_hms(2026, 10, 17, 12, 0, 0).unwrap();
+        let start = time_text::parse("2026-10-17T12:00:00Z").unwrap();
         assert_eq!(
             chart(&[0.5, 0.25], "day", start, 86400, true).into_string(),
             r#"<svg class="usage-chart" viewBox="0 0 600 120" role="img" aria-label="cost per day"><polyline points="8.0,10.0 592.0,55.0" fill="none"></polyline><text x="8" y="12" text-anchor="start">max $0.500000</text><text x="592" y="12" text-anchor="end">latest $0.250000</text><text x="8" y="116" text-anchor="start">10-17</text><text x="592" y="116" text-anchor="end">10-18</text></svg>"#
@@ -511,7 +524,7 @@ mod tests {
 
     #[test]
     fn chart_of_zeros_lies_on_the_baseline() {
-        let start = Utc.with_ymd_and_hms(2026, 11, 16, 11, 0, 0).unwrap();
+        let start = time_text::parse("2026-11-16T11:00:00Z").unwrap();
         assert_eq!(
             chart(&[0.0, 0.0, 0.0], "5 minutes", start, 300, false).into_string(),
             r#"<svg class="usage-chart" viewBox="0 0 600 120" role="img" aria-label="tokens per 5 minutes"><polyline points="8.0,100.0 300.0,100.0 592.0,100.0" fill="none"></polyline><text x="8" y="12" text-anchor="start">max 0</text><text x="592" y="12" text-anchor="end">latest 0</text><text x="8" y="116" text-anchor="start">11:00</text><text x="592" y="116" text-anchor="end">11:10</text></svg>"#
@@ -534,5 +547,41 @@ mod tests {
             spark(&[0.0, 0.0, 0.0]).into_string(),
             r#"<svg class="trend" viewBox="0 0 120 32" width="120" height="32" role="img" aria-label="usage trend"><polyline points="4.0,30.0 60.0,30.0 116.0,30.0" fill="none"></polyline><circle cx="116.0" cy="30.0" r="2"></circle></svg>"#
         );
+    }
+
+    #[test]
+    fn a_bucket_time_is_capped_at_the_latest_time() {
+        let start = time_unix::from_unix(1_700_000_000, 0).unwrap();
+        assert_eq!(
+            bucket_time(start, 2, 300),
+            start + SignedDuration::from_secs(600)
+        );
+        assert_eq!(bucket_time(Timestamp::MAX, 1, 300), Timestamp::MAX);
+        assert_eq!(bucket_time(start, usize::MAX, i64::MAX), Timestamp::MAX);
+    }
+
+    /// Axis labels, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn axis_labels_match_the_recording() {
+        let axis = |secs, nanos, bucket_seconds| {
+            let start = time_unix::from_unix(secs, nanos).unwrap();
+            let svg = chart(&[1.0, 2.0, 3.0], "bucket", start, bucket_seconds, false).into_string();
+            let labels: Vec<String> = svg
+                .split("y=\"116\"")
+                .skip(1)
+                .map(|text| text.split(['<', '>']).nth(1).unwrap().to_owned())
+                .collect();
+            labels
+        };
+
+        let got = serde_json::json!({
+            "hours": axis(1_767_323_045, 123_456_789, 3_600),
+            "quarter days": axis(1_767_323_045, 123_456_789, 21_600),
+            "days": axis(1_767_323_045, 0, 86_400),
+            "hours before 1970": axis(-7_202, 999_999_500, 3_600),
+        });
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../../testdata/time/usage_axis.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

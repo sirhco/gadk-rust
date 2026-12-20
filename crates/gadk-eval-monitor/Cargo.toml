@@ -31,11 +31,11 @@ gadk-prompts = { workspace = true }
 gadk-prompts-cli = { workspace = true }
 async-trait = { workspace = true }
 bytes = { workspace = true }
-chrono = { workspace = true }
 clap = { workspace = true }
 futures = { workspace = true }
 google-cloud-auth = { workspace = true }
 http = { workspace = true }
+jiff = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }

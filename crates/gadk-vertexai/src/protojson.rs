@@ -20,7 +20,8 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use base64::engine::{DecodePaddingMode, general_purpose};
-use chrono::{DateTime, TimeDelta, Utc};
+use gadk_platform::{time_text, time_unix};
+use jiff::{SignedDuration, Timestamp};
 use serde_json::Value;
 
 /// Query-component escaping (shared with the other gadk crates).
@@ -37,18 +38,8 @@ const MAX_DURATION_SECONDS: i64 = 315_576_000_000;
 /// protojson `google.protobuf.Timestamp` encoding: RFC 3339 in UTC with `Z`, and 0, 3, 6 or 9
 /// fraction digits (`…:05Z`, `….120Z`, `….123456Z`, `….123456789Z`). protojson refuses a time
 /// outside years 1–9999; gadk's times are inside it, so this formats whatever it is given.
-pub(crate) fn format_timestamp(t: &DateTime<Utc>) -> String {
-    let base = t.format("%Y-%m-%dT%H:%M:%S");
-    let nanos = t.timestamp_subsec_nanos() % 1_000_000_000;
-    if nanos == 0 {
-        format!("{base}Z")
-    } else if nanos.is_multiple_of(1_000_000) {
-        format!("{base}.{:03}Z", nanos / 1_000_000)
-    } else if nanos.is_multiple_of(1_000) {
-        format!("{base}.{:06}Z", nanos / 1_000)
-    } else {
-        format!("{base}.{nanos:09}Z")
-    }
+pub(crate) fn format_timestamp(t: Timestamp) -> String {
+    time_text::format(t)
 }
 
 /// protojson `google.protobuf.Timestamp` decoding: an RFC 3339 time with nanoseconds (any
@@ -59,11 +50,11 @@ pub(crate) fn format_timestamp(t: &DateTime<Utc>) -> String {
 ///
 /// protojson's text, `invalid google.protobuf.Timestamp value "{s}"` or
 /// `google.protobuf.Timestamp value out of range: "{s}"`.
-pub(crate) fn parse_timestamp(s: &str) -> Result<DateTime<Utc>, String> {
+pub(crate) fn parse_timestamp(s: &str) -> Result<Timestamp, String> {
     let quoted = serde_json::to_string(s).unwrap_or_default();
     let invalid = || format!("invalid google.protobuf.Timestamp value {quoted}");
-    let t = gadk_platform::go_parse_rfc3339(s).ok_or_else(invalid)?;
-    let secs = t.timestamp();
+    // The range check needs the seconds as written: a `Timestamp` is capped at its maximum.
+    let (secs, nanos) = gadk_platform::go_parse_rfc3339_unix(s).ok_or_else(invalid)?;
     if !(MIN_TIMESTAMP_SECONDS..=MAX_TIMESTAMP_SECONDS).contains(&secs) {
         return Err(format!(
             "google.protobuf.Timestamp value out of range: {quoted}"
@@ -76,7 +67,7 @@ pub(crate) fn parse_timestamp(s: &str) -> Result<DateTime<Utc>, String> {
     {
         return Err(invalid());
     }
-    Ok(t)
+    time_unix::from_unix(secs, nanos).ok_or_else(invalid)
 }
 
 /// protojson `google.protobuf.Duration` decoding, saturating at the range of a signed 64-bit
@@ -89,7 +80,7 @@ pub(crate) fn parse_timestamp(s: &str) -> Result<DateTime<Utc>, String> {
 /// protojson's texts without its `proto: (line:col): ` prefix (as [`parse_timestamp`]):
 /// `unexpected token {raw}` for a non-string, `invalid google.protobuf.Duration value "{s}"`,
 /// or `google.protobuf.Duration value out of range: "{s}"` beyond ±315 576 000 000 s.
-pub(crate) fn parse_duration(v: &Value) -> Result<TimeDelta, String> {
+pub(crate) fn parse_duration(v: &Value) -> Result<SignedDuration, String> {
     let Value::String(s) = v else {
         return Err(format!(
             "unexpected token {}",
@@ -109,7 +100,7 @@ pub(crate) fn parse_duration(v: &Value) -> Result<TimeDelta, String> {
         .checked_mul(1_000_000_000)
         .and_then(|d| d.checked_add(nanos))
         .unwrap_or(if secs < 0 { i64::MIN } else { i64::MAX });
-    Ok(TimeDelta::nanoseconds(nanos_total))
+    Ok(SignedDuration::from_nanos(nanos_total))
 }
 
 /// protojson `parseDuration`: the seconds and (same-signed) nanoseconds of a Duration text.
@@ -402,15 +393,14 @@ fn go_int_text(s: &str) -> Option<i64> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use chrono::TimeZone;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
     use super::*;
 
-    fn at(nanos: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2025, 1, 2, 3, 4, 5).unwrap()
-            + chrono::TimeDelta::nanoseconds(i64::from(nanos))
+    fn at(nanos: u32) -> Timestamp {
+        time_text::parse("2025-01-02T03:04:05Z").unwrap()
+            + SignedDuration::from_nanos(i64::from(nanos))
     }
 
     /// Expected values are Go's `protojson.Marshal(timestamppb.New(t))` (protobuf v1.36.12).
@@ -426,11 +416,11 @@ mod tests {
             (123_456_789, "2025-01-02T03:04:05.123456789Z"),
             (1, "2025-01-02T03:04:05.000000001Z"),
         ] {
-            assert_eq!(format_timestamp(&at(nanos)), want, "nanos={nanos}");
+            assert_eq!(format_timestamp(at(nanos)), want, "nanos={nanos}");
         }
         // Go's zero time (gadk's default event timestamp).
         assert_eq!(
-            format_timestamp(&gadk_session::zero_time()),
+            format_timestamp(gadk_session::zero_time()),
             "0001-01-01T00:00:00Z"
         );
     }
@@ -485,7 +475,7 @@ mod tests {
         ];
         for (input, want) in cases {
             let got = parse_timestamp(input).ok();
-            let want = want.map(|w| DateTime::parse_from_rfc3339(w).unwrap().with_timezone(&Utc));
+            let want = want.map(|w| time_text::parse(w).unwrap());
             assert_eq!(got, want, "parse_timestamp({input:?})");
         }
         assert_eq!(
@@ -499,7 +489,7 @@ mod tests {
         // Round trip.
         for nanos in [0, 120_000_000, 123_456_000, 123_456_789] {
             assert_eq!(
-                parse_timestamp(&format_timestamp(&at(nanos))).unwrap(),
+                parse_timestamp(&format_timestamp(at(nanos))).unwrap(),
                 at(nanos)
             );
         }
@@ -534,20 +524,23 @@ mod tests {
     #[test]
     fn parse_duration_matches_protojson() {
         let ok = |s: &str| parse_duration(&json!(s)).unwrap();
-        assert_eq!(ok("5s"), TimeDelta::seconds(5));
-        assert_eq!(ok("0s"), TimeDelta::zero());
-        assert_eq!(ok("1.5s"), TimeDelta::milliseconds(1500));
-        assert_eq!(ok("1.s"), TimeDelta::seconds(1));
-        assert_eq!(ok(".1s"), TimeDelta::milliseconds(100));
-        assert_eq!(ok("+1s"), TimeDelta::seconds(1));
-        assert_eq!(ok("-1s"), TimeDelta::seconds(-1));
-        assert_eq!(ok("-.1s"), TimeDelta::milliseconds(-100));
-        assert_eq!(ok("0.000000001s"), TimeDelta::nanoseconds(1));
-        assert_eq!(ok("-1.000000001s"), TimeDelta::nanoseconds(-1_000_000_001));
-        assert_eq!(ok(".s"), TimeDelta::zero());
+        assert_eq!(ok("5s"), SignedDuration::from_secs(5));
+        assert_eq!(ok("0s"), SignedDuration::ZERO);
+        assert_eq!(ok("1.5s"), SignedDuration::from_millis(1500));
+        assert_eq!(ok("1.s"), SignedDuration::from_secs(1));
+        assert_eq!(ok(".1s"), SignedDuration::from_millis(100));
+        assert_eq!(ok("+1s"), SignedDuration::from_secs(1));
+        assert_eq!(ok("-1s"), SignedDuration::from_secs(-1));
+        assert_eq!(ok("-.1s"), SignedDuration::from_millis(-100));
+        assert_eq!(ok("0.000000001s"), SignedDuration::from_nanos(1));
+        assert_eq!(
+            ok("-1.000000001s"),
+            SignedDuration::from_nanos(-1_000_000_001)
+        );
+        assert_eq!(ok(".s"), SignedDuration::ZERO);
         // In protojson's range but beyond time.Duration's: AsDuration saturates.
-        assert_eq!(ok("315576000000s"), TimeDelta::nanoseconds(i64::MAX));
-        assert_eq!(ok("-315576000000s"), TimeDelta::nanoseconds(i64::MIN));
+        assert_eq!(ok("315576000000s"), SignedDuration::from_nanos(i64::MAX));
+        assert_eq!(ok("-315576000000s"), SignedDuration::from_nanos(i64::MIN));
         for bad in [
             "",
             "s",
@@ -730,5 +723,45 @@ mod tests {
         ] {
             assert_eq!(int64_value(&v), want, "{v}");
         }
+    }
+
+    /// Timestamps written, and read as Unix nanoseconds or the error text, recorded from gadk
+    /// 0.5.x. Do not edit the data file.
+    #[test]
+    fn timestamps_match_the_recording() {
+        let written = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 123_456_000),
+            (1_767_323_045, 120_000_000),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| format_timestamp(time_unix::from_unix(secs, nanos).unwrap()));
+        let read: Value = [
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05,5+02:30",
+            "1969-12-31T23:59:58.9999995Z",
+            "2026-01-02T03:04:05.1234567891Z",
+            "2026-01-02T03:04:05",
+            "x",
+            "",
+        ]
+        .into_iter()
+        .map(|text| match parse_timestamp(text) {
+            Ok(t) => (text, json!(i64::try_from(t.as_nanosecond()).ok())),
+            Err(e) => (text, e.into()),
+        })
+        .collect();
+        // Outside years 1 to 9999: the year-0 end only, as a later instant than 9999 is not
+        // recorded.
+        let out_of_range = ["0000-12-31T23:59:59Z", "0001-01-01T00:00:00+01:00"]
+            .map(|text| parse_timestamp(text).unwrap_err());
+
+        let got = json!({ "written": written, "read": read, "out_of_range": out_of_range });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/protojson.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

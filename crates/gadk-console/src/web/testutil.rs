@@ -20,7 +20,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
-use chrono::{DateTime, TimeZone, Utc};
 use gadk_eval::{
     CaseRun, EvalReport, MeasuredReport, Outcome, RunMetrics, RunTranscript, ScoreResult,
     TokenCounts, TurnRecord, Variant, VariantReport,
@@ -30,9 +29,11 @@ use gadk_eval_monitor::{
     MonitorReport, MonitoredRun, ProductionRun, ReportStore, ScoreFilter, TraceInvocation,
     TranscriptQuery, Window,
 };
+use gadk_platform::{time_text, time_unix};
 use gadk_prompts::PromptStore;
 use http::header::{CONTENT_TYPE, HOST, ORIGIN};
 use http::{HeaderMap, Request, StatusCode};
+use jiff::Timestamp;
 use tower::ServiceExt;
 
 use super::{AppState, router};
@@ -60,8 +61,8 @@ pub(crate) const CSRF: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 pub(crate) const AUTHOR: &str = "tester";
 
 /// 2026-11-16T12:00:00Z.
-pub(crate) fn fixed_now() -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(2026, 11, 16, 12, 0, 0).unwrap()
+pub(crate) fn fixed_now() -> Timestamp {
+    time_text::parse("2026-11-16T12:00:00Z").unwrap()
 }
 
 /// Scripted TraceSource: returns clones of the stored results and counts calls.
@@ -105,7 +106,7 @@ pub(crate) struct FakeExport {
     pub contexts: HashMap<String, ExportContext>,
     pub fail: Option<String>,
     pub calls: AtomicUsize,
-    pub froms: Mutex<Vec<DateTime<Utc>>>,
+    pub froms: Mutex<Vec<Timestamp>>,
 }
 
 impl FakeExport {
@@ -131,7 +132,7 @@ impl ExportSource for FakeExport {
     async fn runs(
         &self,
         ids: &[String],
-        from: DateTime<Utc>,
+        from: Timestamp,
     ) -> Result<Vec<ProductionRun>, MonitorError> {
         self.froms.lock().unwrap().push(from);
         self.call()?;
@@ -154,7 +155,7 @@ impl ExportSource for FakeExport {
     async fn contexts(
         &self,
         _ids: &[String],
-        _from: DateTime<Utc>,
+        _from: Timestamp,
     ) -> Result<HashMap<String, ExportContext>, MonitorError> {
         self.call()?;
         Ok(self.contexts.clone())
@@ -164,7 +165,7 @@ impl ExportSource for FakeExport {
         &self,
         _filters: &[ScoreFilter],
         _q: &TranscriptQuery,
-    ) -> Result<Vec<(String, DateTime<Utc>)>, MonitorError> {
+    ) -> Result<Vec<(String, Timestamp)>, MonitorError> {
         self.call()?;
         Ok(Vec::new())
     }
@@ -237,8 +238,8 @@ pub(crate) fn test_rubrics() -> Arc<Rubrics> {
 }
 
 /// `secs` after the Unix epoch (`1_800_000_000` is 2027-01-15T08:00:00Z).
-pub(crate) fn at(secs: i64) -> DateTime<Utc> {
-    DateTime::from_timestamp(secs, 0).unwrap()
+pub(crate) fn at(secs: i64) -> Timestamp {
+    time_unix::from_unix(secs, 0).unwrap()
 }
 
 /// A report of `spec` generated at `at(secs)` over the hour before it, from source
@@ -407,8 +408,8 @@ pub(crate) fn guard(
     };
     let json = serde_json::json!({
         "spec": spec,
-        "generated_at": at(secs),
-        "window": { "from": at(secs - 3_600), "to": at(secs) },
+        "generated_at": time_text::format(at(secs)),
+        "window": Window { from: at(secs - 3_600), to: at(secs) },
         "source": "bigquery:p.d.t",
         "prompt": prompt,
         "label": "production",

@@ -1,0 +1,44 @@
+{
+  "read": {
+    "": "transcript source: invalid TIMESTAMP \"\" in `at`",
+    "-1.0000005": -1000001000,
+    "-1000001": -1000001000,
+    "-9223372036854775808": "transcript source: invalid TIMESTAMP \"-9223372036854775808\" in `at`",
+    "1.767323045123456E9": 1767323045123456000,
+    "1767323045000000": 1767323045000000000,
+    "1767323045123456": 1767323045123456000,
+    "1e300": "transcript source: invalid TIMESTAMP \"1e300\" in `at`",
+    "9223372036854775807": "transcript source: invalid TIMESTAMP \"9223372036854775807\" in `at`",
+    "NaN": 0,
+    "x": "transcript source: invalid TIMESTAMP \"x\" in `at`"
+  },
+  "written": [
+    {
+      "name": "from",
+      "parameterType": {
+        "type": "TIMESTAMP"
+      },
+      "parameterValue": {
+        "value": "2026-01-02 03:04:05.123456+00:00"
+      }
+    },
+    {
+      "name": "from",
+      "parameterType": {
+        "type": "TIMESTAMP"
+      },
+      "parameterValue": {
+        "value": "2026-01-02 03:04:05.000000+00:00"
+      }
+    },
+    {
+      "name": "from",
+      "parameterType": {
+        "type": "TIMESTAMP"
+      },
+      "parameterValue": {
+        "value": "1969-12-31 23:59:58.999999+00:00"
+      }
+    }
+  ]
+}

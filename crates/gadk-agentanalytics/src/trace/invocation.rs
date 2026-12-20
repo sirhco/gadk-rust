@@ -37,11 +37,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use chrono::{DateTime, Utc};
 use gadk_agent::fiber::SCHEDULER_CREATOR;
 use gadk_agent::{ActivationId, Agent, ParentMap};
 use gadk_engine::llm::llm_agent_config;
 use gadk_engine::telemetry::d6::SpanIds;
+use jiff::Timestamp;
 use parking_lot::{Mutex, MutexGuard, RwLock};
 
 use super::manager::EvictedTrace;
@@ -161,7 +161,7 @@ impl InvocationTrace {
     pub(crate) fn new_with_span(
         sc: Option<SpanIds>,
         trace_id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> InvocationTrace {
         let mut root = SpanRecord {
             span_id: new_span_id(),
@@ -600,12 +600,7 @@ impl InvocationState {
     }
 
     /// A new, untracked span of `kind` under `parent`.
-    pub(crate) fn new_child(
-        &self,
-        parent: &SpanRef,
-        kind: SpanKind,
-        now: DateTime<Utc>,
-    ) -> SpanRef {
+    pub(crate) fn new_child(&self, parent: &SpanRef, kind: SpanKind, now: Timestamp) -> SpanRef {
         let (parent_span_id, stop_point) = {
             let p = parent.lock();
             (p.span_id.clone(), p.kind == SpanKind::Invocation)
@@ -624,7 +619,7 @@ impl InvocationState {
     /// Moves `last_activity` of `rec` and the agent activations above it (up to the first
     /// non-agent span) forward to `now`. Locks each record itself: call it with no guard of the
     /// chain alive.
-    pub(crate) fn touch_agent_activity_locked(&self, rec: &SpanRef, now: DateTime<Utc>) {
+    pub(crate) fn touch_agent_activity_locked(&self, rec: &SpanRef, now: Timestamp) {
         let mut cur = Some(rec.clone());
         while let Some(r) = cur {
             let mut g = r.lock();
@@ -1012,25 +1007,26 @@ fn first_non_empty<'a>(values: &[&'a str]) -> &'a str {
     values.iter().copied().find(|v| !v.is_empty()).unwrap_or("")
 }
 
-/// `t` in Unix nanoseconds (saturating outside chrono's nanosecond range).
-pub(crate) fn unix_nanos(t: DateTime<Utc>) -> i64 {
-    t.timestamp_nanos_opt().unwrap_or(i64::MAX)
+/// `t` in Unix nanoseconds (`i64::MAX` when they do not fit an `i64`, also for an early `t`).
+pub(crate) fn unix_nanos(t: Timestamp) -> i64 {
+    i64::try_from(t.as_nanosecond()).unwrap_or(i64::MAX)
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-    use chrono::TimeZone;
     use gadk_agent::Mode;
+    use gadk_platform::{time_text, time_unix};
+    use jiff::SignedDuration;
 
     use super::super::testkit::{adk_ctx, custom, ident, llm, parallel, sequential};
     use super::*;
     use crate::context::ContextError;
     use crate::error::Error;
 
-    fn t0() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()
+    fn t0() -> Timestamp {
+        time_text::parse("2026-01-01T00:00:00Z").unwrap()
     }
 
     /// Pushes an agent span `name` on `branch` / `path` under `parent` (the invocation span
@@ -1248,7 +1244,7 @@ mod tests {
         let mut st = inv.mu.lock();
         let r = push(&mut st, None, "r", "", "", &[], false);
         let a = push(&mut st, Some(&r), "a", "", "", &[], false);
-        let later = t0() + chrono::Duration::seconds(5);
+        let later = t0() + SignedDuration::from_secs(5);
         st.touch_agent_activity_locked(&a, later);
         assert_eq!(a.lock().last_activity, later);
         assert_eq!(r.lock().last_activity, later);
@@ -1256,7 +1252,7 @@ mod tests {
         assert_eq!(a.lock().last_activity, later);
         assert_eq!(
             st.agent_stack[0].lock().last_activity,
-            DateTime::<Utc>::default()
+            Timestamp::UNIX_EPOCH
         );
     }
 
@@ -1444,5 +1440,22 @@ mod tests {
         let mut st = inv.mu.lock();
         inv.note_root_agent_locked(&mut st, &id, &RootAgentInput::default(), false);
         assert_eq!(st.root_agent_name, "leaf");
+    }
+
+    /// Span times in Unix nanoseconds, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn unix_nanos_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
+
+        let got = serde_json::json!(times.map(unix_nanos));
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/time/unix_nanos.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

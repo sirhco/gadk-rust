@@ -25,8 +25,8 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Datelike, FixedOffset, Timelike};
-use gadk_goyaml::GoValue;
+use gadk_goyaml::{GoValue, YamlTimestamp};
+use gadk_platform::time_text;
 use serde_json::{Map, Number, Value};
 
 /// A free-form map as yaml.v3 decodes it: values are [`GoValue`]s (`int`, `float64`, …
@@ -56,12 +56,12 @@ pub fn go_value_to_json(v: &GoValue) -> Result<Value, String> {
         GoValue::String(s) => Value::String(s.clone()),
         GoValue::Bytes(b) => Value::String(go_json_string_of_bytes(b)),
         GoValue::Timestamp(t) => {
-            if !(0..=9999).contains(&t.year()) {
+            if !(0..=9999).contains(&t.datetime().year()) {
                 return Err(
                     "cannot encode timestamp as JSON: year outside of range [0,9999]".to_owned(),
                 );
             }
-            Value::String(gadk_platform::go_format_rfc3339_nano(t))
+            Value::String(t.to_rfc3339_nano())
         }
         GoValue::Seq(items) => Value::Array(
             items
@@ -205,9 +205,10 @@ fn go_fmtsort_interface_cmp(a: &GoValue, b: &GoValue) -> Ordering {
         // Two timestamp keys at the same instant tie and keep document order (ADK's loader
         // would then order them by time zone).
         (GoValue::Timestamp(x), GoValue::Timestamp(y)) => x
-            .timestamp_subsec_nanos()
-            .cmp(&y.timestamp_subsec_nanos())
-            .then(x.timestamp().cmp(&y.timestamp())),
+            .datetime()
+            .subsec_nanosecond()
+            .cmp(&y.datetime().subsec_nanosecond())
+            .then(x.cmp(y)),
         _ => str_bytes(a).cmp(str_bytes(b)),
     }
 }
@@ -244,22 +245,22 @@ fn go_json_string_of_bytes(b: &[u8]) -> String {
 /// A parsed yaml.v3 timestamp as `2006-01-02 15:04:05.999999999 -0700 MST`: the zone
 /// abbreviation is `UTC` for a zero offset and the numeric offset otherwise (a fixed zone
 /// without a name prints its offset as its name).
-fn go_time_string(t: &DateTime<FixedOffset>) -> String {
-    let mut s = t.format("%Y-%m-%d %H:%M:%S").to_string();
-    let nanos = t.nanosecond() % 1_000_000_000;
+fn go_time_string(t: &YamlTimestamp) -> String {
+    let mut s = time_text::civil_text(t.datetime()).replace('T', " ");
+    let nanos = t.datetime().subsec_nanosecond();
     if nanos != 0 {
         let frac = format!("{nanos:09}");
         s.push('.');
         s.push_str(frac.trim_end_matches('0'));
     }
-    let offset = t.format("%z").to_string();
-    if t.offset().local_minus_utc() == 0 {
+    if t.offset().is_zero() {
         s.push_str(" +0000 UTC");
     } else {
-        s.push(' ');
-        s.push_str(&offset);
-        s.push(' ');
-        s.push_str(&offset);
+        let sign = if t.offset().seconds() < 0 { '-' } else { '+' };
+        // Rounded to the nearest minute.
+        let minutes = (t.offset().seconds().abs() + 30) / 60;
+        let offset = format!("{sign}{:02}{:02}", minutes / 60, minutes % 60);
+        s.push_str(&format!(" {offset} {offset}"));
     }
     s
 }
@@ -267,6 +268,7 @@ fn go_time_string(t: &DateTime<FixedOffset>) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use jiff::{civil, tz::Offset};
     use serde_json::json;
 
     use super::*;
@@ -307,7 +309,10 @@ mod tests {
 
     #[test]
     fn go_value_to_json_formats_timestamps_as_rfc3339_nano() {
-        let t = DateTime::parse_from_rfc3339("2001-12-14T21:59:43.10-05:00").unwrap();
+        let t = YamlTimestamp::new(
+            civil::date(2001, 12, 14).at(21, 59, 43, 100_000_000),
+            Offset::constant(-5),
+        );
         assert_eq!(
             go_value_to_json(&GoValue::Timestamp(t)).unwrap(),
             json!("2001-12-14T21:59:43.1-05:00")
@@ -366,15 +371,83 @@ mod tests {
         assert_eq!(go_type_name(&GoValue::Float(1.0)), "float64");
         assert_eq!(go_type_name(&GoValue::Null), "<nil>");
         assert_eq!(go_type_name(&GoValue::Seq(vec![])), "[]interface {}");
-        let t = DateTime::parse_from_rfc3339("2001-12-14T21:59:43.10-05:00").unwrap();
+        let t = YamlTimestamp::new(
+            civil::date(2001, 12, 14).at(21, 59, 43, 100_000_000),
+            Offset::constant(-5),
+        );
         assert_eq!(
             go_sprint(&GoValue::Timestamp(t)),
             "2001-12-14 21:59:43.1 -0500 -0500"
         );
-        let utc = DateTime::parse_from_rfc3339("2002-12-14T00:00:00Z").unwrap();
+        let utc = YamlTimestamp::new(civil::date(2002, 12, 14).at(0, 0, 0, 0), Offset::UTC);
         assert_eq!(
             go_sprint(&GoValue::Timestamp(utc)),
             "2002-12-14 00:00:00 +0000 UTC"
         );
+    }
+
+    /// Years below 0 and offsets with seconds, which no YAML text has; the texts are gadk 0.5.x's.
+    #[test]
+    fn go_time_string_of_years_below_0_and_offsets_with_seconds() {
+        for (year, nanos, offset, want) in [
+            (-44, 500_000_000, 0, "-0044-03-15 01:02:03.5 +0000 UTC"),
+            (-9998, 0, 19_800, "-9998-03-15 01:02:03 +0530 +0530"),
+            (0, 1, -1_800, "0000-03-15 01:02:03.000000001 -0030 -0030"),
+            (
+                2026,
+                120_000_000,
+                -2_670,
+                "2026-03-15 01:02:03.12 -0045 -0045",
+            ),
+            (2026, 0, -30, "2026-03-15 01:02:03 -0001 -0001"),
+            (2026, 0, 5_025, "2026-03-15 01:02:03 +0124 +0124"),
+            (9999, 0, 29, "9999-03-15 01:02:03 +0000 +0000"),
+        ] {
+            let t = YamlTimestamp::new(
+                civil::date(year, 3, 15).at(1, 2, 3, nanos),
+                Offset::from_seconds(offset).unwrap(),
+            );
+            assert_eq!(go_time_string(&t), want, "{offset}");
+        }
+    }
+
+    /// The JSON and the printed text of YAML timestamps, and the order of timestamp keys,
+    /// recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn timestamps_match_the_recording() {
+        let decode = |text: &str| {
+            gadk_goyaml::unmarshal::<GoValue>(text.as_bytes(), &gadk_goyaml::Options::default())
+                .unwrap()
+        };
+        let texts: Value = [
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05Z",
+            "1969-12-31T23:59:58.9999995Z",
+            "2026-01-02T03:04:05.5-05:00",
+            "2026-01-02T03:04:05+05:30",
+            "2026-01-02T03:04:05-00:30",
+            "2026-01-02",
+            "0000-01-01",
+            "0001-01-01T00:00:00Z",
+            "0001-01-01T00:00:00+05:00",
+            "9999-12-31",
+        ]
+        .into_iter()
+        .map(|text| {
+            let value = decode(text);
+            assert!(matches!(value, GoValue::Timestamp(_)), "{text}");
+            let json = go_value_to_json(&value).unwrap();
+            (text, json!({ "json": json, "sprint": go_sprint(&value) }))
+        })
+        .collect();
+        let keys = decode(
+            "{2026-01-02T03:04:05.5Z: a, 2026-01-02T03:04:06Z: b, 1969-12-31T23:59:58.25Z: c, \
+             2026-01-02T03:04:05+05:30: d, 2026-01-02T03:04:05Z: e}",
+        );
+
+        let got = json!({ "texts": texts, "keys": go_sprint(&keys) });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/govalue.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

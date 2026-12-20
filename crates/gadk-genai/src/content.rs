@@ -17,7 +17,7 @@
 
 use crate::serde_util::{base64_bytes, decode_duration, format_go_seconds, is_zero};
 use bytes::Bytes;
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -357,18 +357,18 @@ pub struct Blob {
 
 /// Start and end offsets (and optional frame rate) of a video part.
 ///
-/// Offsets are [`TimeDelta`] values; on the wire they are duration strings, encoded as whole
+/// Offsets are [`SignedDuration`] values; on the wire they are duration strings, encoded as whole
 /// seconds (`"3s"`), zero offsets omitted, and a non-zero end offset forces `"startOffset": "0s"`
 /// when the start offset is zero.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "VideoMetadataWire", into = "VideoMetadataWire")]
 pub struct VideoMetadata {
     /// Where the video segment ends; zero means the end of the video.
-    pub end_offset: TimeDelta,
+    pub end_offset: SignedDuration,
     /// Frame rate at which frames are sampled from the video.
     pub fps: Option<f64>,
     /// Where the video segment starts.
-    pub start_offset: TimeDelta,
+    pub start_offset: SignedDuration,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -426,8 +426,8 @@ pub struct WordInfo {
 
 /// A transcription of audio, with its language and optional word-level detail.
 ///
-/// Offsets are [`TimeDelta`] values; on the wire they are duration strings (whole seconds, zero
-/// offsets omitted).
+/// Offsets are [`SignedDuration`] values; on the wire they are duration strings (whole seconds,
+/// zero offsets omitted).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "TranscriptionWire", into = "TranscriptionWire")]
 pub struct Transcription {
@@ -442,9 +442,9 @@ pub struct Transcription {
     /// Per-word detail.
     pub words: Vec<WordInfo>,
     /// Start offset of the transcription in the audio.
-    pub start_offset: TimeDelta,
+    pub start_offset: SignedDuration,
     /// End offset of the transcription in the audio.
-    pub end_offset: TimeDelta,
+    pub end_offset: SignedDuration,
 }
 
 #[derive(Serialize, Deserialize)]

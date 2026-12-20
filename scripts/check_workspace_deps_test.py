@@ -490,8 +490,9 @@ class EdgeTest(unittest.TestCase):
         # The `experiment` command builds LlmAgents, so it may depend on the engine.
         self.assertIn("gadk-eval-monitor", cwd.ENGINE_DEPENDENTS)
 
-    def test_guard_edges_are_exactly_eval_model_prompts(self):
-        self.assertEqual(cwd.ALLOWED["gadk-guard"], {"gadk-eval", "gadk-model", "gadk-prompts"})
+    def test_guard_edges_are_exactly_eval_model_platform_prompts(self):
+        self.assertEqual(cwd.ALLOWED["gadk-guard"],
+                         {"gadk-eval", "gadk-model", "gadk-platform", "gadk-prompts"})
         self.assertNotIn("gadk-guard", cwd.ENGINE_DEPENDENTS)
         self.edit("gadk-guard", "gadk-prompts = { workspace = true }\n", "")
         errs = cwd.check(self.repo)
@@ -511,15 +512,16 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk -> gadk-guard must be optional = true" in e for e in errs), errs)
 
-    def test_console_may_depend_on_cloudtrace_eval_eval_monitor_and_bigquery(self):
+    def test_console_may_depend_on_cloudtrace_eval_eval_monitor_bigquery_and_platform(self):
         self.assertEqual(cwd.ALLOWED["gadk-console"],
                          {"gadk-cloudtrace", "gadk-model", "gadk-prompts", "gadk-prompts-cli",
-                          "gadk-eval", "gadk-eval-monitor", "gadk-bigquery", "gadk-analytics"})
+                          "gadk-eval", "gadk-eval-monitor", "gadk-bigquery", "gadk-analytics",
+                          "gadk-platform"})
         self.assertEqual(cwd.check(self.repo), [])
 
-    def test_analytics_edges_are_exactly_bigquery_eval_monitor_and_optional_model(self):
+    def test_analytics_edges_are_exactly_bigquery_eval_monitor_platform_and_optional_model(self):
         self.assertEqual(cwd.ALLOWED["gadk-analytics"],
-                         {"gadk-bigquery", "gadk-eval-monitor", "gadk-model"})
+                         {"gadk-bigquery", "gadk-eval-monitor", "gadk-model", "gadk-platform"})
         self.assertIn(("gadk-analytics", "gadk-model"), cwd.OPTIONAL)
         self.assertNotIn("gadk-analytics", cwd.ENGINE_DEPENDENTS)
         # Only the console depends on it.
@@ -538,8 +540,8 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-analytics -> gadk-eval-monitor is missing" in e for e in errs), errs)
 
-    def test_cloudtrace_depends_only_on_model(self):
-        self.assertEqual(cwd.ALLOWED["gadk-cloudtrace"], {"gadk-model"})
+    def test_cloudtrace_edges_are_exactly_model_platform(self):
+        self.assertEqual(cwd.ALLOWED["gadk-cloudtrace"], {"gadk-model", "gadk-platform"})
         # The console (trace reads) and the eval monitor (Cloud Trace source) depend on it.
         self.assertEqual(sorted(c for c, deps in cwd.ALLOWED.items() if "gadk-cloudtrace" in deps),
                          ["gadk-console", "gadk-eval-monitor"])
@@ -555,9 +557,9 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-cloudtrace -> gadk-model is missing" in e for e in errs), errs)
 
-    def test_bigquery_edges_are_exactly_agent_engine_model_session(self):
+    def test_bigquery_edges_are_exactly_agent_engine_model_platform_session(self):
         self.assertEqual(cwd.ALLOWED["gadk-bigquery"],
-                         {"gadk-agent", "gadk-engine", "gadk-model", "gadk-session"})
+                         {"gadk-agent", "gadk-engine", "gadk-model", "gadk-platform", "gadk-session"})
         self.assertIn("gadk-bigquery", cwd.ENGINE_DEPENDENTS)
 
     def test_bigquery_dependency_on_tools_is_rejected(self):
@@ -616,8 +618,8 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-eval-monitor -> gadk-eval is missing" in e for e in errs), errs)
 
-    def test_console_client_has_no_gadk_edges(self):
-        self.assertEqual(cwd.ALLOWED["gadk-console-client"], set())
+    def test_console_client_edge_is_exactly_platform(self):
+        self.assertEqual(cwd.ALLOWED["gadk-console-client"], {"gadk-platform"})
         # Nothing depends on it normally; the console dev-depends on it (conformance tests).
         self.assertEqual([c for c, deps in cwd.ALLOWED.items() if "gadk-console-client" in deps], [])
         self.assertEqual(cwd.check(self.repo), [])

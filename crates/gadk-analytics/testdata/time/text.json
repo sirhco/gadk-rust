@@ -1,0 +1,44 @@
+{
+  "at_text": [
+    "2026-01-02T03:04:05.123456Z",
+    "2026-01-02T03:04:05.000000Z",
+    "1969-12-31T23:59:58.999999Z"
+  ],
+  "read": {
+    "": {
+      "Cursor::parse": "after: must be an RFC 3339 time",
+      "SessionCursor::parse": "invalid cursor",
+      "timestamp": "BigQuery: row without a valid at"
+    },
+    "1969-12-31T23:59:58.9999995Z": {
+      "Cursor::parse": -1000000500,
+      "SessionCursor::parse": -1000000500,
+      "timestamp": -1000000500
+    },
+    "2026-01-02T03:04:05": {
+      "Cursor::parse": "after: must be an RFC 3339 time",
+      "SessionCursor::parse": "invalid cursor",
+      "timestamp": "BigQuery: row without a valid at"
+    },
+    "2026-01-02T03:04:05+02:30": {
+      "Cursor::parse": 1767314045000000000,
+      "SessionCursor::parse": 1767314045000000000,
+      "timestamp": 1767314045000000000
+    },
+    "2026-01-02T03:04:05.123456789Z": {
+      "Cursor::parse": 1767323045123456789,
+      "SessionCursor::parse": 1767323045123456789,
+      "timestamp": 1767323045123456789
+    },
+    "x": {
+      "Cursor::parse": "after: must be an RFC 3339 time",
+      "SessionCursor::parse": "invalid cursor",
+      "timestamp": "BigQuery: row without a valid at"
+    }
+  },
+  "ts_param": [
+    "2026-01-02 03:04:05.123456+00:00",
+    "2026-01-02 03:04:05.000000+00:00",
+    "1969-12-31 23:59:58.999999+00:00"
+  ]
+}

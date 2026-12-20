@@ -67,7 +67,10 @@ async fn run(base: &str) -> Result<(), Error> {
         for s in &page.data {
             println!(
                 "  {} {} {} turns, last {}",
-                s.session_id, s.user, s.turns, s.last
+                s.session_id,
+                s.user,
+                s.turns,
+                gadk_platform::time_text::format(s.last)
             );
         }
         if page.next.is_some() {

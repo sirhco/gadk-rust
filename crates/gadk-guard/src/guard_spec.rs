@@ -50,9 +50,9 @@
 
 use std::path::Path;
 
-use chrono::TimeDelta;
 use gadk_eval::ScorerSpec;
 use gadk_prompts::{Label, StoreError};
+use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -101,13 +101,13 @@ pub struct GuardSpec {
     /// The label whose rollout is guarded.
     pub label: Label,
     /// How far back from now calls are counted (at most 30 days).
-    pub window: TimeDelta,
+    pub window: SignedDuration,
     /// The fewest calls per version every check needs (at least 2).
     pub min_calls: u64,
     /// How long a ramp step the guard applied must have run before the next `advance` (at
     /// most 30 days); `None` holds nothing back. Needs the previous report, so the CLI
     /// requires `--out`.
-    pub min_step_age: Option<TimeDelta>,
+    pub min_step_age: Option<SignedDuration>,
     /// The rollout percents to step through, strictly increasing, each 1-99; empty means
     /// promote on the first `advance`.
     pub ramp: Vec<u8>,
@@ -387,12 +387,12 @@ fn parse(doc: &Value) -> Result<GuardSpec, String> {
 
 #[doc(hidden)]
 /// The duration `key` (`<n>m`, `<n>h` or `<n>d`, at most 30 days).
-pub fn duration(v: Option<&Value>, key: &str) -> Result<TimeDelta, String> {
+pub fn duration(v: Option<&Value>, key: &str) -> Result<SignedDuration, String> {
     let d = v
         .and_then(Value::as_str)
         .and_then(parse_window)
         .ok_or_else(|| format!("`{key}` must be <n>m, <n>h or <n>d with n >= 1"))?;
-    if d > TimeDelta::days(MAX_WINDOW_DAYS) {
+    if d > SignedDuration::from_hours(24 * MAX_WINDOW_DAYS) {
         return Err(format!("`{key}` must be at most {MAX_WINDOW_DAYS}d"));
     }
     Ok(d)
@@ -687,7 +687,7 @@ judge:
         assert_eq!(s.store, "firestore://my-proj/prompts");
         assert_eq!(s.prompt, "support/answer");
         assert_eq!(s.label, Label::production());
-        assert_eq!(s.window, TimeDelta::hours(24));
+        assert_eq!(s.window, SignedDuration::from_hours(24));
         assert_eq!(s.min_calls, 200);
         assert_eq!(s.ramp, [10, 25, 50]);
         let kinds: Vec<_> = s.checks.iter().map(Check::kind).collect();
@@ -792,9 +792,9 @@ judge:
     #[test]
     fn accepts_the_bounds() {
         let s = GuardSpec::from_yaml(&with("window: 30d")).unwrap();
-        assert_eq!(s.window, TimeDelta::days(30));
+        assert_eq!(s.window, SignedDuration::from_hours(24 * 30));
         let s = GuardSpec::from_yaml(&with("window: 720h")).unwrap();
-        assert_eq!(s.window, TimeDelta::days(30));
+        assert_eq!(s.window, SignedDuration::from_hours(24 * 30));
         let s = GuardSpec::from_yaml(&with("min_calls: 2")).unwrap();
         assert_eq!(s.min_calls, 2);
         let s = GuardSpec::from_yaml(&with("ramp: [1, 99]")).unwrap();
@@ -886,10 +886,10 @@ judge:
             None
         );
         for (v, want) in [
-            ("90m", TimeDelta::minutes(90)),
-            ("24h", TimeDelta::hours(24)),
-            ("30d", TimeDelta::days(30)),
-            ("720h", TimeDelta::days(30)),
+            ("90m", SignedDuration::from_mins(90)),
+            ("24h", SignedDuration::from_hours(24)),
+            ("30d", SignedDuration::from_hours(24 * 30)),
+            ("720h", SignedDuration::from_hours(24 * 30)),
         ] {
             let s = GuardSpec::from_yaml(&with(&format!("min_step_age: {v}"))).unwrap();
             assert_eq!(s.min_step_age, Some(want), "{v}");
@@ -1421,7 +1421,7 @@ judge:
             ]
         );
         assert!(s.wants_judge());
-        assert_eq!(s.min_step_age, Some(TimeDelta::hours(24)));
+        assert_eq!(s.min_step_age, Some(SignedDuration::from_hours(24)));
         assert_eq!(
             s.judge.map(|j| j.model).as_deref(),
             Some("gemini-3.8-flash")
@@ -1434,7 +1434,7 @@ judge:
             .unwrap();
         assert!(s.sequential);
         assert_eq!(s.confidence, Some(0.95));
-        assert_eq!(s.window, TimeDelta::days(30));
+        assert_eq!(s.window, SignedDuration::from_hours(24 * 30));
     }
 
     #[test]

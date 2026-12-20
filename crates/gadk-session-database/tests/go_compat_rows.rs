@@ -21,13 +21,13 @@ mod common;
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use common::{dump_rows, load_rows, memory_service, testdata};
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_text};
 use gadk_session::{
     CreateRequest, DeleteRequest, Event, GetRequest, ListRequest, Session, SessionService,
 };
 use gadk_session_database::DatabaseSessionService;
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -40,7 +40,8 @@ struct Script {
 #[derive(Deserialize)]
 struct Step {
     op: String,
-    now: Option<DateTime<Utc>>,
+    #[serde(default, with = "gadk_platform::time_text::option")]
+    now: Option<Timestamp>,
     app_name: String,
     user_id: String,
     session_id: String,
@@ -60,13 +61,14 @@ struct View {
     user_id: String,
     id: String,
     state: Map<String, Value>,
-    last_update_time: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    last_update_time: Timestamp,
     #[serde(default)]
     events: Vec<Event>,
 }
 
 /// A listed session as `(user_id, id, state, last_update_time)`.
-type Listed = (String, String, Map<String, Value>, DateTime<Utc>);
+type Listed = (String, String, Map<String, Value>, Timestamp);
 
 fn state_of(s: &dyn Session) -> Map<String, Value> {
     s.state().all().into_iter().collect()
@@ -75,7 +77,7 @@ fn state_of(s: &dyn Session) -> Map<String, Value> {
 /// Replays `script.json` exactly as the Go probe did: `create` at the step's clock, `append`
 /// after a fresh `get`, `delete`.
 async fn replay() -> DatabaseSessionService {
-    let clock = Arc::new(parking_lot::Mutex::new(Utc::now()));
+    let clock = Arc::new(parking_lot::Mutex::new(Timestamp::now()));
     let c = clock.clone();
     let svc = DatabaseSessionService::connect("sqlite::memory:")
         .await
@@ -214,8 +216,6 @@ async fn reads_go_times_written_with_another_offset() {
         .unwrap();
     assert_eq!(
         got.last_update_time(),
-        DateTime::parse_from_rfc3339("2026-03-04T05:06:12.5Z")
-            .unwrap()
-            .with_timezone(&Utc)
+        time_text::parse("2026-03-04T05:06:12.5Z").unwrap()
     );
 }

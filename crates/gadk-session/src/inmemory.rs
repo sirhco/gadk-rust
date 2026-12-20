@@ -19,8 +19,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use gadk_platform::{Platform, go_quote};
+use jiff::Timestamp;
 use parking_lot::RwLock;
 use serde_json::{Map, Value};
 
@@ -77,7 +77,7 @@ struct Inner {
 struct StoredSession {
     state: StateMap,
     events: Vec<Event>,
-    updated_at: DateTime<Utc>,
+    updated_at: Timestamp,
 }
 
 impl InMemorySessionService {
@@ -364,7 +364,7 @@ struct LiveState(RwLock<LiveData>);
 struct LiveData {
     state: StateMap,
     events: Vec<Event>,
-    updated_at: DateTime<Utc>,
+    updated_at: Timestamp,
 }
 
 impl LiveState {
@@ -374,12 +374,7 @@ impl LiveState {
 }
 
 impl InMemorySession {
-    fn new(
-        key: SessionKey,
-        state: StateMap,
-        events: Vec<Event>,
-        updated_at: DateTime<Utc>,
-    ) -> Self {
+    fn new(key: SessionKey, state: StateMap, events: Vec<Event>, updated_at: Timestamp) -> Self {
         Self {
             key,
             data: LiveState(RwLock::new(LiveData {
@@ -412,7 +407,7 @@ impl Session for InMemorySession {
         self.data.0.read().events.clone()
     }
 
-    fn last_update_time(&self) -> DateTime<Utc> {
+    fn last_update_time(&self) -> Timestamp {
         self.data.0.read().updated_at
     }
 

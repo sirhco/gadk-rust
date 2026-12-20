@@ -22,7 +22,6 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, Utc};
 use futures::StreamExt as _;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
@@ -30,6 +29,8 @@ use gadk_eval::{JudgeBackend, JudgeOutcome, JudgeRequest, RunTranscript, ToolCal
 use gadk_genai::{Content, ROLE_MODEL};
 use gadk_httprr::RecordReplay;
 use gadk_model::{Llm, LlmRequest, LlmResponse, ModelError, ReqwestClient};
+use gadk_platform::time_unix;
+use jiff::Timestamp;
 use serde_json::Map;
 
 use crate::batch::{BatchLine, BatchPredictor, BatchReply, BatchResult};
@@ -339,7 +340,7 @@ pub(crate) struct FakeSink {
     pub(crate) present: HashSet<(String, String)>,
     pub(crate) fail_insert: Option<String>,
     /// The number of rows and the `since` of each `existing` call.
-    pub(crate) existing_calls: Mutex<Vec<(usize, DateTime<Utc>)>>,
+    pub(crate) existing_calls: Mutex<Vec<(usize, Timestamp)>>,
     /// The rows and author of each successful `insert` call.
     pub(crate) inserts: Mutex<Vec<(Vec<JudgeRow>, String)>>,
 }
@@ -349,7 +350,7 @@ impl ScoreSink for FakeSink {
     async fn existing(
         &self,
         rows: &[JudgeRow],
-        since: DateTime<Utc>,
+        since: Timestamp,
     ) -> Result<HashSet<(String, String)>, MonitorError> {
         self.existing_calls
             .lock()
@@ -371,8 +372,8 @@ impl ScoreSink for FakeSink {
 }
 
 /// `secs` after the Unix epoch.
-pub(crate) fn at(secs: i64) -> DateTime<Utc> {
-    DateTime::from_timestamp(secs, 0).unwrap()
+pub(crate) fn at(secs: i64) -> Timestamp {
+    time_unix::from_unix(secs, 0).unwrap()
 }
 
 /// A complete run `id` of agent `agent` started at `at(started)` with `turns` of

@@ -30,11 +30,12 @@ use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use gadk_agent::{Agent, AgentType, REQUEST_CONFIRMATION_FUNCTION_CALL_NAME, Tool, ToolOriginKind};
 use gadk_engine::workflow::WORKFLOW_INPUT_FUNCTION_CALL_NAME;
 use gadk_genai::{Content, FunctionCall, Part};
+use gadk_platform::{time_text, time_unix};
 use gadk_session::{Event, EventActions, EventCompaction, KEY_PREFIX_TEMP, zero_time};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 use crate::event_types::{
@@ -327,10 +328,10 @@ pub(crate) fn extract_agent_state_checkpoint(meta: &Map<String, Value>) -> Optio
 
 /// Seconds since the epoch as a float, or null for the zero time (`None`, or gadk-session's
 /// `zero_time()`).
-pub(crate) fn epoch_seconds(ts: Option<DateTime<Utc>>) -> Value {
+pub(crate) fn epoch_seconds(ts: Option<Timestamp>) -> Value {
     match ts {
         Some(ts) if ts != zero_time() => {
-            Value::from(ts.timestamp() as f64 + f64::from(ts.timestamp_subsec_nanos()) / 1e9)
+            Value::from(time_unix::secs(ts) as f64 + f64::from(time_unix::subsec_nanos(ts)) / 1e9)
         }
         _ => Value::Null,
     }
@@ -438,8 +439,8 @@ fn scrub_compaction_genai_content(
 fn compaction_timestamp_value(v: Option<&Value>) -> Value {
     match v {
         Some(Value::Number(n)) if n.as_f64() != Some(0.0) => Value::Number(n.clone()),
-        Some(Value::String(s)) if !s.is_empty() => match DateTime::parse_from_rfc3339(s) {
-            Ok(ts) => epoch_seconds(Some(ts.with_timezone(&Utc))),
+        Some(Value::String(s)) if !s.is_empty() => match time_text::parse(s) {
+            Ok(ts) => epoch_seconds(Some(ts)),
             Err(_) => Value::Null,
         },
         _ => Value::Null,
@@ -1094,7 +1095,6 @@ impl AnalyticsPlugin {
 mod tests {
     use std::any::Any;
 
-    use chrono::TimeZone;
     use gadk_agent::{AgentConfig, AgentState};
     use gadk_engine::llm::LlmAgentConfig;
     use gadk_genai::FunctionResponse;
@@ -1567,7 +1567,7 @@ mod tests {
 
     #[test]
     fn epoch_seconds_is_fractional_and_null_for_the_zero_time() {
-        let ts = Utc.timestamp_opt(1_700_000_000, 500_000_000).unwrap();
+        let ts = time_unix::from_unix(1_700_000_000, 500_000_000).unwrap();
         assert_eq!(epoch_seconds(Some(ts)), json!(1_700_000_000.5));
         assert_eq!(epoch_seconds(None), Value::Null);
         assert_eq!(epoch_seconds(Some(zero_time())), Value::Null);
@@ -1583,8 +1583,8 @@ mod tests {
     fn extract_event_compaction_reads_actions_compaction() {
         let mut ev = Event::default();
         ev.actions.compaction = Some(EventCompaction {
-            start_timestamp: Utc.timestamp_opt(1_700_000_000, 500_000_000).unwrap(),
-            end_timestamp: Utc.timestamp_opt(1_700_000_300, 250_000_000).unwrap(),
+            start_timestamp: time_unix::from_unix(1_700_000_000, 500_000_000).unwrap(),
+            end_timestamp: time_unix::from_unix(1_700_000_300, 250_000_000).unwrap(),
             compacted_content: Some(text_content("model", "short summary")),
             excluded_events: Vec::new(),
         });
@@ -1612,8 +1612,8 @@ mod tests {
     fn extract_event_compaction_truncates_the_summary() {
         let mut ev = Event::default();
         ev.actions.compaction = Some(EventCompaction {
-            start_timestamp: Utc.timestamp_opt(1_700_000_000, 500_000_000).unwrap(),
-            end_timestamp: Utc.timestamp_opt(1_700_000_300, 250_000_000).unwrap(),
+            start_timestamp: time_unix::from_unix(1_700_000_000, 500_000_000).unwrap(),
+            end_timestamp: time_unix::from_unix(1_700_000_300, 250_000_000).unwrap(),
             compacted_content: Some(text_content(
                 "model",
                 "this compacted summary is longer than 40 chars",
@@ -1901,5 +1901,43 @@ mod tests {
             serde_json::to_value(&ri).unwrap()["interruptId"],
             json!("int-1")
         );
+    }
+
+    /// Epoch values written, and the timestamps read from custom metadata, recorded from gadk
+    /// 0.5.x. Do not edit the data file.
+    #[test]
+    fn epoch_values_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
+
+        let read: Value = [
+            r#""2026-01-02T03:04:05.123456789Z""#,
+            r#""2026-01-02T03:04:05+02:30""#,
+            r#""1969-12-31T23:59:58.9999995Z""#,
+            r#""0001-01-01T00:00:00Z""#,
+            r#""2026-01-02T03:04:05""#,
+            r#""""#,
+            "1767323045.5",
+            "0",
+            "null",
+        ]
+        .into_iter()
+        .map(|raw| {
+            let value: Value = serde_json::from_str(raw).unwrap();
+            (raw, compaction_timestamp_value(Some(&value)))
+        })
+        .collect();
+        let got = json!({
+            "epoch_seconds": times.map(|t| epoch_seconds(Some(t))),
+            "compaction_timestamp_value": read,
+        });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/events.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

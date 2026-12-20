@@ -159,9 +159,12 @@ impl TranscriptSource for CloudTraceTranscriptSource {
 
 #[cfg(test)]
 mod tests {
-    use chrono::SecondsFormat;
     use gadk_cloudtrace::NoAuth;
     use gadk_model::HttpClient;
+    use gadk_platform::{
+        time_text::{self, Fraction},
+        time_unix,
+    };
     use serde_json::{Value, json};
 
     use super::*;
@@ -231,7 +234,7 @@ mod tests {
     }
 
     fn time(secs: i64) -> String {
-        at(secs).to_rfc3339_opts(SecondsFormat::Secs, true)
+        time_text::format_with(at(secs), Fraction::Secs)
     }
 
     /// The v1 spans of one complete run: `invoke_agent` span `n0` (decimal id `n*10`) and its
@@ -472,5 +475,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let http = replay(dir.path(), &[]);
         assert!(source(http).list(&query(None, 0)).await.unwrap().is_empty());
+    }
+
+    /// The list request of a query window, recorded from gadk 0.5.x. Do not edit the data file.
+    #[tokio::test]
+    async fn list_requests_match_the_recording() {
+        let time = |secs, nanos| time_unix::from_unix(secs, nanos).unwrap();
+        let http = gadk_model::rest::test_util::ScriptedClient::json("{}");
+        let q = TranscriptQuery {
+            from: time(-2, 999_999_500),
+            to: time(1_767_323_045, 123_456_789),
+            agent: None,
+            limit: 1,
+        };
+        source(http.clone()).list(&q).await.unwrap();
+
+        let got = json!({ "url": http.last_request().url });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/cloud_trace.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

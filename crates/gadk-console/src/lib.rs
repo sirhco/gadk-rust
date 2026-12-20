@@ -26,6 +26,7 @@ use std::sync::Arc;
 use gadk_analytics::AnalyticsSource;
 use gadk_bigquery::BigQueryClient;
 use gadk_eval_monitor::{BigQueryTranscriptSource, ExportSource, MonitorError, ReportStore};
+use jiff::Timestamp;
 
 use crate::datasets::Datasets;
 use crate::evals::{CACHE_CAP, ReportCache};
@@ -382,7 +383,7 @@ pub(crate) async fn bind_full(
         guards,
         csrf: Arc::from(csrf_token()),
         port: addr.port(),
-        now: chrono::Utc::now,
+        now: Timestamp::now,
         prices: extras.prices,
         usage: extras.usage,
         author: resolve_author(extras.author, env_var),

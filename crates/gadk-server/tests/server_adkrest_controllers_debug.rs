@@ -28,7 +28,6 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::body::Body;
-use chrono::Utc;
 use gadk_agent::{AgentConfig, SingleLoader};
 use gadk_genai::{Content, FunctionCall, FunctionResponse, Part};
 use gadk_model::LlmResponse;
@@ -38,6 +37,7 @@ use gadk_server::rest::testutil::{FakeSessionService, SessionKey, TestSession};
 use gadk_server::rest::{DebugTelemetry, DebugTelemetryConfig, PathVars};
 use gadk_session::{Event, InMemorySessionService, SessionService};
 use http::StatusCode;
+use jiff::Timestamp;
 use serde_json::{Map, Value, json};
 use tracing_subscriber::layer::SubscriberExt;
 
@@ -614,8 +614,12 @@ async fn test_event_graph_handler_response_shape() {
         author: app_name.into(),
         ..Default::default()
     };
-    let sessions =
-        FakeSessionService::new([TestSession::new(key, Map::new(), vec![event], Utc::now())]);
+    let sessions = FakeSessionService::new([TestSession::new(
+        key,
+        Map::new(),
+        vec![event],
+        Timestamp::now(),
+    )]);
     let c = DebugApiController::new(
         Arc::new(sessions),
         Some(Arc::new(SingleLoader::new(root_agent))),
@@ -716,8 +720,12 @@ async fn test_event_graph_handler_tolerates_nil_parts() {
             user_id: user_id.into(),
             session_id: session_id.into(),
         };
-        let sessions =
-            FakeSessionService::new([TestSession::new(key, Map::new(), vec![event], Utc::now())]);
+        let sessions = FakeSessionService::new([TestSession::new(
+            key,
+            Map::new(),
+            vec![event],
+            Timestamp::now(),
+        )]);
         let c = DebugApiController::new(
             Arc::new(sessions),
             Some(Arc::new(SingleLoader::new(root_agent))),
@@ -795,7 +803,7 @@ async fn debug_wire_fixtures_match_go() {
         key,
         Map::new(),
         vec![call, resp],
-        Utc::now(),
+        Timestamp::now(),
     )]));
     let c = DebugApiController::new(
         sessions,

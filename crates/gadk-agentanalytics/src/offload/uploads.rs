@@ -30,7 +30,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::Poll;
 use std::time::Duration;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use gadk_platform::time_text;
+use jiff::Timestamp;
 use serde_json::json;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
@@ -546,8 +547,8 @@ impl BatchProcessor {
     pub(crate) fn object_path(&self, row: &Row, u: &PendingUpload) -> String {
         let ts = row
             .timestamp(TIMESTAMP_FIELD)
-            .filter(|ts| Some(*ts) != go_zero_time())
-            .unwrap_or_else(Utc::now);
+            .filter(|ts| *ts != go_zero_time())
+            .unwrap_or_else(Timestamp::now);
         let clean_prefix = match &self.effective_gcs_path_prefix {
             Some(p) => std::borrow::Cow::Borrowed(p.as_str()),
             None => std::borrow::Cow::Owned(clean_gcs_prefix(&self.config.gcs_path_prefix)),
@@ -724,10 +725,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The zero timestamp (`0001-01-01 00:00:00 UTC`), which `object_path` replaces with now.
-fn go_zero_time() -> Option<DateTime<Utc>> {
-    NaiveDate::from_ymd_opt(1, 1, 1)
-        .and_then(|d| d.and_hms_opt(0, 0, 0))
-        .map(|d| d.and_utc())
+fn go_zero_time() -> Timestamp {
+    gadk_session::zero_time()
 }
 
 /// The `content_parts` entry at `slot`.
@@ -1027,7 +1026,7 @@ fn sanitize_extension(ext: &str) -> String {
 #[cfg_attr(not(test), allow(dead_code))] // the plugin calls the clean-prefix form
 pub(crate) fn gcs_object_path(
     prefix: &str,
-    ts: DateTime<Utc>,
+    ts: Timestamp,
     trace_id: &str,
     span_id: &str,
     event_id: &str,
@@ -1055,7 +1054,7 @@ pub(crate) fn gcs_object_path(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn gcs_object_path_from_clean_prefix(
     clean_prefix: &str,
-    ts: DateTime<Utc>,
+    ts: Timestamp,
     trace_id: &str,
     span_id: &str,
     event_id: &str,
@@ -1070,7 +1069,7 @@ pub(crate) fn gcs_object_path_from_clean_prefix(
     }
     out.push_str(&format!(
         "{}/{}/{}_{}_c{content_ord}_p{part_idx}{ext}",
-        ts.format("%Y-%m-%d"),
+        time_text::format_pattern(ts, "%Y-%m-%d"),
         path_segment(trace_id, MISSING_TRACE_ID),
         path_segment(span_id, MISSING_SPAN_ID),
         path_segment(event_id, MISSING_EVENT_ID),
@@ -1167,6 +1166,7 @@ mod tests {
 
     use std::path::PathBuf;
 
+    use gadk_platform::time_unix;
     use pretty_assertions::assert_eq;
     use serde_json::Value;
 
@@ -1262,9 +1262,7 @@ mod tests {
             else {
                 continue;
             };
-            let ts = DateTime::parse_from_rfc3339(s(a, "ts"))
-                .unwrap()
-                .with_timezone(&Utc);
+            let ts = time_text::parse(s(a, "ts")).unwrap();
             let got = gcs_object_path(
                 s(a, "prefix"),
                 ts,
@@ -1396,5 +1394,25 @@ mod tests {
             };
             assert_eq!(safe_upload_error_summary(&err), want, "{name}");
         }
+    }
+
+    /// Object names, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn object_dates_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
+        assert_eq!(go_zero_time(), times[3]);
+
+        let got = serde_json::json!(
+            times.map(|t| gcs_object_path("pre", t, "trace", "span", "event", 0, 1, ".txt"))
+        );
+        let recorded: Value =
+            serde_json::from_str(include_str!("../../testdata/time/object_path.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

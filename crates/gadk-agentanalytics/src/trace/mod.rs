@@ -37,11 +37,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use gadk_agent::{ActivationId, Agent, InvocationContext, ParentMap};
 use gadk_engine::llm::llm_agent_config;
 use gadk_engine::telemetry::d6::SpanIds;
 use gadk_session::ReadonlyState;
+use jiff::Timestamp;
 #[cfg(test)]
 use tokio_util::sync::CancellationToken;
 
@@ -88,7 +88,7 @@ pub(crate) const NO_FRAME: u64 = u64::MAX;
 pub(crate) type TraceError = Arc<Error>;
 
 /// The manager's clock (a field, so tests can replace it).
-pub(crate) type Clock = Arc<dyn Fn() -> DateTime<Utc> + Send + Sync>;
+pub(crate) type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
 
 /// The manager's log sink (`Config.logf`): receives the formatted line.
 pub(crate) type LogFn = Arc<dyn Fn(&str) + Send + Sync>;
@@ -349,10 +349,11 @@ pub(crate) mod testkit {
 
     use std::sync::Arc;
 
-    use chrono::{DateTime, Duration, TimeZone, Utc};
     use gadk_agent::{Agent, AgentConfig, Mode, ParentMap};
     use gadk_engine::llm::LlmAgentConfig;
     use gadk_engine::{llm_agent, parallel_agent, sequential_agent};
+    use gadk_platform::time_text;
+    use jiff::{SignedDuration, Timestamp};
     use parking_lot::Mutex;
 
     use super::{Clock, Identity};
@@ -430,21 +431,21 @@ pub(crate) mod testkit {
 
     /// A manual clock starting at 2026-01-01T00:00:00Z.
     #[derive(Clone)]
-    pub(crate) struct ManualClock(Arc<Mutex<DateTime<Utc>>>);
+    pub(crate) struct ManualClock(Arc<Mutex<Timestamp>>);
 
     impl ManualClock {
         pub(crate) fn new() -> ManualClock {
             ManualClock(Arc::new(Mutex::new(
-                Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
+                time_text::parse("2026-01-01T00:00:00Z").unwrap(),
             )))
         }
 
         /// Moves the clock forward by `ms` milliseconds.
         pub(crate) fn advance_ms(&self, ms: i64) {
-            *self.0.lock() += Duration::milliseconds(ms);
+            *self.0.lock() += SignedDuration::from_millis(ms);
         }
 
-        pub(crate) fn now(&self) -> DateTime<Utc> {
+        pub(crate) fn now(&self) -> Timestamp {
             *self.0.lock()
         }
 

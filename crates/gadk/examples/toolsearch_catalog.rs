@@ -26,6 +26,7 @@ use gadk::agent::{Agent, Context, ReadonlyContext, Tool, ToolError, Toolset};
 use gadk::engine::llm::LlmAgentConfig;
 use gadk::engine::tool::{FunctionTool, FunctionToolConfig};
 use gadk::model::Llm;
+use gadk::platform::time_text::{self, Fraction};
 use gadk::tools::toolsearch;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -148,7 +149,7 @@ async fn get_current_time(_ctx: Context, _args: Empty) -> Result<TimeResult, Too
     // RFC 3339 in UTC: the platform clock is UTC.
     let now = gadk::platform::Platform::default().now();
     Ok(TimeResult {
-        time: now.format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        time: time_text::format_with(now, Fraction::Secs),
     })
 }
 

@@ -19,13 +19,13 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, Utc};
 use futures::StreamExt as _;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use gadk_eval::{JudgeBackend, JudgeOutcome, JudgeRequest, RunTranscript, ToolCall, TurnRecord};
 use gadk_genai::{Content, ROLE_MODEL};
 use gadk_model::{Llm, LlmRequest, LlmResponse, ModelError};
+use jiff::Timestamp;
 use serde_json::Map;
 
 use crate::run::ProductionRun;
@@ -115,8 +115,8 @@ impl JudgeBackend for FakeBackend {
 }
 
 /// `secs` after the Unix epoch.
-pub(crate) fn at(secs: i64) -> DateTime<Utc> {
-    DateTime::from_timestamp(secs, 0).unwrap()
+pub(crate) fn at(secs: i64) -> Timestamp {
+    gadk_platform::time_unix::from_unix(secs, 0).unwrap()
 }
 
 /// A complete run `id` of agent `agent` started at `at(started)` with `turns` of

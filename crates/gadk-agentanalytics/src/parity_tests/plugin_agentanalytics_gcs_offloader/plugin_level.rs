@@ -34,6 +34,7 @@ use gadk_genai::{
     GenerateContentResponseUsageMetadata, Part,
 };
 use gadk_model::{BodyStream, HttpClient, LlmRequest, LlmResponse, ModelError, ReqwestClient};
+use gadk_platform::time_text;
 use pretty_assertions::assert_eq;
 use serde_json::{Map, Value, json};
 use tokio::time::Instant;
@@ -132,7 +133,7 @@ pub(crate) fn content_parts_of(row: &Row) -> Vec<Row> {
 /// its objects.
 fn row_date(row: &Row) -> String {
     row.timestamp("timestamp")
-        .map(|ts| ts.format("%Y-%m-%d").to_string())
+        .map(|ts| time_text::format_pattern(ts, "%Y-%m-%d"))
         .unwrap_or_default()
 }
 

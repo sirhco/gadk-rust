@@ -23,13 +23,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{TimeZone, Utc};
 use gadk_agent::Tool;
 use gadk_genai::{
     Content, FunctionCall, FunctionDeclaration, FunctionResponse,
     GenerateContentResponseUsageMetadata, MediaModality, ModalityTokenCount, Part, Schema, Type,
 };
 use gadk_model::{LlmRequest, LlmResponse, ModelError};
+use gadk_platform::time_text;
 use gadk_session::{Event, EventActions, EventCompaction, NodeInfo, RequestInput};
 use parking_lot::Mutex;
 use pretty_assertions::assert_eq;
@@ -440,8 +440,8 @@ async fn test_doc_parity_agent_response_excludes_long_running_tools_and_compacti
 
     // Actions.Compaction suppresses AGENT_RESPONSE even when text is present.
     let compaction = EventCompaction {
-        start_timestamp: Utc.with_ymd_and_hms(2026, 10, 10, 1, 0, 0).unwrap(),
-        end_timestamp: Utc.with_ymd_and_hms(2026, 10, 10, 1, 5, 0).unwrap(),
+        start_timestamp: time_text::parse("2026-10-10T01:00:00Z").unwrap(),
+        end_timestamp: time_text::parse("2026-10-10T01:05:00Z").unwrap(),
         compacted_content: Some(text_content("model", "compacted summary")),
         excluded_events: Vec::new(),
     };

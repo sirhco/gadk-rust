@@ -19,10 +19,10 @@
 //! ```
 //! use std::sync::Arc;
 //!
-//! use chrono::{TimeZone, Utc};
 //! use gadk_analytics::testutil::{FakeHttp, reply};
 //! use gadk_analytics::{AnalyticsSource, BigQueryTable};
 //! use gadk_bigquery::{BigQueryClient, NoAuth};
+//! use jiff::{SignedDuration, Timestamp};
 //!
 //! # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
 //! // One scripted `jobs.query` reply: a single breakdown row.
@@ -43,8 +43,8 @@
 //!     BigQueryTable::new("data-proj", "agent_analytics", "agent_events"),
 //!     1_073_741_824,
 //! );
-//! let end = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
-//! let breakdown = source.breakdown(end - chrono::TimeDelta::hours(24), end).await?;
+//! let end: Timestamp = "2026-11-20T12:00:00Z".parse().unwrap();
+//! let breakdown = source.breakdown(end - SignedDuration::from_hours(24), end).await?;
 //! assert_eq!(breakdown.cells.len(), 1);
 //! // The fake records each request: here the one `jobs.query` call, run in the billing project.
 //! assert_eq!(
@@ -63,10 +63,11 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use chrono::{DateTime, Utc};
 use futures::StreamExt as _;
 use gadk_model::{BodyStream, HttpClient, ModelError};
+use gadk_platform::time_unix;
 use http::{HeaderMap, Method, StatusCode};
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 /// One request the fake client saw.
@@ -267,8 +268,8 @@ pub const USER_FIELDS: [(&str, &str); 12] = [
 pub type ModelCells<'a> = Option<(&'a str, [u64; 4])>;
 
 /// A TIMESTAMP cell as `jobs.query` sends it (microseconds since the epoch).
-fn ts_cell(t: DateTime<Utc>) -> Value {
-    Value::from(t.timestamp_micros().to_string())
+fn ts_cell(t: Timestamp) -> Value {
+    Value::from(time_unix::micros(t).to_string())
 }
 
 /// The model, input, cached, output and reasoning cells of `model`.
@@ -288,8 +289,8 @@ pub fn session_cells(
     id: &str,
     user: &str,
     agent: &str,
-    first: DateTime<Utc>,
-    last: DateTime<Utc>,
+    first: Timestamp,
+    last: Timestamp,
     counts: [u64; 4],
     model: ModelCells<'_>,
 ) -> Vec<Value> {
@@ -311,7 +312,7 @@ pub fn session_cells(
 pub fn user_cells(
     user: Option<&str>,
     counts: [u64; 5],
-    last: DateTime<Utc>,
+    last: Timestamp,
     model: ModelCells<'_>,
 ) -> Vec<Value> {
     let mut cells = vec![user.map_or(Value::Null, Value::from)];
@@ -359,9 +360,9 @@ pub struct TurnCells<'a> {
     /// The trace id (`None` is NULL).
     pub trace_id: Option<&'a str>,
     /// The turn's first activity row.
-    pub start: DateTime<Utc>,
+    pub start: Timestamp,
     /// The `INVOCATION_COMPLETED` time (`None` is NULL).
-    pub end: Option<DateTime<Utc>>,
+    pub end: Option<Timestamp>,
     /// The error count.
     pub errors: u64,
     /// The `TOOL_STARTING` tool names, in call order.
@@ -375,7 +376,7 @@ pub struct TurnCells<'a> {
 impl<'a> TurnCells<'a> {
     /// Invocation `invocation_id` starting at `start`, with no trace, no completion, no errors,
     /// no tools, no tokens and no scores.
-    pub fn new(invocation_id: &'a str, start: DateTime<Utc>) -> Self {
+    pub fn new(invocation_id: &'a str, start: Timestamp) -> Self {
         Self {
             invocation_id,
             trace_id: None,
@@ -446,7 +447,7 @@ pub fn pending_reply(rows: Vec<Vec<Value>>) -> Result<(u16, String), String> {
 /// The cells of one pending row without judge scores; no `prompts` is a NULL array.
 pub fn pending_cells(
     trace_id: &str,
-    first: DateTime<Utc>,
+    first: Timestamp,
     prompts: &[&str],
     thumbs_down: u64,
 ) -> Vec<Value> {
@@ -457,7 +458,7 @@ pub fn pending_cells(
 /// no `judge` is a NULL array.
 pub fn pending_judge_cells(
     trace_id: &str,
-    first: DateTime<Utc>,
+    first: Timestamp,
     prompts: &[&str],
     thumbs_down: u64,
     judge: &[(&str, f64, bool)],
@@ -485,7 +486,7 @@ pub fn pending_judge_cells(
     };
     vec![
         Value::from(trace_id),
-        Value::from(first.timestamp_micros().to_string()),
+        Value::from(time_unix::micros(first).to_string()),
         prompts,
         Value::from(thumbs_down.to_string()),
         judge,

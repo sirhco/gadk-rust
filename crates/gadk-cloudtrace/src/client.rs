@@ -18,8 +18,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use chrono::{DateTime, SecondsFormat, Utc};
 use gadk_model::{HttpClient, ModelError, ReqwestClient, collect_body, transport_error_detail};
+use gadk_platform::time_text;
 use http::{HeaderValue, Method};
 use serde::de::DeserializeOwned;
 
@@ -112,8 +112,8 @@ impl CloudTraceClient {
         url.push_str(&format!(
             "&pageSize={}&startTime={}&endTime={}",
             req.page_size,
-            encode(&rfc3339(req.start)),
-            encode(&rfc3339(req.end)),
+            encode(&time_text::format(req.start)),
+            encode(&time_text::format(req.end)),
         ));
         let terms: Vec<String> = req.filters.iter().filter_map(Filter::term).collect();
         if !terms.is_empty() {
@@ -206,11 +206,6 @@ fn transport(err: ModelError) -> TraceError {
     })
 }
 
-/// RFC 3339 in UTC with a `Z` suffix and only the fractional digits needed.
-fn rfc3339(t: DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(SecondsFormat::AutoSi, true)
-}
-
 /// Percent-encodes every byte except the RFC 3986 unreserved characters
 /// (`A-Z a-z 0-9 - . _ ~`), as uppercase `%XX`.
 fn encode(s: &str) -> String {
@@ -230,10 +225,11 @@ mod tests {
     use std::collections::{BTreeMap, VecDeque};
     use std::sync::Mutex;
 
-    use chrono::TimeZone;
     use futures::StreamExt as _;
     use gadk_model::BodyStream;
+    use gadk_platform::time_unix;
     use http::{HeaderMap, StatusCode};
+    use jiff::{SignedDuration, Timestamp};
     use serde_json::{Value, json};
 
     use super::*;
@@ -342,18 +338,18 @@ mod tests {
         Ok((200, body.to_string()))
     }
 
-    fn end() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 16, 12, 0, 0).unwrap()
+    fn end() -> Timestamp {
+        time_text::parse("2026-11-16T12:00:00Z").unwrap()
     }
 
-    fn time(s: &str) -> DateTime<Utc> {
-        s.parse().unwrap()
+    fn time(s: &str) -> Timestamp {
+        time_text::parse_relaxed(s).unwrap()
     }
 
     /// The console's list request: the hour before `end()`, `ROOTSPAN`, newest first, 50 a page.
     fn console_list(filters: Vec<Filter>) -> ListRequest {
         ListRequest {
-            start: end() - chrono::TimeDelta::hours(1),
+            start: end() - SignedDuration::from_hours(1),
             end: end(),
             view: View::RootSpan,
             filters,
@@ -432,7 +428,7 @@ mod tests {
     async fn list_skips_empty_filters_and_applies_the_window() {
         let http = FakeHttp::new(vec![ok(json!({}))]);
         let req = ListRequest {
-            start: end() - chrono::TimeDelta::days(7),
+            start: end() - SignedDuration::from_hours(24 * 7),
             ..console_list(vec![
                 Filter::Root(String::new()),
                 label("gen_ai.agent.name", ""),
@@ -839,5 +835,22 @@ mod tests {
             assert_eq!(values, vec!["proj"], "{}", s.uri);
             assert_eq!(s.headers["authorization"], "Bearer t0k");
         }
+    }
+
+    /// Query times, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn query_times_match_the_recording() {
+        let got = json!(
+            [
+                (1_767_323_045, 123_456_789),
+                (1_767_323_045, 120_000_000),
+                (1_767_323_045, 0),
+                (-2, 999_999_500),
+            ]
+            .map(|(secs, nanos)| time_text::format(time_unix::from_unix(secs, nanos).unwrap()))
+        );
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/query.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

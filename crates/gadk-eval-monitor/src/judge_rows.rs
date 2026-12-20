@@ -20,8 +20,8 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, Utc};
 use gadk_eval::{Outcome, ScoreResult};
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::error::MonitorError;
@@ -228,7 +228,7 @@ pub trait ScoreSink: Send + Sync {
     async fn existing(
         &self,
         rows: &[JudgeRow],
-        since: DateTime<Utc>,
+        since: Timestamp,
     ) -> Result<HashSet<(String, String)>, MonitorError>;
     /// Inserts `rows` (at most [`JUDGE_ROWS_PER_INSERT`]) in one statement.
     async fn insert(&self, rows: &[JudgeRow], author: &str) -> Result<(), MonitorError>;
@@ -244,7 +244,7 @@ pub trait ScoreSink: Send + Sync {
 pub async fn write_judge_rows(
     sink: &dyn ScoreSink,
     rows: Vec<JudgeRow>,
-    since: DateTime<Utc>,
+    since: Timestamp,
     author: &str,
 ) -> Result<WriteOutcome, MonitorError> {
     if rows.is_empty() {

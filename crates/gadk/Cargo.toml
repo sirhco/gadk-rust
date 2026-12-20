@@ -114,6 +114,8 @@ gadk-openapi = { workspace = true, optional = true }
 gadk-prompts = { workspace = true, optional = true }
 gadk-prompts-firestore = { workspace = true, optional = true }
 gadk-eval = { workspace = true, optional = true }
+# Re-exported as `gadk::jiff`: its types are in gadk's public APIs.
+jiff = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
@@ -143,8 +145,6 @@ opentelemetry = { workspace = true }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
-# The oauth_calendar example puts today's date in its instruction.
-chrono = { workspace = true }
 
 [[example]]
 name = "quickstart"
@@ -172,6 +172,9 @@ required-features = ["gemini"]
 
 [[example]]
 name = "workflow"
+
+[[example]]
+name = "migrating_to_0_6"
 
 [[example]]
 name = "bidi"

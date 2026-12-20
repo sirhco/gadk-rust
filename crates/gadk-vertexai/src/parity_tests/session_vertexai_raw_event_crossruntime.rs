@@ -17,9 +17,9 @@
 //! with other ADK runtimes, so its keys are camelCase and a dump written by adk-python reads
 //! back.
 
-use chrono::DateTime;
 use gadk_genai::{Content, Transcription};
 use gadk_model::LlmResponse;
+use gadk_platform::time_unix;
 use gadk_session::{Event, EventActions, NodeInfo, RequestInput};
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
@@ -42,7 +42,7 @@ fn test_raw_event_wire_keys_are_camel_case() {
             ..Default::default()
         },
         id: "evt-1".into(),
-        timestamp: DateTime::from_timestamp(1_733_040_000, 0).unwrap(),
+        timestamp: time_unix::from_unix(1_733_040_000, 0).unwrap(),
         invocation_id: "inv-1".into(),
         branch: "root.planner".into(),
         author: "planner".into(),
@@ -137,7 +137,7 @@ fn test_event_from_raw_event_decodes_other_runtime_dump() {
     // field unset.
     assert_eq!(
         got.timestamp,
-        DateTime::from_timestamp(1_733_040_000, 0).unwrap(),
+        time_unix::from_unix(1_733_040_000, 0).unwrap(),
         "Timestamp"
     );
 

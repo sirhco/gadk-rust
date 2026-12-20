@@ -17,9 +17,9 @@
 use std::cmp::Reverse;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use gadk_eval::JudgeBackend;
 use gadk_model::Llm;
+use jiff::Timestamp;
 
 use crate::batch::{BatchPredictor, RecordingJudge, judge_in_batch};
 use crate::error::MonitorError;
@@ -48,7 +48,7 @@ pub(crate) use gadk_guard::run::{check_judge, gemini_backend, score_runs};
 #[derive(Debug, Clone)]
 pub struct Monitor {
     concurrency: usize,
-    now: Option<DateTime<Utc>>,
+    now: Option<Timestamp>,
 }
 
 impl Default for Monitor {
@@ -73,7 +73,7 @@ impl Monitor {
     }
 
     /// Uses `now` as the end of the window and the report time instead of the current time.
-    pub fn now(mut self, now: DateTime<Utc>) -> Self {
+    pub fn now(mut self, now: Timestamp) -> Self {
         self.now = Some(now);
         self
     }
@@ -186,8 +186,8 @@ impl Monitor {
         &self,
         spec: &MonitorSpec,
         source: &dyn TranscriptSource,
-    ) -> Result<(DateTime<Utc>, TranscriptQuery, Vec<ProductionRun>), MonitorError> {
-        let now = self.now.unwrap_or_else(Utc::now);
+    ) -> Result<(Timestamp, TranscriptQuery, Vec<ProductionRun>), MonitorError> {
+        let now = self.now.unwrap_or_else(Timestamp::now);
         let q = spec.query(now);
         let mut runs = source.list(&q).await?;
         runs.sort_by_key(|r| Reverse(r.started_at));
@@ -199,7 +199,7 @@ impl Monitor {
 /// The report of `spec` over the window of `q` ending `now`, with the scored `runs`.
 fn report(
     spec: &MonitorSpec,
-    now: DateTime<Utc>,
+    now: Timestamp,
     q: &TranscriptQuery,
     runs: Vec<MonitoredRun>,
 ) -> MonitorReport {

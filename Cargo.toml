@@ -116,7 +116,9 @@ serde-saphyr = { version = "2.1.1", default-features = false, features = ["seria
 thiserror = "2.0.21"
 tracing = "0.1.44"
 uuid = { version = "1.29.0", features = ["v4"] }
+# Only gadk-a2a: a2a-lf's message types use it.
 chrono = { version = "0.4.45", features = ["serde"] }
+jiff = { version = "1.1.1", features = ["serde"] }
 bytes = { version = "1.12.1", features = ["serde"] }
 base64 = "0.23.1"
 http = "1.5.0"
@@ -138,12 +140,12 @@ async-stream = "0.3.6"
 unicode-properties = "0.1.5"
 unicode-normalization = "0.1.26"
 unicode_names2 = "4.0.0"
-rmcp = { version = "3.9.0", default-features = false }
+rmcp = { version = "3.16.0", default-features = false }
 hyper = { version = "1.12.0", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
 tower = { version = "0.5.3", default-features = false }
 rand = "0.10.3"
-sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "chrono"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "time"] }
 tempfile = "3.27.0"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "ws", "matched-path"] }
 jsonwebtoken = { version = "11.1.0", default-features = false, features = ["use_pem", "aws_lc_rs"] }

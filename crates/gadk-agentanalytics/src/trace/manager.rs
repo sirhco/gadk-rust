@@ -32,10 +32,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use gadk_agent::fiber::SCHEDULER_CREATOR;
 use gadk_agent::{Agent, go_quote};
 use gadk_engine::telemetry::d6::SpanIds;
+use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 
@@ -149,7 +149,7 @@ pub(crate) struct TraceManager {
 }
 
 impl TraceManager {
-    /// Creates a manager with `MAX_TRACKED_INVOCATIONS`, `INVOCATION_TTL`, `Utc::now`, a new
+    /// Creates a manager with `MAX_TRACKED_INVOCATIONS`, `INVOCATION_TTL`, `Timestamp::now`, a new
     /// trace seed and no `logf`.
     pub(crate) fn new() -> TraceManager {
         TraceManager {
@@ -158,7 +158,7 @@ impl TraceManager {
             logf: None,
             max_tracked: MAX_TRACKED_INVOCATIONS,
             ttl: INVOCATION_TTL,
-            now: Arc::new(Utc::now),
+            now: Arc::new(Timestamp::now),
         }
     }
 
@@ -294,10 +294,10 @@ impl TraceManager {
     }
 
     /// The cutoff instant (Unix nanoseconds) of `now` minus the TTL.
-    fn cutoff(&self, now: DateTime<Utc>) -> i64 {
-        chrono::Duration::from_std(self.ttl)
+    fn cutoff(&self, now: Timestamp) -> i64 {
+        SignedDuration::try_from(self.ttl)
             .ok()
-            .and_then(|ttl| now.checked_sub_signed(ttl))
+            .and_then(|ttl| now.checked_sub(ttl).ok())
             .map_or(i64::MIN, unix_nanos)
     }
 
@@ -308,7 +308,7 @@ impl TraceManager {
     pub(crate) fn evict_locked(
         &self,
         st: &mut ManagerState,
-        now: DateTime<Utc>,
+        now: Timestamp,
         keep: &str,
     ) -> Vec<String> {
         let cutoff = self.cutoff(now);
@@ -357,7 +357,7 @@ impl TraceManager {
     pub(crate) fn mark_evicted_locked(
         &self,
         st: &mut ManagerState,
-        now: DateTime<Utc>,
+        now: Timestamp,
         invocation_id: &str,
         inv: Option<&InvocationTrace>,
     ) {
@@ -486,7 +486,7 @@ impl TraceManager {
         completed: &mut CompletedTrace,
         sc: Option<SpanIds>,
         trace_id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Arc<InvocationTrace> {
         if completed
             .live_pending

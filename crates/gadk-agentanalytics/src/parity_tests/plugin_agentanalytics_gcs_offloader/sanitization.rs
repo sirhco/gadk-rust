@@ -22,8 +22,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use chrono::{DateTime, Utc};
 use gadk_genai::{Content, Part};
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 
 use super::super::plugin_agentanalytics_batch_processor::support::{queued_row, utc};
@@ -43,7 +43,7 @@ use crate::row::{Row, RowValue};
 /// Cloud Storage's 1,024-byte object name limit (Go's test pins it as `wantObjectLimit`).
 const WANT_OBJECT_LIMIT: usize = 1024;
 
-fn ts() -> DateTime<Utc> {
+fn ts() -> Timestamp {
     utc(2026, 3, 4, 5, 6, 7, 0)
 }
 

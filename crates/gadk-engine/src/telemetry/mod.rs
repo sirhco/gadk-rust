@@ -44,10 +44,11 @@ pub(crate) mod span_digest;
 
 pub use env::set_env_provider;
 
-use chrono::{DateTime, Utc};
 use gadk_genai::GenerateContentResponseUsageMetadata;
 use gadk_model::Backend;
+use gadk_platform::time_unix;
 use gadk_session::{Event, zero_time};
+use jiff::Timestamp;
 use serde_json::Value;
 
 use attrs::SpanError;
@@ -282,12 +283,12 @@ pub(crate) fn gen_ai_system(backend: Option<Backend>) -> Option<&'static str> {
 }
 
 /// Seconds since the Unix epoch as a float: nanoseconds since the epoch divided by 1e9.
-pub(crate) fn epoch_seconds(t: DateTime<Utc>) -> f64 {
-    match t.timestamp_nanos_opt() {
-        Some(n) => n as f64 / 1e9,
+pub(crate) fn epoch_seconds(t: Timestamp) -> f64 {
+    match i64::try_from(t.as_nanosecond()) {
+        Ok(n) => n as f64 / 1e9,
         // Outside the range of nanoseconds since the epoch: whole seconds plus the sub-second part.
         // Never reached for a recorded bound, which is omitted when zero.
-        None => t.timestamp() as f64 + f64::from(t.timestamp_subsec_nanos()) / 1e9,
+        Err(_) => time_unix::secs(t) as f64 + f64::from(time_unix::subsec_nanos(t)) / 1e9,
     }
 }
 
@@ -622,9 +623,7 @@ mod tests {
 
     #[test]
     fn epoch_seconds_matches_go_and_gen_ai_system_matches_semconv() {
-        let t = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:01.5Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
+        let t = gadk_platform::time_text::parse("2026-01-01T00:00:01.5Z").unwrap();
         assert_eq!(epoch_seconds(t), 1_767_225_601.5);
         assert_eq!(
             gen_ai_system(Some(gadk_model::Backend::GeminiApi)),
@@ -635,6 +634,23 @@ mod tests {
             Some("gcp.vertex_ai")
         );
         assert_eq!(gen_ai_system(None), None);
+    }
+
+    /// Epoch values, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn epoch_seconds_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
+
+        let got = serde_json::json!(times.map(epoch_seconds));
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/time/epoch_seconds.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 
     #[tokio::test]
@@ -671,7 +687,7 @@ mod tests {
             };
             ev.actions.compaction = Some(gadk_session::EventCompaction {
                 start_timestamp: gadk_session::zero_time(),
-                end_timestamp: chrono::DateTime::from_timestamp(1_767_225_604, 0).unwrap(),
+                end_timestamp: time_unix::from_unix(1_767_225_604, 0).unwrap(),
                 compacted_content: None,
                 excluded_events: vec![],
             });

@@ -17,13 +17,13 @@
 
 #![allow(clippy::unwrap_used)]
 
-use chrono::TimeDelta;
 use gadk_a2a::a2a;
 use gadk_a2a::convert::{to_a2a_meta_key, to_a2a_parts, to_genai_part, to_genai_parts};
 use gadk_genai::{
     Blob, CodeExecutionResult, ExecutableCode, FileData, FunctionCall, FunctionResponse,
     FunctionResponseScheduling, Language, Outcome, Part, VideoMetadata,
 };
+use jiff::SignedDuration;
 use pretty_assertions::assert_eq;
 use serde_json::{Map, Value, json};
 
@@ -118,8 +118,8 @@ fn test_parts_two_way_conversion() {
                     ..Default::default()
                 }),
                 video_metadata: Some(VideoMetadata {
-                    start_offset: TimeDelta::seconds(10),
-                    end_offset: TimeDelta::seconds(25),
+                    start_offset: SignedDuration::from_secs(10),
+                    end_offset: SignedDuration::from_secs(25),
                     fps: Some(2.0),
                 }),
                 ..Default::default()
@@ -337,8 +337,8 @@ fn test_to_gen_ai_parts_reads_video_metadata() {
             Part {
                 inline_data: video_blob(),
                 video_metadata: Some(VideoMetadata {
-                    start_offset: TimeDelta::milliseconds(1500),
-                    end_offset: TimeDelta::milliseconds(3250),
+                    start_offset: SignedDuration::from_millis(1500),
+                    end_offset: SignedDuration::from_millis(3250),
                     fps: None,
                 }),
                 ..Default::default()

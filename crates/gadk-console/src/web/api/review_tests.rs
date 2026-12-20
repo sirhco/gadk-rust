@@ -16,11 +16,11 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, TimeDelta, Utc};
 use gadk_analytics::testutil::{
     FakeHttp, param_value, pending_cells, pending_judge_cells, pending_reply,
 };
 use http::StatusCode;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
 
 use super::openapi_tests::assert_matches_pointer;
@@ -33,8 +33,8 @@ const A: &str = "0123456789abcdef0123456789abcdef";
 const B: &str = "fedcba9876543210fedcba9876543210";
 
 /// `fixed_now` minus `secs` seconds and 250 microseconds.
-fn ago(secs: i64) -> DateTime<Utc> {
-    fixed_now() - TimeDelta::seconds(secs) - TimeDelta::microseconds(250)
+fn ago(secs: i64) -> Timestamp {
+    fixed_now() - SignedDuration::from_secs(secs) - SignedDuration::from_micros(250)
 }
 
 #[tokio::test]

@@ -107,7 +107,7 @@ fn payloads() -> Vec<(&'static str, Part)> {
 
 fn video_metadata() -> VideoMetadata {
     VideoMetadata {
-        end_offset: chrono::TimeDelta::seconds(1),
+        end_offset: jiff::SignedDuration::from_secs(1),
         ..Default::default()
     }
 }

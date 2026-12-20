@@ -36,7 +36,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 
 use self::support::{
@@ -137,7 +137,7 @@ async fn test_batch_processor_data_types() {
     inject_stream(&bp, ok_stream(&counts)).await;
 
     let row = qrow(&[
-        ("timestamp", RowValue::Timestamp(Utc::now())),
+        ("timestamp", RowValue::Timestamp(Timestamp::now())),
         ("event_type", "data_types_test".into()),
         ("agent", "test_agent".into()),
         ("session_id", "sess-123".into()),
@@ -251,14 +251,14 @@ async fn test_batch_processor_content_parts_edge_cases() {
         (
             "Missing content_parts",
             qrow(&[
-                ("timestamp", RowValue::Timestamp(Utc::now())),
+                ("timestamp", RowValue::Timestamp(Timestamp::now())),
                 ("event_type", "missing_parts".into()),
             ]),
         ),
         (
             "Nil content_parts",
             qrow(&[
-                ("timestamp", RowValue::Timestamp(Utc::now())),
+                ("timestamp", RowValue::Timestamp(Timestamp::now())),
                 ("event_type", "nil_parts".into()),
                 ("content_parts", RowValue::Null),
             ]),
@@ -266,7 +266,7 @@ async fn test_batch_processor_content_parts_edge_cases() {
         (
             "Empty content_parts",
             qrow(&[
-                ("timestamp", RowValue::Timestamp(Utc::now())),
+                ("timestamp", RowValue::Timestamp(Timestamp::now())),
                 ("event_type", "empty_parts".into()),
                 ("content_parts", RowValue::Parts(Vec::new())),
             ]),
@@ -274,7 +274,7 @@ async fn test_batch_processor_content_parts_edge_cases() {
         (
             "Invalid type content_parts",
             qrow(&[
-                ("timestamp", RowValue::Timestamp(Utc::now())),
+                ("timestamp", RowValue::Timestamp(Timestamp::now())),
                 ("event_type", "invalid_parts".into()),
                 ("content_parts", "not a slice".into()),
             ]),

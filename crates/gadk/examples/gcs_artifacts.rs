@@ -27,6 +27,7 @@ use gadk::artifact::{
 };
 use gadk::artifact_gcs::{GcsArtifactService, GcsConfig};
 use gadk::genai::Part;
+use gadk::platform::time_text;
 
 const APP_NAME: &str = "gcs_artifacts_example";
 const USER_ID: &str = "example_user";
@@ -90,7 +91,9 @@ async fn main() -> anyhow::Result<()> {
     if let Some(v) = version.artifact_version {
         println!(
             "version {} is {} ({})",
-            v.version, v.canonical_uri, v.create_time
+            v.version,
+            v.canonical_uri,
+            time_text::format(v.create_time)
         );
     }
 

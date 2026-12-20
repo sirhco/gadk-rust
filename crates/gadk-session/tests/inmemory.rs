@@ -23,13 +23,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::Duration;
 
-use chrono::{DateTime, TimeZone, Utc};
 use gadk_genai::{Content, Part};
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_text};
 use gadk_session::{
     CreateRequest, Event, EventActions, EventCompaction, GetRequest, InMemorySessionService,
     ListRequest, NodeInfo, RequestInput, Session, SessionService, ToolConfirmation,
 };
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Map, Value, json};
 
 fn delta(pairs: &[(&str, Value)]) -> Option<Map<String, Value>> {
@@ -64,7 +64,7 @@ async fn get(svc: &InMemorySessionService, s: &dyn Session) -> Arc<dyn Session> 
 
 #[tokio::test]
 async fn test_in_memory_service_create_uses_providers() {
-    let fixed_time = Utc.with_ymd_and_hms(2024, 1, 2, 3, 4, 5).unwrap();
+    let fixed_time = time_text::parse("2024-01-02T03:04:05Z").unwrap();
     let platform = Platform::default()
         .with_time(move || fixed_time)
         .with_uuid(|| "fixed-session-id".to_string());
@@ -219,7 +219,7 @@ async fn test_in_memory_state_all_concurrent_set() {
             start.wait().await;
             for i in 0..ITERATIONS {
                 let mut ev = Event {
-                    timestamp: Utc::now(),
+                    timestamp: Timestamp::now(),
                     actions: EventActions {
                         state_delta: delta(&[(&format!("w{w}_k{i}"), json!(i))]),
                         ..Default::default()
@@ -318,7 +318,7 @@ async fn test_in_memory_session_append_event_deadlock() {
     // Event with StateDelta to trigger updateSessionState.
     let mut event = Event {
         id: "event1".into(),
-        timestamp: Utc::now(),
+        timestamp: Timestamp::now(),
         actions: EventActions {
             state_delta: delta(&[("test_key", json!("test_value"))]),
             ..Default::default()
@@ -343,7 +343,7 @@ async fn test_in_memory_service_append_event_preserves_input_event_temp_state() 
 
     let mut event = Event {
         id: "event1".into(),
-        timestamp: Utc::now(),
+        timestamp: Timestamp::now(),
         actions: EventActions {
             state_delta: delta(&[("temp:k1", json!("v1")), ("sk", json!("v2"))]),
             ..Default::default()
@@ -392,7 +392,7 @@ async fn test_in_memory_service_append_event_strips_temp_keys_from_canonical_rec
 
     let mut event = Event {
         id: "event1".into(),
-        timestamp: Utc::now(),
+        timestamp: Timestamp::now(),
         actions: EventActions {
             state_delta: delta(&[("temp:k1", json!("v1")), ("sk", json!("v2"))]),
             ..Default::default()
@@ -430,7 +430,7 @@ async fn test_in_memory_service_append_event_multiple_events_all_stripped() {
     for (i, temp_val) in ["first", "second", "third"].iter().enumerate() {
         let mut event = Event {
             id: format!("event{i}"),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             actions: EventActions {
                 state_delta: delta(&[("temp:turn", json!(temp_val)), ("turn", json!(i))]),
                 ..Default::default()
@@ -465,8 +465,8 @@ async fn test_in_memory_service_append_event_copies_compaction() {
     let service = InMemorySessionService::new();
     let sess = create(&service, "app", "user").await;
 
-    let start = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
-    let end = start + chrono::Duration::minutes(1);
+    let start = time_text::parse("2026-01-01T00:00:00Z").unwrap();
+    let end = start + SignedDuration::from_mins(1);
     let mut event = Event {
         id: "c1".into(),
         author: "user".into(),
@@ -488,7 +488,7 @@ async fn test_in_memory_service_append_event_copies_compaction() {
 
     // Rewrite the record through the event we still hold. A stored event must not follow.
     let mine = event.actions.compaction.as_mut().unwrap();
-    mine.end_timestamp = end + chrono::Duration::hours(100);
+    mine.end_timestamp = end + SignedDuration::from_hours(100);
     mine.compacted_content.as_mut().unwrap().parts[0].text = "rewritten after the append".into();
 
     let got = get(&service, sess.as_ref()).await;
@@ -619,7 +619,7 @@ async fn test_in_memory_service_append_event_concurrent_action_map_writes() {
                 };
                 let mut ev = Event {
                     id: format!("e{i}"),
-                    timestamp: Utc::now(),
+                    timestamp: Timestamp::now(),
                     actions: EventActions {
                         state_delta,
                         artifact_delta: Some(BTreeMap::from([(
@@ -671,7 +671,7 @@ async fn test_in_memory_service_append_event_all_temp_keys_stripped_keeps_empty_
 
     let mut event = Event {
         id: "event1".into(),
-        timestamp: Utc::now(),
+        timestamp: Timestamp::now(),
         actions: EventActions {
             state_delta: delta(&[("temp:a", json!(1))]),
             ..Default::default()
@@ -713,7 +713,7 @@ async fn test_in_memory_service_append_event_canonical_record_does_not_alias_liv
 
         let mut event = Event {
             id: "e1".into(),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             actions: EventActions {
                 state_delta: d,
                 ..Default::default()
@@ -809,9 +809,9 @@ async fn create_keeps_temp_keys_like_go() {
 async fn get_applies_num_recent_events_before_after_like_go() {
     let svc = InMemorySessionService::new();
     let sess = create(&svc, "app", "user").await;
-    let base = Utc.with_ymd_and_hms(2025, 1, 1, 0, 0, 0).unwrap();
+    let base = time_text::parse("2025-01-01T00:00:00Z").unwrap();
     let ts: Vec<_> = (1..=5)
-        .map(|i| base + chrono::Duration::seconds(i))
+        .map(|i| base + SignedDuration::from_secs(i))
         .collect();
     for (i, t) in ts.iter().enumerate() {
         let mut ev = Event {
@@ -837,11 +837,8 @@ async fn get_applies_num_recent_events_before_after_like_go() {
 
 /// A service whose clock the test moves: Go passes a time provider per call through ctx; gadk
 /// sets one on the service's Platform and moves the shared instant between calls.
-fn clocked() -> (
-    InMemorySessionService,
-    Arc<parking_lot::Mutex<DateTime<Utc>>>,
-) {
-    let now = Arc::new(parking_lot::Mutex::new(Utc.timestamp_opt(0, 0).unwrap()));
+fn clocked() -> (InMemorySessionService, Arc<parking_lot::Mutex<Timestamp>>) {
+    let now = Arc::new(parking_lot::Mutex::new(Timestamp::UNIX_EPOCH));
     let clock = now.clone();
     let svc =
         InMemorySessionService::with_platform(Platform::default().with_time(move || *clock.lock()));
@@ -863,15 +860,15 @@ async fn create_with_id(svc: &InMemorySessionService, user: &str, id: &str) -> A
 #[tokio::test]
 async fn test_in_memory_service_list_ordered_by_last_update_time() {
     let (svc, clock) = clocked();
-    let base = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+    let base = time_text::parse("2026-01-01T00:00:00Z").unwrap();
     let mut created = BTreeMap::new();
     for (i, id) in ["a", "b", "c"].into_iter().enumerate() {
-        *clock.lock() = base + chrono::Duration::seconds(i as i64);
+        *clock.lock() = base + SignedDuration::from_secs(i as i64);
         created.insert(id, create_with_id(&svc, "u", id).await);
     }
     // Make the oldest session the most recently active one.
     let mut ev = Event::new(&Platform::default(), "inv");
-    ev.timestamp = base + chrono::Duration::minutes(1);
+    ev.timestamp = base + SignedDuration::from_mins(1);
     svc.append_event(created["a"].as_ref(), &mut ev)
         .await
         .unwrap();
@@ -900,13 +897,13 @@ async fn test_in_memory_service_list_ordered_by_last_update_time() {
 async fn test_in_memory_service_get_after_with_out_of_order_timestamps() {
     let svc = InMemorySessionService::new();
     let created = create_with_id(&svc, "user", "s").await;
-    let base = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+    let base = time_text::parse("2026-01-01T00:00:00Z").unwrap();
     // Minutes after base, in append order.
     for minute in [10, 40, 20, 30, 50, 60, 70] {
         let mut event = Event {
             id: format!("e{minute}"),
             author: "agent".into(),
-            timestamp: base + chrono::Duration::minutes(minute),
+            timestamp: base + SignedDuration::from_mins(minute),
             ..Default::default()
         };
         svc.append_event(created.as_ref(), &mut event)
@@ -936,7 +933,7 @@ async fn test_in_memory_service_get_after_with_out_of_order_timestamps() {
                 user_id: "user".into(),
                 session_id: "s".into(),
                 num_recent_events,
-                after: Some(base + chrono::Duration::minutes(25)),
+                after: Some(base + SignedDuration::from_mins(25)),
             })
             .await
             .unwrap();
@@ -952,15 +949,15 @@ async fn test_in_memory_service_get_after_with_out_of_order_timestamps() {
 #[tokio::test]
 async fn test_compare_by_last_update() {
     let (svc, clock) = clocked();
-    let base = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+    let base = time_text::parse("2026-01-01T00:00:00Z").unwrap();
     // At time 0, u2/a ties with u1/a and u1/b. Its session ID sorts before u1/b's but its user
     // ID after, so only user ID then session ID gives the want.
     for (user, id, d) in [
-        ("u2", "x", chrono::Duration::minutes(1)),
-        ("u2", "a", chrono::Duration::zero()),
-        ("u1", "b", chrono::Duration::zero()),
-        ("u1", "c", chrono::Duration::hours(1)),
-        ("u1", "a", chrono::Duration::zero()),
+        ("u2", "x", SignedDuration::from_mins(1)),
+        ("u2", "a", SignedDuration::ZERO),
+        ("u1", "b", SignedDuration::ZERO),
+        ("u1", "c", SignedDuration::from_hours(1)),
+        ("u1", "a", SignedDuration::ZERO),
     ] {
         *clock.lock() = base + d;
         create_with_id(&svc, user, id).await;

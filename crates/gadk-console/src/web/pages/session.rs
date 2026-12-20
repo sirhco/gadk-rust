@@ -106,7 +106,7 @@ fn meta(t: &TurnRow, prices: Option<&PriceTable>) -> Markup {
         |end| {
             format!(
                 "{} ms",
-                thousands((end - t.start).num_milliseconds().max(0) as u64)
+                thousands(u64::try_from(end.duration_since(t.start).as_millis()).unwrap_or(0))
             )
         },
     );

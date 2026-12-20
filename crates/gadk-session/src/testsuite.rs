@@ -25,11 +25,11 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::Arc;
 
-use chrono::{DateTime, Duration, SubsecRound, TimeZone, Utc};
 use gadk_genai::{
     Citation, CitationMetadata, Content, GenerateContentResponseUsageMetadata, GroundingMetadata,
 };
 use gadk_model::LlmResponse;
+use jiff::{SignedDuration, Timestamp, civil::date, tz::Offset};
 use serde_json::{Map, Value, json};
 
 use crate::error::SessionError;
@@ -38,6 +38,7 @@ use crate::service::{
     CreateRequest, DeleteRequest, GetRequest, KEY_PREFIX_TEMP, ListRequest, Session,
     SessionService, State,
 };
+use crate::state_util::truncate_to_micros;
 use crate::toolauth::{
     Config, Credential, CredentialType, OAuth2Auth, OAuthFlow, OAuthFlows, Scheme, SchemeType,
 };
@@ -209,8 +210,10 @@ fn simple_event(id: &str, invocation_id: &str) -> Event {
     }
 }
 
-fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32, nanos: i64) -> DateTime<Utc> {
-    Utc.with_ymd_and_hms(y, mo, d, h, mi, s).unwrap() + Duration::nanoseconds(nanos)
+fn utc(y: i16, mo: i8, d: i8, h: i8, mi: i8, s: i8, nanos: i32) -> Timestamp {
+    Offset::UTC
+        .to_timestamp(date(y, mo, d).at(h, mi, s, nanos))
+        .unwrap()
 }
 
 /// The concatenated text parts of `c`.
@@ -398,7 +401,7 @@ async fn get_with_config_filters(
     let base_time = utc(2025, 1, 1, 0, 0, 0, 0);
     let mut timestamps = Vec::new();
     for i in 1..=num_test_events {
-        let ts = base_time + Duration::seconds(i);
+        let ts = base_time + SignedDuration::from_secs(i);
         timestamps.push(ts);
         let mut event = Event {
             timestamp: ts,
@@ -410,7 +413,7 @@ async fn get_with_config_filters(
     }
 
     let id = created.id().to_string();
-    let get = |num_recent_events: usize, after: Option<DateTime<Utc>>| {
+    let get = |num_recent_events: usize, after: Option<Timestamp>| {
         let s = s.clone();
         let req = GetRequest {
             num_recent_events,
@@ -598,8 +601,8 @@ impl Session for MockSession {
     fn events(&self) -> Vec<Event> {
         Vec::new()
     }
-    fn last_update_time(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn last_update_time(&self) -> Timestamp {
+        Timestamp::now()
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -703,7 +706,7 @@ async fn append_event_compaction_record_round_trips(
     // Nanosecond precision on purpose: a millisecond-truncated fixture cannot tell a
     // faithful backend from one that rounds.
     let start = utc(2026, 3, 4, 5, 6, 7, 123_456_789);
-    let end = start + Duration::seconds(5) + Duration::nanoseconds(987);
+    let end = start + SignedDuration::from_secs(5) + SignedDuration::from_nanos(987);
     let excluded = vec![
         EventRef {
             invocation_id: "inv-1".into(),
@@ -1038,8 +1041,8 @@ async fn append_event_a_hole_still_names_its_event_after_a_round_trip(
         invocation_id: "inv-summary".into(),
         actions: EventActions {
             compaction: Some(EventCompaction {
-                start_timestamp: reference.timestamp - Duration::hours(1),
-                end_timestamp: reference.timestamp + Duration::hours(1),
+                start_timestamp: reference.timestamp - SignedDuration::from_hours(1),
+                end_timestamp: reference.timestamp + SignedDuration::from_hours(1),
                 compacted_content: Some(Content::from_text("summary", "model")),
                 excluded_events: vec![reference],
             }),
@@ -1070,7 +1073,7 @@ async fn append_event_a_hole_still_names_its_event_after_a_round_trip(
     };
     let got = &rng.excluded_events[0];
     if got.invocation_id != event.invocation_id
-        || got.timestamp.trunc_subsecs(6) != event.timestamp.trunc_subsecs(6)
+        || truncate_to_micros(got.timestamp) != truncate_to_micros(event.timestamp)
     {
         t.errorf(format!(
             "the hole no longer names its event after a round trip:\n  hole  = {} @ {}\n  event = {} @ {}",
@@ -1213,14 +1216,14 @@ async fn append_event_with_existing_events(
         .map_err(|e| format!("Setup: create failed: {e}"))?;
     let base_time = utc(2025, 1, 1, 0, 0, 0, 0);
     let mut event1 = Event {
-        timestamp: base_time + Duration::seconds(1),
+        timestamp: base_time + SignedDuration::from_secs(1),
         ..simple_event("event1", "inv1")
     };
     s.append_event(created.as_ref(), &mut event1)
         .await
         .map_err(|e| format!("append_event(1) failed: {e}"))?;
     let mut event2 = Event {
-        timestamp: base_time + Duration::seconds(2),
+        timestamp: base_time + SignedDuration::from_secs(2),
         ..simple_event("event2", "inv2")
     };
     s.append_event(created.as_ref(), &mut event2)

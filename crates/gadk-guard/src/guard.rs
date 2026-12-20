@@ -21,10 +21,11 @@ mod tests;
 
 use std::sync::Arc;
 
-use chrono::{DateTime, TimeDelta, Utc};
 use gadk_eval::JudgeBackend;
 use gadk_model::Llm;
+use gadk_platform::time_unix;
 use gadk_prompts::{Label, PromptStore, Rollout, StoreError};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::error::MonitorError;
 use crate::guard_report::{
@@ -59,7 +60,7 @@ use checks::{Sides, ZRule};
 /// ```
 #[derive(Debug, Clone)]
 pub struct Guard {
-    now: Option<DateTime<Utc>>,
+    now: Option<Timestamp>,
     concurrency: usize,
 }
 
@@ -79,7 +80,7 @@ impl Guard {
     }
 
     /// Uses `t` as the end of the window and the report time instead of the current time.
-    pub fn now(mut self, t: DateTime<Utc>) -> Self {
+    pub fn now(mut self, t: Timestamp) -> Self {
         self.now = Some(t);
         self
     }
@@ -181,8 +182,10 @@ impl Guard {
             return Ok(None);
         };
         let (rule, stats) = z_rule(spec);
-        let now = self.now.unwrap_or_else(Utc::now);
-        let lookback = now - spec.window;
+        let now = self.now.unwrap_or_else(Timestamp::now);
+        // A window longer than the time before `now` starts at the earliest time there is, and a
+        // very negative one at the latest.
+        let lookback = time_unix::saturating_sub(now, spec.window);
         let from = if spec.sequential {
             let probe = GuardQuery::new(
                 spec.prompt.clone(),
@@ -195,7 +198,8 @@ impl Guard {
             source
                 .rollout_start(&probe)
                 .await?
-                .map(|t| t.clamp(lookback, now))
+                // Not `clamp`, which panics when a negative window puts `lookback` after `now`.
+                .map(|t| t.max(lookback).min(now))
                 .unwrap_or(lookback)
         } else {
             lookback
@@ -343,14 +347,16 @@ fn young_step(
     spec: &GuardSpec,
     read: Rollout,
     previous: &GuardReport,
-    now: DateTime<Utc>,
-    min: TimeDelta,
+    now: Timestamp,
+    min: SignedDuration,
 ) -> Option<String> {
     let Action::Ramp(q) = previous.action else {
         return None;
     };
     // A report from the future (clock skew) counts as made now.
-    let age = (now - previous.generated_at).max(TimeDelta::zero());
+    let age = now
+        .duration_since(previous.generated_at)
+        .max(SignedDuration::ZERO);
     (previous.applied
         && previous.prompt == spec.prompt
         && previous.label == spec.label.as_str()

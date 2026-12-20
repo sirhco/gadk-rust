@@ -18,11 +18,11 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use chrono::Utc;
 use gadk_model::{BodyStream, HttpClient, ModelError, ReqwestClient};
 use gadk_session::state_util::trim_temp_delta_state;
 use gadk_session::testsuite::{SuiteOptions, run_named};
 use gadk_session::{CreateRequest, Event, SessionError, SessionService, zero_time};
+use jiff::Timestamp;
 use parking_lot::Mutex;
 use serde_json::{Map, json};
 
@@ -138,7 +138,7 @@ async fn test_vertexai_service_append_event_structural_validation() {
             name: "missing_author",
             session: local(ENGINE_ID2, "user2", "session2"),
             event: Event {
-                timestamp: Utc::now(),
+                timestamp: Timestamp::now(),
                 invocation_id: "4b1f2c3d-uuid".to_owned(),
                 ..Default::default()
             },
@@ -150,7 +150,7 @@ async fn test_vertexai_service_append_event_structural_validation() {
             name: "missing_invocation_id",
             session: local(ENGINE_ID2, "user2", "session2"),
             event: Event {
-                timestamp: Utc::now(),
+                timestamp: Timestamp::now(),
                 author: USER_ID.to_owned(),
                 ..Default::default()
             },

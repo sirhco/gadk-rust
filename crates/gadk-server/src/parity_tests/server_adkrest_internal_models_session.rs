@@ -15,8 +15,7 @@
 
 //! Ports of ADK-Go `server/adkrest/internal/models/session_test.go`.
 
-use chrono::DateTime;
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_unix};
 use gadk_session::{CreateRequest, GetRequest, InMemorySessionService, SessionService};
 
 use crate::rest::models;
@@ -35,7 +34,7 @@ async fn test_from_session_accepts_last_update_in_first_second_of1970() {
         .unwrap();
     let mut event = gadk_session::Event::new(&Platform::default(), "inv");
     event.author = "user".into();
-    event.timestamp = DateTime::from_timestamp(0, 500_000_000).unwrap();
+    event.timestamp = time_unix::from_unix(0, 500_000_000).unwrap();
     let want = event.timestamp;
     service
         .append_event(created.as_ref(), &mut event)

@@ -26,8 +26,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use gadk_model::rest::test_util::{FakeResponse, FakeServer, RecordedRequest};
+use gadk_platform::{time_text, time_unix};
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 use regex::Regex;
 use serde_json::{Map, Value};
@@ -848,12 +849,8 @@ async fn test_views_json_paths_match_emitted_payloads() {
             ..Default::default()
         };
 
-        let compaction_start = DateTime::parse_from_rfc3339("2026-10-10T01:00:00.5Z")
-            .unwrap()
-            .with_timezone(&Utc);
-        let compaction_end = DateTime::parse_from_rfc3339("2026-10-10T01:05:00.25Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let compaction_start = time_text::parse("2026-10-10T01:00:00.5Z").unwrap();
+        let compaction_end = time_text::parse("2026-10-10T01:05:00.25Z").unwrap();
         // Go's compactionRecord{StartTimestamp, EndTimestamp, CompactedContent} as JSON.
         let compaction_record_val = json!({
             "StartTimestamp": "2026-10-10T01:00:00.5Z",
@@ -1313,8 +1310,8 @@ async fn test_views_json_paths_match_emitted_payloads() {
         // 2) 9-digit nanosecond RFC3339 timestamp strings emitted via OnEventCallback and
         //    converted to float64 epoch seconds, and
         // 3) legacy microsecond and 9-digit nanosecond RFC3339 timestamp strings.
-        let want_start_sec = compaction_start.timestamp_micros() as f64 / 1e6;
-        let want_end_sec = compaction_end.timestamp_micros() as f64 / 1e6;
+        let want_start_sec = time_unix::micros(compaction_start) as f64 / 1e6;
+        let want_end_sec = time_unix::micros(compaction_end) as f64 / 1e6;
 
         let compaction_rows = rows_of_type(&rows, EVENT_EVENT_COMPACTION);
         assert_eq!(
@@ -1345,12 +1342,8 @@ async fn test_views_json_paths_match_emitted_payloads() {
             "native EVENT_COMPACTION end_timestamp = {got}, want {want_end_sec}"
         );
 
-        let parsed_nano_start = DateTime::parse_from_rfc3339("2026-10-10T01:00:00.500000123Z")
-            .unwrap()
-            .with_timezone(&Utc);
-        let parsed_nano_end = DateTime::parse_from_rfc3339("2026-10-10T01:05:00.250000987Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let parsed_nano_start = time_text::parse("2026-10-10T01:00:00.500000123Z").unwrap();
+        let parsed_nano_end = time_text::parse("2026-10-10T01:05:00.250000987Z").unwrap();
         let want_nano_start_sec = crate::events::epoch_seconds(Some(parsed_nano_start))
             .as_f64()
             .unwrap();
@@ -1422,9 +1415,9 @@ async fn test_views_json_paths_match_emitted_payloads() {
         });
 
         let want_nano_win_start =
-            DateTime::from_timestamp_micros((want_nano_start_sec * 1e6).round() as i64).unwrap();
+            time_unix::from_micros((want_nano_start_sec * 1e6).round() as i64).unwrap();
         let want_nano_win_end =
-            DateTime::from_timestamp_micros((want_nano_end_sec * 1e6).round() as i64).unwrap();
+            time_unix::from_micros((want_nano_end_sec * 1e6).round() as i64).unwrap();
 
         for (name, content, w_start_sec, w_end_sec, w_win_start, w_win_end) in [
             (
@@ -3461,13 +3454,10 @@ async fn test_views_event_compaction_window_out_of_range_is_null() {
     let content = numeric("1760000000.5", "1760000001");
     let got = eval_compaction_timestamp_sql(&expr_by_alias["window_start"], &content);
     assert!(got.err.is_none(), "window_start: {got:?}");
-    assert_eq!(
-        got.time,
-        DateTime::from_timestamp(1_760_000_000, 500_000_000)
-    );
+    assert_eq!(got.time, time_unix::from_unix(1_760_000_000, 500_000_000));
     let got = eval_compaction_timestamp_sql(&expr_by_alias["window_end"], &content);
     assert!(got.err.is_none(), "window_end: {got:?}");
-    assert_eq!(got.time, DateTime::from_timestamp(1_760_000_001, 0));
+    assert_eq!(got.time, time_unix::from_unix(1_760_000_001, 0));
 
     // The plugin writes such numbers unchanged, so the view meets them.
     use crate::parity_tests::plugin_agentanalytics_bigquery_agent_analytics_plugin::support::{
@@ -4108,15 +4098,13 @@ fn split_json_path_segments(s: &str) -> Vec<String> {
 
 /// Go `parseBigQueryTimestampString`: BigQuery's `SAFE_CAST(string AS TIMESTAMP)` accepts
 /// RFC 3339 with at most 6 fractional digits.
-fn parse_bigquery_timestamp_string(s: &str) -> Result<DateTime<Utc>, String> {
+fn parse_bigquery_timestamp_string(s: &str) -> Result<Timestamp, String> {
     if SUB_MICRO_TIMESTAMP_RE.is_match(s) {
         return Err(format!(
             "BigQuery TIMESTAMP cast rejects >6 fractional digits in {s:?}"
         ));
     }
-    DateTime::parse_from_rfc3339(s)
-        .map(|t| t.with_timezone(&Utc))
-        .map_err(|e| e.to_string())
+    time_text::parse(s).map_err(|e| e.to_string())
 }
 
 /// Go `minBigQueryTimestampMicros` / `maxBigQueryTimestampMicros`.
@@ -4128,13 +4116,13 @@ const MAX_BIGQUERY_TIMESTAMP_MICROS: i64 = 253_402_300_799_999_999;
 #[derive(Debug)]
 struct CompactionEval {
     secs: f64,
-    time: Option<DateTime<Utc>>,
+    time: Option<Timestamp>,
     is_window: bool,
     err: Option<String>,
 }
 
 impl CompactionEval {
-    fn ok(secs: f64, time: Option<DateTime<Utc>>, is_window: bool) -> CompactionEval {
+    fn ok(secs: f64, time: Option<Timestamp>, is_window: bool) -> CompactionEval {
         CompactionEval {
             secs,
             time,
@@ -4216,7 +4204,7 @@ fn eval_compaction_timestamp_sql(expr: &str, content: &Map<String, Value>) -> Co
             None => {
                 let normalized = SUB_MICRO_TIMESTAMP_RE.replace_all(&scalar_str, "${1}");
                 match parse_bigquery_timestamp_string(&normalized) {
-                    Ok(ts) => ts.timestamp_micros() as f64 / 1e6,
+                    Ok(ts) => time_unix::micros(ts) as f64 / 1e6,
                     Err(err) => {
                         return CompactionEval::fail(
                             is_window,
@@ -4236,7 +4224,7 @@ fn eval_compaction_timestamp_sql(expr: &str, content: &Map<String, Value>) -> Co
         parse_bigquery_timestamp_string(&scalar_str),
         inner.contains("AS TIMESTAMP"),
     ) {
-        ts.timestamp_micros() as f64 / 1e6
+        time_unix::micros(ts) as f64 / 1e6
     } else {
         return CompactionEval::fail(
             is_window,
@@ -4277,7 +4265,7 @@ fn eval_compaction_timestamp_sql(expr: &str, content: &Map<String, Value>) -> Co
             format!("expression {expr:?}: TIMESTAMP_MICROS({m}) is out of the TIMESTAMP range"),
         );
     }
-    CompactionEval::ok(secs, DateTime::from_timestamp_micros(m), true)
+    CompactionEval::ok(secs, time_unix::from_micros(m), true)
 }
 
 /// Go `strconv.ParseFloat(s, 64)` (decimal forms; Go's hex floats are not needed): an
@@ -4331,10 +4319,10 @@ fn eval_helpers_follow_go() {
     let got = eval_compaction_timestamp_sql(&by_alias["window_start"], &content);
     // 2025-10-09T08:53:20Z = 1760000000; the seconds pass through FLOAT64 as in Go, so the
     // microseconds may round by one.
-    let want = DateTime::from_timestamp(1_760_000_000, 123_456_000).unwrap();
+    let want = time_unix::from_unix(1_760_000_000, 123_456_000).unwrap();
     let got_time = got.time.unwrap();
     assert!(
-        (got_time - want).num_microseconds().unwrap().abs() <= 1,
+        (time_unix::micros(got_time) - time_unix::micros(want)).abs() <= 1,
         "{got_time} vs {want}"
     );
     let got = eval_compaction_timestamp_sql(&by_alias["start_seconds"], &content);

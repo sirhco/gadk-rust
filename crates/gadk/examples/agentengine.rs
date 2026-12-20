@@ -40,8 +40,10 @@ use gadk::gemini::{ClientConfig, GeminiModel};
 use gadk::launcher::golog::Logger;
 use gadk::launcher::{CancellationToken, Config, Launcher};
 use gadk::model::Backend;
+use gadk::platform::time_text;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// The state key the plugin records the session's last update time under, from which the Memory
 /// Bank takes the new events.
@@ -112,8 +114,7 @@ fn memory_plugin() -> Plugin {
         before_run_callback: Some(Arc::new(|ic| {
             async move {
                 let session = ic.session();
-                let last_update_time = serde_json::to_value(session.last_update_time())
-                    .map_err(|e| gadk::agent::AgentError::Other(Box::new(e)))?;
+                let last_update_time = Value::String(time_text::format(session.last_update_time()));
                 if let Err(e) = session
                     .state()
                     .set(STATE_KEY_SESSION_LAST_UPDATE_TIME, last_update_time)

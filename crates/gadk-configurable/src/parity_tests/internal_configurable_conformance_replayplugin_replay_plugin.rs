@@ -87,8 +87,8 @@ impl Session for MockSession {
         Vec::new()
     }
 
-    fn last_update_time(&self) -> chrono::DateTime<chrono::Utc> {
-        chrono::Utc::now()
+    fn last_update_time(&self) -> jiff::Timestamp {
+        jiff::Timestamp::now()
     }
 
     fn as_any(&self) -> &dyn Any {

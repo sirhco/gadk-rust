@@ -26,10 +26,10 @@
 //! ```
 //! use std::sync::Arc;
 //!
-//! use chrono::{TimeZone, Utc};
 //! use gadk_analytics::testutil::{FakeHttp, reply};
 //! use gadk_analytics::{AnalyticsSource, BigQueryTable};
 //! use gadk_bigquery::{BigQueryClient, NoAuth};
+//! use jiff::{SignedDuration, Timestamp};
 //!
 //! # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
 //! // One scripted `jobs.query` reply: two invocations, each on one version of `triage`.
@@ -44,10 +44,10 @@
 //!     BigQueryTable::new("data-proj", "agent_analytics", "agent_events"),
 //!     1_073_741_824,
 //! );
-//! let end = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
+//! let end: Timestamp = "2026-11-20T12:00:00Z".parse().unwrap();
 //! let ids = ["inv-1".to_owned(), "inv-2".to_owned()];
 //! let v = source
-//!     .versions_for_invocations("triage", &ids, end - chrono::TimeDelta::days(7), end)
+//!     .versions_for_invocations("triage", &ids, end - SignedDuration::from_hours(24 * 7), end)
 //!     .await?;
 //! assert_eq!(v.pairs, [("inv-1".to_owned(), 2), ("inv-2".to_owned(), 3)]);
 //! assert!(!v.truncated);
@@ -55,7 +55,7 @@
 //! # }).unwrap();
 //! ```
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -331,8 +331,8 @@ impl AnalyticsSource {
     pub async fn version_metrics(
         &self,
         prompt: &str,
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
+        start: Timestamp,
+        end: Timestamp,
     ) -> Result<VersionMetrics, SourceError> {
         let table = self.table_path()?;
         let params = || {
@@ -385,8 +385,8 @@ impl AnalyticsSource {
         &self,
         prompt: &str,
         ids: &[String],
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
+        start: Timestamp,
+        end: Timestamp,
     ) -> Result<InvocationVersions, SourceError> {
         let sql = invocation_versions_sql(&self.table_path()?);
         let mut params = window_params(start, end);
@@ -409,8 +409,8 @@ impl AnalyticsSource {
     pub async fn version_feedback(
         &self,
         prompt: &str,
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
+        start: Timestamp,
+        end: Timestamp,
     ) -> Result<VersionFeedback, SourceError> {
         let sql = version_feedback_sql(&self.table_path()?);
         let mut params = window_params(start, end);
@@ -436,8 +436,8 @@ impl AnalyticsSource {
         judge: &str,
         score: &str,
         pass_at: f64,
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
+        start: Timestamp,
+        end: Timestamp,
     ) -> Result<VersionAgreement, SourceError> {
         let sql = version_agreement_sql(&self.table_path()?);
         let mut params = window_params(start, end);
@@ -471,8 +471,8 @@ impl AnalyticsSource {
     pub async fn agreement_names(
         &self,
         prompt: &str,
-        start: DateTime<Utc>,
-        end: DateTime<Utc>,
+        start: Timestamp,
+        end: Timestamp,
     ) -> Result<AgreementNames, SourceError> {
         let sql = agreement_names_sql(&self.table_path()?);
         let mut params = window_params(start, end);
@@ -721,8 +721,9 @@ SELECT
 mod tests {
     use std::sync::Arc;
 
-    use chrono::{DateTime, TimeZone, Utc};
     use gadk_bigquery::{BigQueryClient, NoAuth};
+    use gadk_platform::time_text;
+    use jiff::Timestamp;
     use pretty_assertions::assert_eq;
     use serde_json::{Value, json};
 
@@ -738,12 +739,12 @@ mod tests {
         Usage::new(input, cached, output, reasoning)
     }
 
-    fn start() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 19, 12, 0, 0).unwrap()
+    fn start() -> Timestamp {
+        time_text::parse("2026-11-19T12:00:00Z").unwrap()
     }
 
-    fn end() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap()
+    fn end() -> Timestamp {
+        time_text::parse("2026-11-20T12:00:00Z").unwrap()
     }
 
     fn source(fake: &Arc<FakeHttp>) -> AnalyticsSource {
@@ -1035,8 +1036,8 @@ LIMIT @limit"
             ],
             false,
         )]);
-        let start = Utc.with_ymd_and_hms(2026, 11, 13, 12, 0, 0).unwrap();
-        let end = Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap();
+        let start = time_text::parse("2026-11-13T12:00:00Z").unwrap();
+        let end = time_text::parse("2026-11-20T12:00:00Z").unwrap();
         let f = source(&fake)
             .version_feedback("greet", start, end)
             .await

@@ -15,6 +15,7 @@
 
 //! The REST session models.
 
+use gadk_platform::time_unix;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -52,7 +53,7 @@ impl Session {
             id: s.id().to_owned(),
             app_name: s.app_name().to_owned(),
             user_id: s.user_id().to_owned(),
-            updated_at: s.last_update_time().timestamp(),
+            updated_at: time_unix::secs(s.last_update_time()),
             events: s.events().iter().map(Event::from_session_event).collect(),
             state: s.state().all().into_iter().collect(),
         };
@@ -204,5 +205,39 @@ mod tests {
                 user_id: "u".into()
             }
         );
+    }
+
+    /// Session JSON, recorded from gadk 0.5.x. Do not edit the data file.
+    #[tokio::test]
+    async fn last_update_times_match_the_recording() {
+        use gadk_session::SessionService as _;
+
+        let times = [
+            (1_767_323_045, 999_999_999),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ]
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
+        let mut texts = Vec::new();
+        for t in times {
+            let platform = gadk_platform::Platform::default().with_time(move || t);
+            let session = gadk_session::InMemorySessionService::with_platform(platform)
+                .create(gadk_session::CreateRequest {
+                    app_name: "a".into(),
+                    user_id: "u".into(),
+                    session_id: Some("s".into()),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            let session = Session::from_session(&*session).unwrap();
+            let json = gadk_model::to_go_json(&session).unwrap();
+            texts.push(String::from_utf8(json).unwrap());
+        }
+
+        let got = Value::from(texts);
+        let recorded: Value =
+            serde_json::from_str(include_str!("../../../testdata/time/rest_session.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

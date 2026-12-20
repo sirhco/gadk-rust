@@ -19,8 +19,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use gadk_model::rest::test_util::{FakeResponse, FakeServer, RecordedRequest};
+use jiff::Timestamp;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 
@@ -161,7 +161,7 @@ fn split_session(name: &str) -> Option<(&str, &str)> {
 }
 
 fn now() -> String {
-    format_timestamp(&Utc::now())
+    format_timestamp(Timestamp::now())
 }
 
 fn not_found(name: &str) -> Failure {
@@ -470,7 +470,7 @@ impl Engine {
     fn list_events(&mut self, req: &Value) -> Result<Value, Failure> {
         let parent = str_field(req, "parent").to_owned();
         self.lookup(&parent, "read")?;
-        let after: Option<DateTime<Utc>> = match str_field(req, "filter") {
+        let after: Option<Timestamp> = match str_field(req, "filter") {
             "" => None,
             filter => Some(
                 filter

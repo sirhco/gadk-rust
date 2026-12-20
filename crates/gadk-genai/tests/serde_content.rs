@@ -106,7 +106,7 @@ fn serde_bytes_null_and_inline_data() {
 fn serde_video_metadata_durations() {
     // genai VideoMetadata.MarshalJSON: "%.0fs"; a set end offset forces startOffset "0s".
     let vm = VideoMetadata {
-        end_offset: chrono::TimeDelta::milliseconds(10_400),
+        end_offset: jiff::SignedDuration::from_millis(10_400),
         ..Default::default()
     };
     assert_eq!(
@@ -120,8 +120,8 @@ fn serde_video_metadata_durations() {
     let vm: VideoMetadata =
         serde_json::from_value(json!({"startOffset": "1m30.5s", "endOffset": "", "fps": 2.0}))
             .unwrap();
-    assert_eq!(vm.start_offset, chrono::TimeDelta::milliseconds(90_500));
-    assert_eq!(vm.end_offset, chrono::TimeDelta::zero());
+    assert_eq!(vm.start_offset, jiff::SignedDuration::from_millis(90_500));
+    assert_eq!(vm.end_offset, jiff::SignedDuration::ZERO);
     assert_eq!(vm.fps, Some(2.0));
     assert!(serde_json::from_value::<VideoMetadata>(json!({"startOffset": "5"})).is_err());
     assert!(serde_json::from_value::<VideoMetadata>(json!({"startOffset": 5})).is_err());
@@ -132,7 +132,7 @@ fn serde_transcription_durations() {
     // genai Transcription.MarshalJSON: no "0s" fill-in, zero offsets omitted.
     let t = Transcription {
         text: "hi".into(),
-        end_offset: chrono::TimeDelta::seconds(3),
+        end_offset: jiff::SignedDuration::from_secs(3),
         ..Default::default()
     };
     assert_eq!(
@@ -144,28 +144,31 @@ fn serde_transcription_durations() {
         "words": [{"word": "hi", "startOffset": "0.1s"}]
     }))
     .unwrap();
-    assert_eq!(t.start_offset, chrono::TimeDelta::milliseconds(250));
+    assert_eq!(t.start_offset, jiff::SignedDuration::from_millis(250));
     assert!(t.finished);
     assert_eq!(t.words[0].start_offset, "0.1s");
 }
 
 #[test]
 fn go_duration_parse_and_format() {
-    use chrono::TimeDelta;
     use gadk_genai::serde_util::{format_go_seconds, parse_go_duration};
-    assert_eq!(parse_go_duration("0").unwrap(), TimeDelta::zero());
-    assert_eq!(parse_go_duration("-1.5h").unwrap(), TimeDelta::minutes(-90));
+    use jiff::SignedDuration;
+    assert_eq!(parse_go_duration("0").unwrap(), SignedDuration::ZERO);
+    assert_eq!(
+        parse_go_duration("-1.5h").unwrap(),
+        SignedDuration::from_mins(-90)
+    );
     assert_eq!(
         parse_go_duration("1h2m3s4ms5us6ns").unwrap(),
-        TimeDelta::nanoseconds(3_723_004_005_006)
+        SignedDuration::from_nanos(3_723_004_005_006)
     );
     assert_eq!(
         parse_go_duration("2µs").unwrap(),
-        TimeDelta::microseconds(2)
+        SignedDuration::from_micros(2)
     );
     assert_eq!(
         parse_go_duration(".5s").unwrap(),
-        TimeDelta::milliseconds(500)
+        SignedDuration::from_millis(500)
     );
     for bad in [
         "",
@@ -180,9 +183,9 @@ fn go_duration_parse_and_format() {
         assert!(parse_go_duration(bad).is_err(), "{bad}");
     }
     // Go %.0f rounds half to even.
-    assert_eq!(format_go_seconds(TimeDelta::milliseconds(2500)), "2s");
-    assert_eq!(format_go_seconds(TimeDelta::milliseconds(3500)), "4s");
-    assert_eq!(format_go_seconds(TimeDelta::seconds(-7)), "-7s");
+    assert_eq!(format_go_seconds(SignedDuration::from_millis(2500)), "2s");
+    assert_eq!(format_go_seconds(SignedDuration::from_millis(3500)), "4s");
+    assert_eq!(format_go_seconds(SignedDuration::from_secs(-7)), "-7s");
 }
 
 #[test]

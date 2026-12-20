@@ -14,8 +14,8 @@
 
 //! Prompt-registry views: the prompt list, version history and version diffs.
 
-use chrono::{DateTime, Utc};
 use gadk_prompts::{PromptSnapshot, PromptVersion, RolloutSnapshot, Selector};
+use jiff::Timestamp;
 use similar::{ChangeTag, TextDiff};
 
 /// One line of the prompt list.
@@ -24,7 +24,7 @@ pub(crate) struct PromptRow {
     pub name: String,
     pub latest: u32,
     pub labels: Vec<(String, u32)>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// One row per prompt (sorted by name); labels sorted by label; `created_at` of the latest
@@ -55,7 +55,7 @@ pub(crate) struct VersionRow {
     pub labels: Vec<String>,
     /// `(label, percent)` of each rollout serving this version.
     pub rollouts: Vec<(String, u8)>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub author: String,
     pub message: String,
     pub hash: String,
@@ -214,14 +214,14 @@ pub(crate) fn diff_view(s: &PromptSnapshot, name: &str, a: u32, b: u32) -> Optio
 mod tests {
     use std::sync::Arc;
 
-    use chrono::TimeZone;
+    use gadk_platform::time_text;
     use gadk_prompts::{Label, PromptEntry, PromptVersion, Rollout, VersionMeta};
     use serde_json::json;
 
     use super::*;
 
-    fn at(day: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, day, 12, 0, 0).unwrap()
+    fn at(day: u32) -> Timestamp {
+        time_text::parse(&format!("2026-11-{day:02}T12:00:00Z")).unwrap()
     }
 
     fn version(

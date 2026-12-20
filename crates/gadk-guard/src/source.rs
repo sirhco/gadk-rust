@@ -18,8 +18,9 @@
 
 use std::time::Duration;
 
-use chrono::TimeDelta;
 use gadk_eval::{EvalError, ScorerSpec};
+use gadk_platform::time_unix;
+use jiff::SignedDuration;
 use serde_json::{Map, Value};
 
 /// The default `judge.location`.
@@ -429,11 +430,11 @@ pub fn amount(s: &str) -> Option<(i64, char)> {
 }
 
 #[doc(hidden)]
-pub fn parse_window(s: &str) -> Option<TimeDelta> {
+pub fn parse_window(s: &str) -> Option<SignedDuration> {
     match amount(s)? {
-        (n, 'm') => TimeDelta::try_minutes(n),
-        (n, 'h') => TimeDelta::try_hours(n),
-        (n, 'd') => TimeDelta::try_days(n),
+        (n, 'm') => time_unix::duration(n, 60),
+        (n, 'h') => time_unix::duration(n, 3_600),
+        (n, 'd') => time_unix::duration(n, 86_400),
         _ => None,
     }
 }
@@ -458,5 +459,34 @@ mod tests {
         assert_eq!(s, SourceSpec::External);
         assert_eq!(s.describe(), "external");
         assert_eq!(s.project(), "");
+    }
+
+    /// Window texts and their seconds, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn windows_match_the_recording() {
+        let got: Value = [
+            "1m",
+            "2h",
+            "30d",
+            "0m",
+            "-1d",
+            "5s",
+            "",
+            "153722867280912m",
+            "153722867280913m",
+            "2562047788015h",
+            "2562047788016h",
+            "106751991167d",
+            "106751991168d",
+            "9223372036854775807m",
+            "9223372036854775807d",
+            "9223372036854775808d",
+        ]
+        .into_iter()
+        .map(|text| (text, Value::from(parse_window(text).map(|d| d.as_secs()))))
+        .collect();
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/parse_window.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

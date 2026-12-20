@@ -15,13 +15,14 @@ workspace = true
 gadk-agent = { workspace = true }
 gadk-engine = { workspace = true }
 gadk-model = { workspace = true, features = ["gcp-auth"] }
+gadk-platform = { workspace = true }
 gadk-session = { workspace = true }
 async-trait = { workspace = true }
 bytes = { workspace = true }
-chrono = { workspace = true }
 # Names `google_cloud_auth::credentials::Credentials` (the credentials `Adc` keeps).
 google-cloud-auth = { workspace = true }
 http = { workspace = true }
+jiff = { workspace = true }
 reqwest = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }

@@ -20,13 +20,13 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use gadk_bigquery::{BigQueryClient, NoAuth};
 use gadk_genai::Content;
 use gadk_memory_bigquery::{EmbedError, EmbedTask, Embedder};
 use gadk_model::ReqwestClient;
 use gadk_model::rest::test_util::{FakeResponse, FakeServer};
 use gadk_session::{Event, Session, SessionError, State, zero_time};
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 /// The memory table of the wire tests.
@@ -90,10 +90,8 @@ pub fn bodies(server: &FakeServer) -> Vec<Value> {
 }
 
 /// The timestamp of the test events: `2026-01-02T03:04:05.123456Z`.
-pub fn ts() -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339("2026-01-02T03:04:05.123456Z")
-        .unwrap()
-        .with_timezone(&Utc)
+pub fn ts() -> Timestamp {
+    gadk_platform::time_text::parse("2026-01-02T03:04:05.123456Z").unwrap()
 }
 
 /// [`ts`] as a TIMESTAMP query-parameter value.
@@ -226,7 +224,7 @@ impl Session for TestSession {
     fn events(&self) -> Vec<Event> {
         self.events.clone()
     }
-    fn last_update_time(&self) -> DateTime<Utc> {
+    fn last_update_time(&self) -> Timestamp {
         zero_time()
     }
     fn as_any(&self) -> &dyn std::any::Any {

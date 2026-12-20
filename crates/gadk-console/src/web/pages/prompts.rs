@@ -14,7 +14,7 @@
 
 //! The prompt list page.
 
-use chrono::SecondsFormat;
+use gadk_platform::time_text::{self, Fraction};
 use maud::{Markup, html};
 
 use super::layout::{Nav, page};
@@ -44,7 +44,7 @@ pub(crate) fn render(rows: &[PromptRow]) -> Markup {
                                 }
                             }
                             td class="mono" {
-                                (r.created_at.to_rfc3339_opts(SecondsFormat::Secs, true))
+                                (time_text::format_with(r.created_at, Fraction::Secs))
                             }
                         }
                     }

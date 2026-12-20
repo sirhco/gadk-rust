@@ -19,11 +19,11 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
 use gadk_genai::Content;
 use gadk_genai::serde_util::is_zero;
 use gadk_model::LlmResponse;
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_text, time_unix};
+use jiff::Timestamp;
 use serde::de::Error as _;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -33,8 +33,8 @@ use crate::legacy::normalize_keys;
 use crate::tool_confirmation::ToolConfirmation;
 
 /// The zero time, `0001-01-01T00:00:00Z`.
-pub fn zero_time() -> DateTime<Utc> {
-    DateTime::from_timestamp(ZERO_TIME_SECS, 0).unwrap_or(DateTime::<Utc>::MIN_UTC)
+pub fn zero_time() -> Timestamp {
+    time_unix::from_unix(ZERO_TIME_SECS, 0).unwrap_or(Timestamp::MIN)
 }
 
 /// Unix seconds of `0001-01-01T00:00:00Z`.
@@ -42,23 +42,24 @@ const ZERO_TIME_SECS: i64 = -62_135_596_800;
 /// Unix seconds of `9999-12-31T23:59:59Z`.
 const MAX_TIME_SECS: i64 = 253_402_300_799;
 
-/// Encodes and decodes a `DateTime<Utc>` as RFC 3339 with trailing-zero-trimmed nanoseconds;
+/// Encodes and decodes a [`Timestamp`] as RFC 3339 with trailing-zero-trimmed nanoseconds;
 /// `null` decodes to [`zero_time`].
 pub(crate) mod go_time {
-    use chrono::{DateTime, Datelike, Utc};
+    use gadk_platform::time_text;
+    use jiff::{Timestamp, tz::Offset};
     use serde::{Deserialize, Deserializer, Serializer};
 
     /// Formats `t` as RFC 3339 with trailing-zero-trimmed nanoseconds; `None` outside years
     /// 0..=9999, which cannot be marshalled.
-    pub(crate) fn format(t: &DateTime<Utc>) -> Option<String> {
-        if !(0..=9999).contains(&t.year()) {
+    pub(crate) fn format(t: Timestamp) -> Option<String> {
+        if !(0..=9999).contains(&Offset::UTC.to_datetime(t).year()) {
             return None;
         }
         Some(gadk_platform::go_format_rfc3339_nano(t))
     }
 
-    pub(crate) fn serialize<S: Serializer>(t: &DateTime<Utc>, s: S) -> Result<S::Ok, S::Error> {
-        match format(t) {
+    pub(crate) fn serialize<S: Serializer>(t: &Timestamp, s: S) -> Result<S::Ok, S::Error> {
+        match format(*t) {
             Some(v) => s.serialize_str(&v),
             None => Err(serde::ser::Error::custom(
                 "timestamp year outside of range [0,9999]",
@@ -66,12 +67,10 @@ pub(crate) mod go_time {
         }
     }
 
-    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<DateTime<Utc>, D::Error> {
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Timestamp, D::Error> {
         match Option::<String>::deserialize(d)? {
             None => Ok(super::zero_time()),
-            Some(s) => DateTime::parse_from_rfc3339(&s)
-                .map(|t| t.with_timezone(&Utc))
-                .map_err(serde::de::Error::custom),
+            Some(s) => time_text::parse(&s).map_err(serde::de::Error::custom),
         }
     }
 }
@@ -86,7 +85,7 @@ pub struct Event {
     pub id: String,
     /// Set by storage; the zero time when unset.
     #[serde(serialize_with = "go_time::serialize")]
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     /// Set by the agent context implementation.
     #[serde(rename = "invocationId")]
     pub invocation_id: String,
@@ -176,15 +175,15 @@ const MAX_TIMESTAMP_MICROS: f64 = MAX_TIME_SECS as f64 * 1e6;
 
 /// Decodes an event timestamp: an RFC 3339 string, a JSON number of epoch seconds
 /// (adk-python) resolved to microseconds, or `null`/absent for the zero time.
-fn decode_timestamp(raw: Option<Value>) -> Result<DateTime<Utc>, String> {
+fn decode_timestamp(raw: Option<Value>) -> Result<Timestamp, String> {
     let raw = match raw {
         None | Some(Value::Null) => return Ok(zero_time()),
         Some(v) => v,
     };
     match &raw {
-        Value::String(s) => DateTime::parse_from_rfc3339(s)
-            .map(|t| t.with_timezone(&Utc))
-            .map_err(|e| format!("session: decoding event timestamp {raw}: {e}")),
+        Value::String(s) => {
+            time_text::parse(s).map_err(|e| format!("session: decoding event timestamp {raw}: {e}"))
+        }
         Value::Number(n) => {
             let secs = n
                 .as_f64()
@@ -194,8 +193,9 @@ fn decode_timestamp(raw: Option<Value>) -> Result<DateTime<Utc>, String> {
             if micros.is_nan() || !(MIN_TIMESTAMP_MICROS..=MAX_TIMESTAMP_MICROS).contains(&micros) {
                 return Err(implausible());
             }
-            // In range by the check above, so the conversion is exact.
-            DateTime::from_timestamp_micros(micros as i64).ok_or_else(implausible)
+            // In range by the check above, so the cast is exact. The last hours of year 9999 become
+            // `Timestamp::MAX`.
+            time_unix::from_micros(micros as i64).ok_or_else(implausible)
         }
         _ => Err(format!(
             "session: decoding event timestamp {raw}: not a string or number"
@@ -451,10 +451,10 @@ impl<'de> Deserialize<'de> for EventActions {
 pub struct EventCompaction {
     /// Timestamp of the earliest covered event (inclusive).
     #[serde(with = "go_time", default = "zero_time")]
-    pub start_timestamp: DateTime<Utc>,
+    pub start_timestamp: Timestamp,
     /// Timestamp of the latest covered event (inclusive); never before `start_timestamp`.
     #[serde(with = "go_time", default = "zero_time")]
-    pub end_timestamp: DateTime<Utc>,
+    pub end_timestamp: Timestamp,
     /// The content that replaces the covered events in the prompt (`null` when `None`).
     #[serde(default)]
     pub compacted_content: Option<Content>,
@@ -472,7 +472,7 @@ pub struct EventRef {
     pub invocation_id: String,
     /// The event's timestamp.
     #[serde(with = "go_time", default = "zero_time")]
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
 }
 
 /// Per-event metadata identifying the workflow node that emitted it.
@@ -514,17 +514,17 @@ mod tests {
     #[test]
     fn go_time_format_matches_rfc3339_nano() {
         assert_eq!(
-            go_time::format(&zero_time()).as_deref(),
+            go_time::format(zero_time()).as_deref(),
             Some("0001-01-01T00:00:00Z")
         );
-        let t = DateTime::from_timestamp(1733040000, 500_000_000).unwrap_or_default();
+        let t = time_unix::from_unix(1733040000, 500_000_000).unwrap_or_default();
         assert_eq!(
-            go_time::format(&t).as_deref(),
+            go_time::format(t).as_deref(),
             Some("2024-12-01T08:00:00.5Z")
         );
-        let t = DateTime::from_timestamp(1733040000, 123_456_789).unwrap_or_default();
+        let t = time_unix::from_unix(1733040000, 123_456_789).unwrap_or_default();
         assert_eq!(
-            go_time::format(&t).as_deref(),
+            go_time::format(t).as_deref(),
             Some("2024-12-01T08:00:00.123456789Z")
         );
     }
@@ -607,5 +607,98 @@ mod tests {
         let null: EventActions =
             serde_json::from_str(r#"{"rewindBeforeInvocationId":null}"#).unwrap();
         assert_eq!(null.rewind_before_invocation_id, None);
+    }
+
+    /// `9999-12-31T23:59:59Z` in epoch seconds is past the last instant a [`Timestamp`] holds.
+    #[test]
+    fn a_numeric_time_in_the_last_hours_of_9999_is_the_latest_timestamp() {
+        let event: Event = serde_json::from_str(r#"{"timestamp":253402300799}"#).unwrap();
+        assert_eq!(event.timestamp, Timestamp::MAX);
+    }
+
+    /// Text read and written for event times, recorded from gadk 0.5.x. Do not edit the data
+    /// file.
+    #[test]
+    fn event_times_match_the_recording() {
+        let at = |secs, nanos| time_unix::from_unix(secs, nanos).unwrap();
+        let times = [
+            at(1_767_323_045, 123_456_789),
+            at(1_767_323_045, 0),
+            at(-2, 999_999_500),
+            zero_time(),
+            at(-62_198_755_200, 0),
+        ];
+        let reference = |timestamp| EventRef {
+            invocation_id: "i".into(),
+            timestamp,
+        };
+
+        let formatted = times.map(go_time::format);
+        let written = times.map(|t| match serde_json::to_string(&reference(t)) {
+            Ok(text) => text,
+            Err(e) => e.to_string(),
+        });
+        let read: Map<String, Value> = [
+            r#"{"invocationId":"i"}"#,
+            r#"{"invocationId":"i","timestamp":null}"#,
+            r#"{"invocationId":"i","timestamp":"2026-01-02T03:04:05.123456789+02:30"}"#,
+            r#"{"invocationId":"i","timestamp":"2026-01-02t03:04:05z"}"#,
+        ]
+        .into_iter()
+        .map(|text| {
+            let r: EventRef = serde_json::from_str(text).unwrap();
+            (text.into(), serde_json::to_string(&r).unwrap().into())
+        })
+        .collect();
+        let decoded: Map<String, Value> = [
+            "null",
+            r#""2026-01-02T03:04:05.123456789Z""#,
+            r#""2026-01-02T03:04:05+02:30""#,
+            "1767323045",
+            "1767323045.123456",
+            "1767323045.1234567",
+            "-1.0000005",
+            "-62135596800",
+            "253402207199",
+            "253402300800",
+            "-62135596801",
+            "1e300",
+            "true",
+        ]
+        .into_iter()
+        .map(|raw| {
+            let got = match decode_timestamp(Some(serde_json::from_str(raw).unwrap())) {
+                Ok(t) => go_time::format(t).unwrap(),
+                Err(e) => e,
+            };
+            (raw.into(), got.into())
+        })
+        .collect();
+        let events: Vec<String> = [
+            r#"{"id":"e","timestamp":"2026-01-02T03:04:05.123456789Z","author":"a","actions":{"compaction":{"startTimestamp":"2026-01-02T03:04:05Z","endTimestamp":"2026-01-02T03:04:05.5Z"}}}"#,
+            r#"{"id":"e","timestamp":1767323045.5,"author":"a","actions":{"compaction":{}}}"#,
+            r#"{"id":"e"}"#,
+        ]
+        .iter()
+        .map(|text| serde_json::to_string(&serde_json::from_str::<Event>(text).unwrap()).unwrap())
+        .collect();
+
+        let got = serde_json::json!({
+            "format": formatted, "write": written, "read": read, "decode": decoded, "events": events,
+        });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../testdata/time/event.json")).unwrap();
+        assert_eq!(got, recorded);
+    }
+
+    /// The message of `TimeTextError` follows the recorded text.
+    #[test]
+    fn a_bad_event_time_names_the_value() {
+        assert!(serde_json::from_str::<EventRef>(r#"{"timestamp":"x"}"#).is_err());
+        for raw in ["x", "", "2026-01-02", "2026-01-02 03:04:05"] {
+            let e = decode_timestamp(Some(raw.into())).unwrap_err();
+            let want = format!("session: decoding event timestamp \"{raw}\": ");
+            assert!(e.len() > want.len() && e.starts_with(&want), "{e}");
+        }
     }
 }

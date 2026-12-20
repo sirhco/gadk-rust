@@ -19,7 +19,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
 use crate::credential::{Bearer, Credential};
@@ -732,11 +731,9 @@ async fn test_retrieve_credential() {
             } else {
                 // Parsed independently of parse_expire_time: a mistyped want must not parse to
                 // the "no expiry" a dropped expiry produces.
-                let want = DateTime::parse_from_rfc3339(tc.want_expiry)
-                    .unwrap_or_else(|e| {
-                        panic!("{name}: parse wantExpiry {:?}: {e}", tc.want_expiry)
-                    })
-                    .with_timezone(&Utc);
+                let want = gadk_platform::time_text::parse(tc.want_expiry).unwrap_or_else(|e| {
+                    panic!("{name}: parse wantExpiry {:?}: {e}", tc.want_expiry)
+                });
                 assert_eq!(got.expires_at, Some(want), "{name}: ExpiresAt");
             }
         } else if !tc.want_api_key.0.is_empty() {

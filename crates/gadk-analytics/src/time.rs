@@ -14,6 +14,7 @@
 
 //! [`TimeRange`], the trace-list time window, and [`TraceId`].
 
+use jiff::SignedDuration;
 use serde::{Serialize, Serializer};
 
 /// The trace-list time window.
@@ -55,12 +56,12 @@ impl TimeRange {
     }
 
     /// The window length.
-    pub fn duration(self) -> chrono::TimeDelta {
+    pub fn duration(self) -> SignedDuration {
         match self {
-            TimeRange::Hour1 => chrono::TimeDelta::hours(1),
-            TimeRange::Hours6 => chrono::TimeDelta::hours(6),
-            TimeRange::Hours24 => chrono::TimeDelta::hours(24),
-            TimeRange::Days7 => chrono::TimeDelta::days(7),
+            TimeRange::Hour1 => SignedDuration::from_hours(1),
+            TimeRange::Hours6 => SignedDuration::from_hours(6),
+            TimeRange::Hours24 => SignedDuration::from_hours(24),
+            TimeRange::Days7 => SignedDuration::from_hours(24 * 7),
         }
     }
 }

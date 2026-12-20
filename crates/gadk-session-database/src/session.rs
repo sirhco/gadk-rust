@@ -15,9 +15,9 @@
 
 //! The session handed out by the service.
 
-use chrono::{DateTime, Utc};
 use gadk_session::stored::SessionData;
 use gadk_session::{Event, Session, State};
+use jiff::Timestamp;
 
 use crate::rows::StateMap;
 
@@ -32,7 +32,7 @@ impl DatabaseSession {
         id: String,
         state: StateMap,
         events: Vec<Event>,
-        updated_at: DateTime<Utc>,
+        updated_at: Timestamp,
     ) -> Self {
         Self(SessionData::new(
             app_name, user_id, id, state, events, updated_at,
@@ -44,11 +44,11 @@ impl DatabaseSession {
         self.0.append_event(event);
     }
 
-    pub(crate) fn updated_at(&self) -> DateTime<Utc> {
+    pub(crate) fn updated_at(&self) -> Timestamp {
         self.0.updated_at()
     }
 
-    pub(crate) fn set_updated_at(&self, t: DateTime<Utc>) {
+    pub(crate) fn set_updated_at(&self, t: Timestamp) {
         self.0.set_updated_at(t);
     }
 }
@@ -70,7 +70,7 @@ impl Session for DatabaseSession {
     fn events(&self) -> Vec<Event> {
         self.0.events()
     }
-    fn last_update_time(&self) -> DateTime<Utc> {
+    fn last_update_time(&self) -> Timestamp {
         self.0.updated_at()
     }
     fn as_any(&self) -> &dyn std::any::Any {

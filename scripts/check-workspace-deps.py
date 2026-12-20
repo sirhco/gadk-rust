@@ -79,14 +79,14 @@
   `gadk-genai`, `gadk-model` (REST transport, `gcp-auth`), `gadk-platform` and `gadk-session`
   (the `user:` / `app:` / `temp:` key prefixes); it never depends on `gadk-engine`, and only the
   façade depends on it, optionally (feature `agentanalytics`).
-- prompts: `gadk-prompts` depends on exactly `gadk-agent` and `gadk-engine` (the tenth crate that
-  may depend on `gadk-engine`); `gadk-prompts-firestore` on exactly `gadk-prompts`,
-  `gadk-firestore` (the shared Firestore REST client), `gadk-model` and `gadk-platform`;
-  `gadk-prompts-cli` on `gadk-prompts` and, optionally (feature `firestore`),
-  `gadk-prompts-firestore`. The façade depends on `gadk-prompts` and `gadk-prompts-firestore`
-  optionally (features `prompts`, `prompts-firestore`); nothing depends on `gadk-prompts-cli`
-  except `gadk-console` (B2) and `gadk-eval-monitor` (its `experiment` command opens prompt
-  stores), and nothing depends on `gadk-console`.
+- prompts: `gadk-prompts` depends on exactly `gadk-agent`, `gadk-engine` (the tenth crate that
+  may depend on `gadk-engine`) and `gadk-platform` (timestamp text); `gadk-prompts-firestore` on
+  exactly `gadk-prompts`, `gadk-firestore` (the shared Firestore REST client), `gadk-model` and
+  `gadk-platform`; `gadk-prompts-cli` on `gadk-platform`, `gadk-prompts` and, optionally
+  (feature `firestore`), `gadk-prompts-firestore`. The façade depends on `gadk-prompts` and
+  `gadk-prompts-firestore` optionally (features `prompts`, `prompts-firestore`); nothing depends
+  on `gadk-prompts-cli` except `gadk-console` (B2) and `gadk-eval-monitor` (its `experiment`
+  command opens prompt stores), and nothing depends on `gadk-console`.
 - firestore: `gadk-firestore` (the Firestore REST client, its configuration, transactions and the
   `test-util` fake) depends on exactly `gadk-model` (REST transport, `gcp-auth`) and
   `gadk-platform`; `gadk-prompts-firestore` and `gadk-session-firestore` depend on it.
@@ -100,8 +100,9 @@
   depends on it.
 - guard: `gadk-guard` (rollout guards: specs, checks, verdicts, the `GuardSource` trait, price
   tables, and the spec types and run scoring shared with the eval monitors) depends on exactly
-  `gadk-eval`, `gadk-model` and `gadk-prompts`; `gadk-eval-monitor` depends on it (it re-exports
-  the guard at its old paths), and the façade depends on it optionally (feature `guard`).
+  `gadk-eval`, `gadk-model`, `gadk-platform` (timestamp text) and `gadk-prompts`;
+  `gadk-eval-monitor` depends on it (it re-exports the guard at its old paths), and the façade
+  depends on it optionally (feature `guard`).
 - eval-monitor: `gadk-eval-monitor` (production eval monitors, experiments and the `gadk-eval`
   binary) depends on exactly `gadk-agent` (the agent type of `run_experiment`'s build closure),
   `gadk-cloudtrace` (the Cloud Trace transcript source), `gadk-decide` (the sampling backend of
@@ -115,10 +116,11 @@
 - experiments: no crate dev-depends on `gadk-engine` without being in ENGINE_DEPENDENTS or
   ENGINE_DEV_DEPENDENTS (only `gadk-decide`, whose agent tests run on the engine).
 - cloudtrace: `gadk-cloudtrace` (the Cloud Trace v1 read client) depends on exactly `gadk-model`
-  (HTTP seam, `gcp-auth`); `gadk-console` (its trace reads) and `gadk-eval-monitor` (the Cloud
-  Trace transcript source) depend on it.
+  (HTTP seam, `gcp-auth`) and `gadk-platform` (timestamp text); `gadk-console` (its trace reads)
+  and `gadk-eval-monitor` (the Cloud Trace transcript source) depend on it.
 - bigquery: `gadk-bigquery` (the BigQuery toolset) depends on exactly `gadk-agent`, `gadk-engine`,
-  `gadk-model` and `gadk-session`; it may depend on `gadk-engine` (its tools are function tools),
+  `gadk-model`, `gadk-platform` (timestamp text) and `gadk-session`; it may depend on
+  `gadk-engine` (its tools are function tools),
   and the façade (feature `bigquery`, optional), `gadk-analytics` (its BigQuery client),
   `gadk-console` (its BigQuery trace source) and `gadk-memory-bigquery` (its client and
   identifier checks) depend on it.
@@ -128,13 +130,13 @@
   `gadk-platform` (the user agent); only the façade depends on it, optionally (feature
   `memory-bigquery`).
 - analytics: `gadk-analytics` (the typed queries over the agent-analytics table) depends on
-  exactly `gadk-bigquery` (its client), `gadk-eval-monitor` (the price tables of its costs) and,
-  optionally (its `test-util` feature, for the fake HTTP client of `testutil`), `gadk-model`; it
-  never depends on `gadk-engine` directly. Only `gadk-console` depends on it, normally and, with
-  `test-util`, as a dev-dependency.
-- console-client: `gadk-console-client` (the typed client of the console's JSON API) has no
-  gadk-* dependency, and no crate depends on it normally; `gadk-console` may dev-depend on it
-  (its client conformance tests).
+  exactly `gadk-bigquery` (its client), `gadk-eval-monitor` (the price tables of its costs),
+  `gadk-platform` (timestamp text) and, optionally (its `test-util` feature, for the fake HTTP
+  client of `testutil`), `gadk-model`; it never depends on `gadk-engine` directly. Only
+  `gadk-console` depends on it, normally and, with `test-util`, as a dev-dependency.
+- console-client: `gadk-console-client` (the typed client of the console's JSON API) depends on
+  exactly `gadk-platform` (timestamp text), and no crate depends on it normally; `gadk-console`
+  may dev-depend on it (its client conformance tests).
 - openapi: `gadk-openapi` (the OpenAPI toolset) depends on exactly `gadk-agent`, `gadk-auth` and
   `gadk-genai`; it is a gadk-auth dependent (its tools send requests through `gadk_auth::client`),
   and only the façade depends on it (feature `openapi`, optional).
@@ -185,22 +187,23 @@ ALLOWED = {
                           "gadk-session", "gadk-tools"},
     "gadk-agentanalytics": {"gadk-agent", "gadk-engine", "gadk-genai", "gadk-model", "gadk-platform",
                             "gadk-session"},
-    "gadk-prompts": {"gadk-agent", "gadk-engine"},
+    "gadk-prompts": {"gadk-agent", "gadk-engine", "gadk-platform"},
     "gadk-firestore": {"gadk-model", "gadk-platform"},
     "gadk-prompts-firestore": {"gadk-prompts", "gadk-firestore", "gadk-model", "gadk-platform"},
-    "gadk-prompts-cli": {"gadk-prompts", "gadk-prompts-firestore"},
-    "gadk-cloudtrace": {"gadk-model"},
-    "gadk-bigquery": {"gadk-agent", "gadk-engine", "gadk-model", "gadk-session"},
+    "gadk-prompts-cli": {"gadk-platform", "gadk-prompts", "gadk-prompts-firestore"},
+    "gadk-cloudtrace": {"gadk-model", "gadk-platform"},
+    "gadk-bigquery": {"gadk-agent", "gadk-engine", "gadk-model", "gadk-platform", "gadk-session"},
     "gadk-memory-bigquery": {"gadk-memory", "gadk-session", "gadk-genai", "gadk-bigquery",
                              "gadk-model", "gadk-platform"},
     "gadk-openapi": {"gadk-agent", "gadk-auth", "gadk-genai"},
-    "gadk-analytics": {"gadk-bigquery", "gadk-eval-monitor", "gadk-model"},
-    "gadk-console-client": set(),
+    "gadk-analytics": {"gadk-bigquery", "gadk-eval-monitor", "gadk-model", "gadk-platform"},
+    "gadk-console-client": {"gadk-platform"},
     "gadk-console": {"gadk-cloudtrace", "gadk-model", "gadk-prompts", "gadk-prompts-cli",
-                     "gadk-eval", "gadk-eval-monitor", "gadk-bigquery", "gadk-analytics"},
+                     "gadk-eval", "gadk-eval-monitor", "gadk-bigquery", "gadk-analytics",
+                     "gadk-platform"},
     "gadk-eval": {"gadk-agent", "gadk-decide", "gadk-engine", "gadk-genai", "gadk-model",
                   "gadk-platform", "gadk-prompts", "gadk-session"},
-    "gadk-guard": {"gadk-eval", "gadk-model", "gadk-prompts"},
+    "gadk-guard": {"gadk-eval", "gadk-model", "gadk-platform", "gadk-prompts"},
     "gadk-eval-monitor": {"gadk-agent", "gadk-cloudtrace", "gadk-decide", "gadk-engine",
                           "gadk-eval", "gadk-gemini", "gadk-guard", "gadk-model",
                           "gadk-platform", "gadk-prompts", "gadk-prompts-cli"},

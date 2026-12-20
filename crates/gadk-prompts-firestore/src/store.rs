@@ -19,11 +19,13 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use gadk_firestore::{Client, FirestoreConfig, FirestoreError, encode_doc_id};
+use gadk_platform::time_unix;
 use gadk_prompts::{
     Label, NewVersion, PromptEntry, PromptSnapshot, PromptStore, PromptVersion, Rollout,
     RolloutSnapshot, StoreError, VersionMeta, content_hash, validate_name,
 };
 use http::Method;
+use jiff::Timestamp;
 use serde_json::{Value, json};
 
 use crate::value::{prompt_fields, read_prompt, read_version, version_fields};
@@ -44,6 +46,11 @@ fn store_error(e: FirestoreError) -> StoreError {
         FirestoreError::Invalid(s) => StoreError::Invalid(s),
         other => StoreError::Io(other.to_string()),
     }
+}
+
+/// `t` without the part below a microsecond, which Firestore does not keep.
+fn whole_micros(t: Timestamp) -> Timestamp {
+    time_unix::from_micros(time_unix::micros(t)).unwrap_or(t)
 }
 
 /// Prompts in Firestore. See the crate docs for the layout.
@@ -476,7 +483,7 @@ impl PromptStore for FirestoreStore {
                 meta: VersionMeta {
                     // Firestore keeps microseconds; truncate so the returned version equals the
                     // stored one on platforms with nanosecond clocks (Linux CI).
-                    created_at: chrono::SubsecRound::trunc_subsecs(chrono::Utc::now(), 6),
+                    created_at: whole_micros(Timestamp::now()),
                     author: new.author.clone(),
                     message: new.message.clone(),
                     hash: hash.clone(),
@@ -741,6 +748,8 @@ impl FirestoreStore {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+    use gadk_platform::time_text;
+
     use super::*;
 
     #[test]
@@ -756,12 +765,28 @@ mod tests {
             template: template.into(),
             config: None,
             meta: VersionMeta {
-                created_at: "2026-11-24T00:00:00Z".parse().unwrap(),
+                created_at: time_text::parse("2026-11-24T00:00:00Z").unwrap(),
                 author: "a".into(),
                 message: "m".into(),
                 hash: format!("h{n}"),
             },
         })
+    }
+
+    /// A version stamped from a nanosecond clock equals the one read back from its stored fields.
+    #[test]
+    fn a_new_version_equals_the_stored_one() {
+        for (secs, nanos, want) in [
+            (1_767_323_045, 123_456_789, 123_456_000),
+            (1_767_323_045, 999, 0),
+            (-2, 999_999_500, 999_999_000),
+        ] {
+            let mut v = PromptVersion::clone(&version(1, "t"));
+            v.meta.created_at = whole_micros(time_unix::from_unix(secs, nanos).unwrap());
+            assert_eq!(Some(v.meta.created_at), time_unix::from_unix(secs, want));
+            let stored = version_fields(&v);
+            assert_eq!(read_version(stored.as_object().unwrap()).unwrap(), v);
+        }
     }
 
     /// A cache entry left by another call for a different incarnation of the prompt document

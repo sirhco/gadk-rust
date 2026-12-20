@@ -17,9 +17,9 @@
 //! memory (long-term knowledge).
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use gadk_genai::Content;
 use gadk_session::{Event, Session, SessionError};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 /// The memory service.
@@ -157,7 +157,7 @@ pub struct MemoryEntry {
     pub author: String,
     /// When the original content of this memory happened. It is forwarded to the LLM formatted
     /// as ISO 8601. `None` when the event's timestamp is unset (the zero time).
-    pub timestamp: Option<DateTime<Utc>>,
+    pub timestamp: Option<Timestamp>,
     /// Optional custom metadata associated with the memory.
     pub custom_metadata: Map<String, Value>,
 }

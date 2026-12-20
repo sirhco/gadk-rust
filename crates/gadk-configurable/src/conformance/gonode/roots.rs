@@ -23,17 +23,17 @@
 //! yaml tags, the roots below them (`LLMRequest`, `LLMResponse`,
 //! `FunctionCall`, `FunctionResponse`) through the shapes table of
 //! [`super::fixups`], fed with gadk serde's JSON. gadk serde writes genai's whole-second
-//! duration strings, so the exact `TimeDelta`s are laid over the JSON first
+//! duration strings, so the exact `SignedDuration`s are laid over the JSON first
 //! (`overlay_content` and friends: a JSON integer of nanoseconds). Decoding uses private
 //! serde mirrors named after the recorded types (`RecordingsDe`).
 
-use chrono::TimeDelta;
 use gadk_genai::{
     Content, FunctionResponsePart, FunctionResponseScheduling, GenerateContentConfig, Part,
     PartialArg, Transcription,
 };
 use gadk_goyaml::{GoValue, NodeId, Options};
 use gadk_model::LlmResponse;
+use jiff::SignedDuration;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -224,8 +224,8 @@ fn opt_bool(b: &mut Builder, v: Option<bool>) -> Result<Option<NodeId>> {
 // The typed duration overlay (gadk serde's duration strings are whole seconds).
 // ---------------------------------------------------------------------------------------------
 
-fn nanos(d: TimeDelta) -> Value {
-    Value::from(d.num_nanoseconds().unwrap_or(i64::MAX))
+fn nanos(d: SignedDuration) -> Value {
+    Value::from(i64::try_from(d.as_nanos()).unwrap_or(i64::MAX))
 }
 
 /// Sets `j[path…]` (objects only) to `v` when the path exists.

@@ -16,6 +16,7 @@
 
 use crate::cli::tests::metrics_mode::Metered;
 use crate::metrics::MetricValue;
+use jiff::Timestamp;
 
 use super::*;
 
@@ -38,7 +39,7 @@ async fn alerts_write_once_per_spec_before_the_summary_and_notify() {
     .await;
     let fake = Alerting::new();
     let metered = Metered::new(&fake);
-    let before = Utc::now();
+    let before = Timestamp::now();
     let (code, stdout, stderr) = metered
         .run(&[
             "alerts",
@@ -90,7 +91,7 @@ async fn alerts_write_once_per_spec_before_the_summary_and_notify() {
         assert!(
             w.points
                 .iter()
-                .all(|p| p.time >= before && p.time <= Utc::now())
+                .all(|p| p.time >= before && p.time <= Timestamp::now())
         );
         assert!(w.points.iter().all(|p| p.time == w.points[0].time));
     }

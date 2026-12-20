@@ -18,9 +18,9 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, Utc};
 use gadk_genai::Part;
 use gadk_platform::Platform;
+use jiff::Timestamp;
 use parking_lot::RwLock;
 use serde_json::{Map, Value};
 
@@ -89,7 +89,7 @@ impl ArtifactKey {
 /// One stored artifact version.
 struct ArtifactEntry {
     part: Part,
-    create_time: DateTime<Utc>,
+    create_time: Timestamp,
     custom_metadata: Map<String, Value>,
 }
 

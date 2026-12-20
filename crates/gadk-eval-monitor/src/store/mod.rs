@@ -25,8 +25,9 @@ mod local;
 
 use std::sync::{Arc, LazyLock};
 
-use chrono::{DateTime, NaiveDateTime, Utc};
 use gadk_model::HttpClient;
+use gadk_platform::time_text;
+use jiff::{Timestamp, civil};
 use regex::Regex;
 use serde::Serialize;
 
@@ -98,7 +99,8 @@ pub struct ReportMeta {
     /// The monitor spec's name.
     pub spec: String,
     /// When the report was made.
-    pub generated_at: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub generated_at: Timestamp,
     /// The number of graded runs.
     pub runs: usize,
     /// [`MonitorReport::pass_rate`].
@@ -282,7 +284,7 @@ impl ReportStore {
         let base = format!(
             "{}-{}",
             report.spec,
-            report.generated_at.format("%Y%m%dT%H%M%SZ")
+            time_text::format_pattern(report.generated_at, "%Y%m%dT%H%M%SZ")
         );
         let json = report.to_json()?;
         self.backend.create_unique(&base, &json).await
@@ -367,7 +369,7 @@ impl ReportStore {
         let base = format!(
             "{}-{}",
             report.name,
-            report.generated_at.format("%Y%m%dT%H%M%SZ")
+            time_text::format_pattern(report.generated_at, "%Y%m%dT%H%M%SZ")
         );
         let json = report.to_json()?;
         self.experiments.create_unique(&base, &json).await
@@ -428,7 +430,7 @@ impl ReportStore {
         let base = format!(
             "{}-{}",
             report.spec,
-            report.generated_at.format("%Y%m%dT%H%M%SZ")
+            time_text::format_pattern(report.generated_at, "%Y%m%dT%H%M%SZ")
         );
         let json = report.to_json()?;
         self.guards.create_unique(&base, &json).await
@@ -505,7 +507,7 @@ const LATEST_GUARD_SCAN: usize = 200;
 fn name_key(name: &str) -> Option<(String, u32)> {
     let caps = NAME.as_ref()?.captures(name)?;
     let stamp = caps.get(1)?.as_str();
-    NaiveDateTime::parse_from_str(stamp, "%Y%m%dT%H%M%SZ").ok()?;
+    civil::DateTime::strptime("%Y%m%dT%H%M%SZ", stamp).ok()?;
     let suffix = match caps.get(2) {
         Some(n) => n.as_str().parse().ok()?,
         None => 1,
@@ -521,6 +523,7 @@ mod tests {
         CaseRun, EvalReport, MeasuredReport, RunMetrics, RunTranscript, ScoreResult, TokenCounts,
         Variant, VariantReport,
     };
+    use gadk_platform::time_unix;
 
     use crate::guard_report::{Action, Status, Unit, Verdict};
     use crate::report::{MonitoredRun, Window};
@@ -558,7 +561,7 @@ mod tests {
     pub(crate) fn guard(name: &str, secs: i64) -> GuardReport {
         serde_json::from_value(serde_json::json!({
             "spec": name,
-            "generated_at": at(secs),
+            "generated_at": time_text::format(at(secs)),
             "window": Window { from: at(secs - 3_600), to: at(secs) },
             "source": "bigquery:p.d.t",
             "prompt": "support",
@@ -1164,5 +1167,66 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    /// Report names, name keys and [`ReportMeta`] JSON, recorded from gadk 0.5.x. Do not edit
+    /// the data file.
+    #[tokio::test]
+    async fn names_and_metadata_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ]
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let store = ReportStore::open(&dir.path().display().to_string()).unwrap();
+
+        let mut names = Vec::new();
+        for t in times {
+            let monitor = MonitorReport {
+                generated_at: t,
+                ..report("m", 0, true)
+            };
+            let experiment = ExperimentReport {
+                generated_at: t,
+                ..experiment("e", 0)
+            };
+            let mut guard = guard("g", 0);
+            guard.generated_at = t;
+            names.push([
+                store.put(&monitor).await.unwrap(),
+                store.put_experiment(&experiment).await.unwrap(),
+                store.put_guard(&guard).await.unwrap(),
+            ]);
+        }
+        let meta: Vec<String> = store
+            .list(10)
+            .await
+            .unwrap()
+            .iter()
+            .map(|m| serde_json::to_string(m).unwrap())
+            .collect();
+        let keys: serde_json::Value = [
+            "a-20260102T030405Z.json",
+            "a-b_1-20260102T030405Z-12.json",
+            "a-20240229T000000Z.json",
+            "a-20260229T000000Z.json",
+            "a-20261301T000000Z.json",
+            "a-20260100T000000Z.json",
+            "a-20260102T240000Z.json",
+            "a-20260102T036000Z.json",
+            "a-20260102T030461Z.json",
+            "a-00000101T000000Z.json",
+            "a-19691231T235958Z.json",
+        ]
+        .into_iter()
+        .map(|name| (name, serde_json::json!(name_key(name))))
+        .collect();
+
+        let got = serde_json::json!({ "names": names, "meta": meta, "name_key": keys });
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../testdata/time/store.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

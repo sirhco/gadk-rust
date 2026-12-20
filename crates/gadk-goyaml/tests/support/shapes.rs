@@ -30,12 +30,13 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use chrono::DateTime;
 use gadk_goyaml::{Document, Error, GoValue, InlineMap, NodeId, Options, TypeError};
 use serde::de::{Deserializer, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize, Serializer};
 
-use super::golden::{document_to_dump, dump_to_document, node_dump_from_json, normalize_go_value};
+use super::golden::{
+    document_to_dump, dump_to_document, node_dump_from_json, normalize_go_value, timestamp,
+};
 
 /// The serde shapes, in the probe's order.
 pub const SHAPES: [&str; 8] = [
@@ -488,7 +489,7 @@ impl ShapeValue {
 
 /// A `time.Time` from its RFC 3339 text.
 fn ts(s: &str) -> GoValue {
-    GoValue::Timestamp(DateTime::parse_from_rfc3339(s).unwrap_or_else(|e| panic!("{s:?}: {e}")))
+    GoValue::Timestamp(timestamp(s))
 }
 
 /// A `yaml.Node` field from its node dump JSON (the node as Go decoded it, with its input's

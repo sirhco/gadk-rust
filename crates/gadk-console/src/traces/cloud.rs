@@ -19,11 +19,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use chrono::{DateTime, Utc};
 use gadk_cloudtrace::{Adc, AuthHeaders, CloudTraceClient, Filter, ListRequest, TraceError, View};
 use gadk_model::{HttpClient, ModelError, ReqwestClient, collect_body, transport_error_detail};
 use http::header::CONTENT_TYPE;
 use http::{HeaderMap, HeaderValue, Method};
+use jiff::Timestamp;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -57,7 +57,7 @@ pub struct CloudTraceSource {
     project: String,
     log_id: String,
     logging_base: String,
-    now: fn() -> DateTime<Utc>,
+    now: fn() -> Timestamp,
 }
 
 impl CloudTraceSource {
@@ -74,7 +74,7 @@ impl CloudTraceSource {
             log_id.into(),
             gadk_cloudtrace::ENDPOINT,
             LOGGING_BASE,
-            Utc::now,
+            Timestamp::now,
         )
     }
 
@@ -87,7 +87,7 @@ impl CloudTraceSource {
         log_id: &str,
         trace_base: &str,
         logging_base: &str,
-        now: fn() -> DateTime<Utc>,
+        now: fn() -> Timestamp,
     ) -> Self {
         Self::from_parts(
             http,
@@ -108,7 +108,7 @@ impl CloudTraceSource {
         log_id: String,
         trace_base: &str,
         logging_base: &str,
-        now: fn() -> DateTime<Utc>,
+        now: fn() -> Timestamp,
     ) -> Self {
         Self {
             client: CloudTraceClient::with_parts(
@@ -312,7 +312,8 @@ struct EntriesPage {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct V2Entry {
-    timestamp: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    timestamp: Timestamp,
     span_id: Option<String>,
     severity: Option<String>,
     json_payload: Option<Value>,
@@ -357,15 +358,13 @@ fn summary(trace: gadk_cloudtrace::Trace) -> Result<TraceSummary, SourceError> {
         return Ok(TraceSummary {
             trace_id,
             root_name: String::new(),
-            start: DateTime::<Utc>::UNIX_EPOCH,
+            start: Timestamp::UNIX_EPOCH,
             duration_ms: 0.0,
             agent: None,
             session: None,
         });
     };
-    let micros = (root.end - root.start)
-        .num_microseconds()
-        .unwrap_or_default();
+    let micros = i64::try_from(root.end.duration_since(root.start).as_micros()).unwrap_or_default();
     Ok(TraceSummary {
         trace_id,
         duration_ms: micros as f64 / 1000.0,
@@ -429,11 +428,12 @@ fn error_reason(body: &[u8]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
 
     use super::*;
     use crate::traces::{EXCERPT_LIMIT, TimeRange};
     use gadk_analytics::testutil::FakeHttp;
+    use gadk_platform::time_text;
+    use jiff::SignedDuration;
 
     /// Fixed credentials headers, including a stale quota project that must be replaced.
     struct FixedAuth;
@@ -457,8 +457,8 @@ mod tests {
         }
     }
 
-    fn fixed_now() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 16, 12, 0, 0).unwrap()
+    fn fixed_now() -> Timestamp {
+        time_text::parse("2026-11-16T12:00:00Z").unwrap()
     }
 
     fn source_with(http: Arc<FakeHttp>, log_id: &str) -> CloudTraceSource {
@@ -651,7 +651,7 @@ mod tests {
             ]
         }))]);
         let page = source(http).list(&TraceQuery::default()).await.unwrap();
-        let start = Utc.with_ymd_and_hms(2026, 11, 16, 11, 30, 0).unwrap();
+        let start = time_text::parse("2026-11-16T11:30:00Z").unwrap();
         assert_eq!(
             page.traces,
             vec![
@@ -666,7 +666,7 @@ mod tests {
                 TraceSummary {
                     trace_id: TraceId::parse("fedcba9876543210fedcba9876543210").unwrap(),
                     root_name: "plain".into(),
-                    start: Utc.with_ymd_and_hms(2026, 11, 16, 11, 10, 0).unwrap(),
+                    start: time_text::parse("2026-11-16T11:10:00Z").unwrap(),
                     duration_ms: 2.0,
                     agent: None,
                     session: None,
@@ -674,7 +674,7 @@ mod tests {
                 TraceSummary {
                     trace_id: TraceId::parse("00000000000000000000000000000001").unwrap(),
                     root_name: String::new(),
-                    start: DateTime::<Utc>::UNIX_EPOCH,
+                    start: Timestamp::UNIX_EPOCH,
                     duration_ms: 0.0,
                     agent: None,
                     session: None,
@@ -743,8 +743,11 @@ mod tests {
         ]);
         let detail = source(http.clone()).get(&id()).await.unwrap();
         let t = |h, m, s, ms| {
-            Utc.with_ymd_and_hms(2026, 11, 16, h, m, s).unwrap()
-                + chrono::TimeDelta::milliseconds(ms)
+            let clock = SignedDuration::from_hours(h)
+                + SignedDuration::from_mins(m)
+                + SignedDuration::from_secs(s)
+                + SignedDuration::from_millis(ms);
+            time_text::parse("2026-11-16T00:00:00Z").unwrap() + clock
         };
         assert_eq!(
             detail,
@@ -1123,5 +1126,32 @@ mod tests {
             assert_eq!(values, vec!["proj"], "{}", s.uri);
             assert_eq!(s.headers["authorization"], "Bearer t0k");
         }
+    }
+
+    /// Entry times read as Unix nanoseconds (`null` when the entry does not decode), recorded
+    /// from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn entry_times_match_the_recording() {
+        let got: Value = [
+            "2026-01-02T03:04:05.123456789Z",
+            "2026-01-02T03:04:05Z",
+            "2026-01-02T03:04:05.5+02:30",
+            "1969-12-31T23:59:58.9999995Z",
+            "2026-01-02 03:04:05 +0000",
+            "2026-01-02T03:04:05",
+            "x",
+        ]
+        .into_iter()
+        .map(|text| {
+            let nanos = match serde_json::from_value::<V2Entry>(json!({ "timestamp": text })) {
+                Ok(e) => i64::try_from(e.timestamp.as_nanosecond()).ok(),
+                Err(_) => None,
+            };
+            (text, json!(nanos))
+        })
+        .collect();
+        let recorded: Value =
+            serde_json::from_str(include_str!("../../testdata/time/log_entry.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

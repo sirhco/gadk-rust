@@ -18,10 +18,10 @@ use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Router};
-use chrono::{DateTime, TimeDelta, Utc};
 use gadk_analytics::review::{Cursor, at_text};
 use gadk_analytics::scores::{BQ_EDITOR_HINT, NewScore};
 use http::StatusCode;
+use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 
 use super::AppState;
@@ -41,7 +41,7 @@ use crate::traces::{RawSpan, SourceError, TimeRange, TraceId, TraceQuery};
 use crate::url::percent_encode;
 
 /// How long after a trace's last span ends its log entries may still be arriving.
-const STILL_ARRIVING: TimeDelta = TimeDelta::seconds(120);
+const STILL_ARRIVING: SignedDuration = SignedDuration::from_secs(120);
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
@@ -140,8 +140,8 @@ async fn detail(
         Err(e) => return source_error(&e),
     };
     let rows = build_tree(&detail.spans);
-    let still_arriving =
-        trace_end(&detail.spans).is_some_and(|end| (state.now)() - end < STILL_ARRIVING);
+    let still_arriving = trace_end(&detail.spans)
+        .is_some_and(|end| (state.now)().duration_since(end) < STILL_ARRIVING);
     let annotations = Annotations {
         scores: trace_scores(&state, &id, &detail.spans).await,
         dataset: DatasetView {
@@ -173,10 +173,7 @@ async fn detail(
 /// What the scores of a trace are looked up by, on `/traces/{id}` and
 /// `/api/v1/traces/{id}/scores`: the distinct `invocation_id` labels of `spans`, sorted, and the
 /// earliest span start (`now()` without spans).
-pub(crate) fn score_lookup(
-    spans: &[RawSpan],
-    now: fn() -> DateTime<Utc>,
-) -> (Vec<String>, DateTime<Utc>) {
+pub(crate) fn score_lookup(spans: &[RawSpan], now: fn() -> Timestamp) -> (Vec<String>, Timestamp) {
     let mut ids: Vec<String> = spans
         .iter()
         .filter_map(|s| s.labels.get("invocation_id").cloned())
@@ -484,10 +481,11 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
 
-    use chrono::{DateTime, TimeDelta, Utc};
     use gadk_eval::{EvalSet, RunTranscript, TurnRecord};
     use gadk_eval_monitor::{ExportContext, ProductionRun, RunScore, TraceInvocation};
+    use gadk_platform::time_unix;
     use http::StatusCode;
+    use jiff::{SignedDuration, Timestamp};
     use serde_json::{Value, json};
 
     use crate::datasets::Datasets;
@@ -552,20 +550,20 @@ mod tests {
         TraceSummary {
             trace_id: TraceId::parse(id).unwrap(),
             root_name: name.into(),
-            start: fixed_now() - TimeDelta::seconds(60),
+            start: fixed_now() - SignedDuration::from_secs(60),
             duration_ms: 1234.5,
             agent: Some("weather_bot".into()),
             session: Some("s-42".into()),
         }
     }
 
-    fn span(id: &str, parent: Option<&str>, name: &str, start: DateTime<Utc>, ms: i64) -> RawSpan {
+    fn span(id: &str, parent: Option<&str>, name: &str, start: Timestamp, ms: i64) -> RawSpan {
         RawSpan {
             span_id: id.into(),
             parent_id: parent.map(Into::into),
             name: name.into(),
             start,
-            end: start + TimeDelta::milliseconds(ms),
+            end: start + SignedDuration::from_millis(ms),
             labels: BTreeMap::new(),
         }
     }
@@ -577,7 +575,7 @@ mod tests {
     /// A 3 s trace that ended `ended_ago` seconds before `fixed_now`: the root (0–3 s), a
     /// `render_prompt greet` child (1–2 s) and a `call_llm` child (2–2.5 s).
     fn spans(ended_ago: i64) -> Vec<RawSpan> {
-        let t0 = fixed_now() - TimeDelta::seconds(ended_ago + 3);
+        let t0 = fixed_now() - SignedDuration::from_secs(ended_ago + 3);
         let mut root = span(ROOT, None, "invoke_agent weather_bot", t0, 3000);
         root.labels
             .insert("gen_ai.agent.name".into(), "weather_bot".into());
@@ -585,18 +583,24 @@ mod tests {
             PROMPT,
             Some(ROOT),
             "render_prompt greet",
-            t0 + TimeDelta::seconds(1),
+            t0 + SignedDuration::from_secs(1),
             1000,
         );
         prompt.labels.insert("prompt.name".into(), "greet".into());
         prompt.labels.insert("prompt.version".into(), "3".into());
-        let llm = span(LLM, Some(ROOT), "call_llm", t0 + TimeDelta::seconds(2), 500);
+        let llm = span(
+            LLM,
+            Some(ROOT),
+            "call_llm",
+            t0 + SignedDuration::from_secs(2),
+            500,
+        );
         vec![root, prompt, llm]
     }
 
     fn entry(span_id: Option<&str>, body: &str) -> LogEntry {
         LogEntry {
-            timestamp: fixed_now() - TimeDelta::seconds(700),
+            timestamp: fixed_now() - SignedDuration::from_secs(700),
             span_id: span_id.map(Into::into),
             severity: Some("INFO".into()),
             payload: json!({
@@ -1084,7 +1088,7 @@ mod tests {
     /// Cloud Trace spans: two `generate_content` calls and a compaction span that also carries
     /// usage labels.
     fn llm_spans() -> Vec<RawSpan> {
-        let t0 = fixed_now() - TimeDelta::seconds(600);
+        let t0 = fixed_now() - SignedDuration::from_secs(600);
         vec![
             span(ROOT, None, "invoke_agent weather_bot", t0, 3000),
             labelled(
@@ -1092,7 +1096,7 @@ mod tests {
                     LLM,
                     Some(ROOT),
                     "generate_content gemini-3.8-flash",
-                    t0 + TimeDelta::seconds(1),
+                    t0 + SignedDuration::from_secs(1),
                     500,
                 ),
                 &[
@@ -1109,7 +1113,7 @@ mod tests {
                     LLM_B,
                     Some(ROOT),
                     "generate_content other-model",
-                    t0 + TimeDelta::seconds(2),
+                    t0 + SignedDuration::from_secs(2),
                     300,
                 ),
                 &[
@@ -1124,7 +1128,7 @@ mod tests {
                     COMPACT,
                     Some(ROOT),
                     "compact_events",
-                    t0 + TimeDelta::milliseconds(2500),
+                    t0 + SignedDuration::from_millis(2500),
                     100,
                 ),
                 &[
@@ -1267,8 +1271,8 @@ mod tests {
 
     /// A score row of `SCORE_FIELDS` written `secs_ago` seconds before `fixed_now`.
     fn score_cells(secs_ago: i64, cells: [Value; 6]) -> Vec<Value> {
-        let at = fixed_now() - TimeDelta::seconds(secs_ago);
-        let mut row = vec![json!(at.timestamp_micros().to_string())];
+        let at = fixed_now() - SignedDuration::from_secs(secs_ago);
+        let mut row = vec![json!(time_unix::micros(at).to_string())];
         row.extend(cells);
         row
     }
@@ -1930,7 +1934,7 @@ mod tests {
             session_id: "s-1".into(),
             trace_id: Some(ID.into()),
             agent: "shop".into(),
-            started_at: fixed_now() - TimeDelta::seconds(secs_ago),
+            started_at: fixed_now() - SignedDuration::from_secs(secs_ago),
             transcript: RunTranscript {
                 turns: vec![TurnRecord {
                     user: user.into(),
@@ -1962,8 +1966,8 @@ mod tests {
         );
         FakeExport {
             invocations: vec![
-                TraceInvocation::new(ID, "e-1", fixed_now() - TimeDelta::seconds(120)),
-                TraceInvocation::new(ID, "e-2", fixed_now() - TimeDelta::seconds(60)),
+                TraceInvocation::new(ID, "e-1", fixed_now() - SignedDuration::from_secs(120)),
+                TraceInvocation::new(ID, "e-2", fixed_now() - SignedDuration::from_secs(60)),
             ],
             runs: vec![
                 trace_run("e-1", 120, "Where is order 7?", "It ships today."),

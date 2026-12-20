@@ -135,7 +135,7 @@ pub(crate) fn render(filter: Option<&str>, reports: &[(String, Arc<GuardReport>)
                 tbody {
                     @for (name, r) in reports {
                         tr {
-                            td class="mono" { a href=(guard_href(name)) { (secs(&r.generated_at)) } }
+                            td class="mono" { a href=(guard_href(name)) { (secs(r.generated_at)) } }
                             td { (r.prompt) "/" (r.label) }
                             td { "v" (r.baseline) " → v" (r.rollout) }
                             td class="num" { (r.percent) "%" }
@@ -163,7 +163,7 @@ fn card(s: &RolloutSummary) -> Markup {
             }
             p class="rate" { (r.verdict.as_str()) }
             p class="meta" {
-                a href=(guard_href(&s.latest_name)) { (secs(&r.generated_at)) }
+                a href=(guard_href(&s.latest_name)) { (secs(r.generated_at)) }
                 " · " (r.percent) "% · " (r.action_text())
             }
             p class="meta" {
@@ -179,6 +179,7 @@ mod tests {
     use std::sync::Arc;
 
     use gadk_eval_monitor::{Action, GuardReport};
+    use gadk_platform::time_text;
 
     use super::{group, render, timeline};
     use crate::guards::guard_href;
@@ -190,7 +191,7 @@ mod tests {
         let name = format!(
             "{}-{}.json",
             r.spec,
-            r.generated_at.format("%Y%m%dT%H%M%SZ")
+            time_text::format_pattern(r.generated_at, "%Y%m%dT%H%M%SZ")
         );
         (name, Arc::new(r))
     }

@@ -25,13 +25,13 @@
 
 use std::sync::Arc;
 
-use chrono::{TimeZone, Utc};
 use gadk_agent::{REQUEST_CONFIRMATION_FUNCTION_CALL_NAME, Tool, ToolError};
 use gadk_engine::llm::LlmAgentConfig;
 use gadk_engine::tool::AgentTool;
 use gadk_engine::tool::function::FunctionToolConfig;
 use gadk_engine::workflow::WORKFLOW_INPUT_FUNCTION_CALL_NAME;
 use gadk_genai::{Content, FunctionCall, FunctionResponse, Part};
+use gadk_platform::time_unix;
 use gadk_session::{Event, EventCompaction, NodeInfo, RequestInput, ToolConfirmation};
 use serde_json::{Map, Value, json};
 
@@ -217,8 +217,8 @@ async fn test_session_events_emit_rich_lifecycle_types() {
             c.custom_metadata_allowlist = vec!["adk_compaction".into()];
         })
         .await;
-        let start_ts = Utc.timestamp_opt(1_700_000_000, 500_000_000).unwrap();
-        let end_ts = Utc.timestamp_opt(1_700_000_300, 250_000_000).unwrap();
+        let start_ts = time_unix::from_unix(1_700_000_000, 500_000_000).unwrap();
+        let end_ts = time_unix::from_unix(1_700_000_300, 250_000_000).unwrap();
 
         // 1. Application metadata under "compaction" (or non-compaction maps/structs) must NOT
         // emit EVENT_COMPACTION.

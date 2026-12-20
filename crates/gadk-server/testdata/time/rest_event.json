@@ -1,0 +1,19 @@
+{
+  "read": {
+    "-1.0000005": -1000001,
+    "-62135596801.0": "event timestamp -6.2135596801e+10 is not a plausible date: want epoch seconds between years 1 and 9999",
+    "1767323045.0": 1767323045000000,
+    "1767323045.123456": 1767323045123456,
+    "1767323045.1234567": 1767323045123457,
+    "1767323045000.0": "event timestamp 1.767323045e+12 is not a plausible date: want epoch seconds between years 1 and 9999",
+    "1e300": "event timestamp 1e+300 is not a plausible date: want epoch seconds between years 1 and 9999",
+    "253402207199.0": 253402207199000000,
+    "NaN": "event timestamp NaN is not a plausible date: want epoch seconds between years 1 and 9999"
+  },
+  "written": [
+    "{\"id\":\"\",\"timestamp\":1767323045.123456,\"invocationId\":\"\",\"author\":\"\",\"groundingMetadata\":null,\"usageMetadata\":null,\"actions\":{\"stateDelta\":null,\"artifactDelta\":null},\"content\":null}",
+    "{\"id\":\"\",\"timestamp\":1767323045,\"invocationId\":\"\",\"author\":\"\",\"groundingMetadata\":null,\"usageMetadata\":null,\"actions\":{\"stateDelta\":null,\"artifactDelta\":null},\"content\":null}",
+    "{\"id\":\"\",\"timestamp\":-1.000001,\"invocationId\":\"\",\"author\":\"\",\"groundingMetadata\":null,\"usageMetadata\":null,\"actions\":{\"stateDelta\":null,\"artifactDelta\":null},\"content\":null}",
+    "{\"id\":\"\",\"timestamp\":0,\"invocationId\":\"\",\"author\":\"\",\"groundingMetadata\":null,\"usageMetadata\":null,\"actions\":{\"stateDelta\":null,\"artifactDelta\":null},\"content\":null}"
+  ]
+}

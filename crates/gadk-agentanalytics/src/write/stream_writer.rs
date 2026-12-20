@@ -25,6 +25,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use arrow_array::RecordBatch;
+use jiff::{SignedDuration, Timestamp, tz::TimeZone};
 use prost::Message as _;
 use tokio::time::Instant;
 use tokio_util::task::TaskTracker;
@@ -248,20 +249,25 @@ fn instant_after(now: Instant, d: Duration) -> Instant {
 /// wall-clock time, RFC 3339 with nanoseconds) the cooldown ends.
 fn rotation_cooldown_error(at: Instant) -> Error {
     let now = Instant::now();
-    let wall = chrono::Local::now();
+    let wall = Timestamp::now();
     let at_wall = match at.checked_duration_since(now) {
-        Some(ahead) => chrono::TimeDelta::from_std(ahead)
+        Some(ahead) => SignedDuration::try_from(ahead)
             .ok()
-            .and_then(|d| wall.checked_add_signed(d)),
-        None => chrono::TimeDelta::from_std(now.saturating_duration_since(at))
+            .and_then(|d| wall.checked_add(d).ok()),
+        None => SignedDuration::try_from(now.saturating_duration_since(at))
             .ok()
-            .and_then(|d| wall.checked_sub_signed(d)),
+            .and_then(|d| wall.checked_sub(d).ok()),
     }
     .unwrap_or(wall);
     Error::msg(format!(
         "committed write stream rotation in cooldown until {}",
-        gadk_platform::go_format_rfc3339_nano(&at_wall)
+        cooldown_end(at_wall, &TimeZone::system())
     ))
+}
+
+/// `t` as local time in `zone`, with the offset that `zone` has at `t`.
+fn cooldown_end(t: Timestamp, zone: &TimeZone) -> String {
+    gadk_platform::go_format_rfc3339_nano_offset(t, zone.to_offset(t))
 }
 
 /// `d` in whole nanoseconds, saturating at `i64::MAX`.
@@ -957,6 +963,8 @@ pub(crate) mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::AtomicUsize;
 
+    use gadk_platform::{time_text, time_unix};
+    use jiff::tz::Offset;
     use pretty_assertions::assert_eq;
     use serde_json::Value;
 
@@ -2246,5 +2254,46 @@ pub(crate) mod tests {
         assert_eq!(writer.streams_to_finalize().await, vec!["s1".to_owned()]);
         assert!(writer.streams_to_finalize().await.is_empty());
         writer.wait_finalizations().await;
+    }
+
+    /// The time in [`rotation_cooldown_error`] is now plus the time left, or now minus the time
+    /// since the cooldown ended.
+    #[test]
+    fn the_cooldown_error_names_the_end_of_the_cooldown() {
+        const AWAY: Duration = Duration::from_secs(60);
+        let now = Instant::now();
+        let ahead = now.checked_add(AWAY).unwrap();
+        let past = now.checked_sub(AWAY).unwrap();
+        for (at, want_secs) in [(ahead, 60), (past, -60)] {
+            let wall = Timestamp::now();
+            let message = rotation_cooldown_error(at).to_string();
+            let (_, text) = message.rsplit_once(' ').unwrap();
+            let away = time_text::parse(text).unwrap().duration_since(wall);
+            let off = (away - SignedDuration::from_secs(want_secs)).abs();
+            assert!(off < SignedDuration::from_secs(20), "{message}: {away:?}");
+        }
+    }
+
+    /// The layout of [`rotation_cooldown_error`]'s local time, at a fixed instant and offsets.
+    #[test]
+    fn the_cooldown_time_is_rfc3339_with_its_offset() {
+        let t = time_unix::from_unix(1_767_323_045, 123_456_000).unwrap();
+        let text = |offset_secs| {
+            let offset = Offset::from_seconds(offset_secs).unwrap();
+            cooldown_end(t, &TimeZone::fixed(offset))
+        };
+        assert_eq!(text(19_800), "2026-01-02T08:34:05.123456+05:30");
+        assert_eq!(text(-12_600), "2026-01-01T23:34:05.123456-03:30");
+        assert_eq!(text(0), "2026-01-02T03:04:05.123456Z");
+    }
+
+    /// The offset is the one at the end of the cooldown, also when the clocks change before it.
+    #[test]
+    fn the_cooldown_time_follows_a_clock_change() {
+        let zone = TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").unwrap();
+        let before = time_text::parse("2026-03-08T06:59:59Z").unwrap();
+        let text = |secs| cooldown_end(before + SignedDuration::from_secs(secs), &zone);
+        assert_eq!(text(0), "2026-03-08T01:59:59-05:00");
+        assert_eq!(text(1), "2026-03-08T03:00:00-04:00");
     }
 }

@@ -22,14 +22,14 @@ mod common;
 
 use std::sync::Arc;
 
-use chrono::{Duration, TimeZone, Utc};
 use common::memory_service;
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_text};
 use gadk_session::{
     CreateRequest, DeleteRequest, Event, EventActions, GetRequest, InMemorySessionService,
     ListRequest, SessionError, SessionService,
 };
 use gadk_session_database::DatabaseSessionService;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Map, json};
 
 #[tokio::test]
@@ -46,7 +46,7 @@ async fn sqlite_delete_removes_events_like_go() {
     let mut ev = Event {
         id: "e1".into(),
         author: "user".into(),
-        timestamp: Utc::now(),
+        timestamp: Timestamp::now(),
         ..Default::default()
     };
     svc.append_event(s.as_ref(), &mut ev).await.unwrap();
@@ -168,7 +168,7 @@ async fn concurrent_appends_keep_every_shared_key() {
                 let mut ev = Event {
                     id: format!("e{i}_{j}"),
                     author: "user".into(),
-                    timestamp: Utc::now() + Duration::seconds(1),
+                    timestamp: Timestamp::now() + SignedDuration::from_secs(1),
                     actions: EventActions {
                         state_delta: Some(delta),
                         ..Default::default()
@@ -220,7 +220,7 @@ async fn temp_keys_reach_the_session_state_but_not_the_stored_event() {
     let mut ev = Event {
         id: "e1".into(),
         author: "user".into(),
-        timestamp: Utc::now(),
+        timestamp: Timestamp::now(),
         actions: EventActions {
             state_delta: Some(delta),
             ..Default::default()
@@ -266,7 +266,7 @@ async fn partial_event_is_not_stored() {
     let before = s.last_update_time();
     let mut ev = Event {
         author: "agent".into(),
-        timestamp: Utc::now() + Duration::seconds(5),
+        timestamp: Timestamp::now() + SignedDuration::from_secs(5),
         ..Default::default()
     };
     ev.response.partial = true;
@@ -291,7 +291,7 @@ async fn partial_event_is_not_stored() {
 #[tokio::test]
 async fn append_path_times_are_truncated_to_microseconds_and_create_time_is_not() {
     let t0 =
-        Utc.with_ymd_and_hms(2026, 7, 17, 10, 0, 0).unwrap() + Duration::nanoseconds(123_456_789);
+        time_text::parse("2026-07-17T10:00:00Z").unwrap() + SignedDuration::from_nanos(123_456_789);
     let svc = memory_service()
         .await
         .with_platform(Platform::default().with_time(move || t0));
@@ -317,7 +317,7 @@ async fn append_path_times_are_truncated_to_microseconds_and_create_time_is_not(
         "Create stores the full nanoseconds"
     );
 
-    let t1 = t0 + Duration::seconds(1);
+    let t1 = t0 + SignedDuration::from_secs(1);
     let mut delta = Map::new();
     delta.insert("app:a".into(), json!(1));
     delta.insert("user:b".into(), json!(2));
@@ -335,7 +335,7 @@ async fn append_path_times_are_truncated_to_microseconds_and_create_time_is_not(
     let want = "2026-07-17 10:00:01.123456+00:00".to_string();
     assert_eq!(
         ev.timestamp,
-        t1 - Duration::nanoseconds(789),
+        t1 - SignedDuration::from_nanos(789),
         "the caller's event is truncated"
     );
     assert_eq!(s.last_update_time(), ev.timestamp);

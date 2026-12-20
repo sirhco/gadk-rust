@@ -33,6 +33,7 @@ use gadk_engine::testutil::MockModel;
 use gadk_genai::{Content, GenerateContentResponseUsageMetadata, Part};
 use gadk_model::{LlmRequest, LlmResponse, ModelError};
 use gadk_session::{Event, NodeInfo};
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Map, Value, json};
 
 use super::direct_support::{
@@ -603,8 +604,9 @@ async fn test_after_model_first_token_is_first_generated_content() {
         let ctx = run.cb();
         let start = p.clock.now();
         let at = |ms: i64| {
-            let delta = (start + chrono::Duration::milliseconds(ms)) - p.clock.now();
-            p.clock.advance_ms(delta.num_milliseconds());
+            let delta = (start + SignedDuration::from_millis(ms)).duration_since(p.clock.now());
+            p.clock
+                .advance_ms(i64::try_from(delta.as_millis()).unwrap());
         };
         p.plugin.before_model(&ctx, &gemini_test_request());
         at(10);
@@ -1328,9 +1330,9 @@ fn test_trace_manager_root_agent_name() {
 }
 
 /// Sets `clock` to `start + ms` milliseconds (Go `now = start.Add(...)`).
-fn set_clock(clock: &ManualClock, start: chrono::DateTime<chrono::Utc>, ms: i64) {
-    let delta = (start + chrono::Duration::milliseconds(ms)) - clock.now();
-    clock.advance_ms(delta.num_milliseconds());
+fn set_clock(clock: &ManualClock, start: Timestamp, ms: i64) {
+    let delta = (start + SignedDuration::from_millis(ms)).duration_since(clock.now());
+    clock.advance_ms(i64::try_from(delta.as_millis()).unwrap());
 }
 
 /// Go `TestTraceManager_EvictsLeastRecentlyActiveInvocations`.
@@ -1782,7 +1784,7 @@ async fn test_trace_manager_same_agent_concurrent_node_paths() {
     let res = || response(text("model", "ok"));
     let event = |path: &str, body: &str, id: &str| Event {
         id: id.into(),
-        timestamp: chrono::Utc::now(),
+        timestamp: Timestamp::now(),
         invocation_id: tp.ctx.invocation_id.clone(),
         author: "worker".into(),
         node_info: Some(NodeInfo {

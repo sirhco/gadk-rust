@@ -18,7 +18,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use gadk_artifact::{
     ArtifactService, ArtifactVersion, GetArtifactVersionRequest, InMemoryArtifactService,
     LoadRequest, SaveRequest,
@@ -28,7 +27,8 @@ use gadk_genai::{
     PartMediaResolution, PartMediaResolutionLevel, SpeechMetadata, ToolCall, ToolResponse,
     Transcription, VideoMetadata,
 };
-use gadk_platform::Platform;
+use gadk_platform::{Platform, time_text};
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Map, Value, json};
 
 fn obj(v: Value) -> Map<String, Value> {
@@ -37,8 +37,8 @@ fn obj(v: Value) -> Map<String, Value> {
 
 /// A settable clock: Go passes a time provider per call through ctx; Rust sets it on the
 /// service's Platform and moves the shared instant between calls.
-fn clocked() -> (InMemoryArtifactService, Arc<Mutex<DateTime<Utc>>>) {
-    let now = Arc::new(Mutex::new(Utc.timestamp_opt(0, 0).unwrap()));
+fn clocked() -> (InMemoryArtifactService, Arc<Mutex<Timestamp>>) {
+    let now = Arc::new(Mutex::new(Timestamp::UNIX_EPOCH));
     let n = now.clone();
     let svc = InMemoryArtifactService::with_platform(
         Platform::default().with_time(move || *n.lock().unwrap()),
@@ -57,9 +57,9 @@ async fn test_in_memory_artifact_service() {
 // parity: adapted: Go injects the create time per call via ctx; Rust uses one service Platform whose clock the test moves
 #[tokio::test]
 async fn test_in_memory_artifact_version_fields() {
-    let first_create = Utc.with_ymd_and_hms(2026, 8, 31, 12, 34, 56).unwrap();
-    let second_create = first_create + Duration::minutes(1);
-    let read_time = second_create + Duration::hours(1);
+    let first_create = time_text::parse("2026-08-31T12:34:56Z").unwrap();
+    let second_create = first_create + SignedDuration::from_mins(1);
+    let read_time = second_create + SignedDuration::from_hours(1);
     for (name, file_name, save_sid, get_sid, uri_prefix) in [
         (
             "session scoped",
@@ -269,7 +269,7 @@ fn full_part() -> Part {
         thought_signature: b"sig".to_vec().into(),
         video_metadata: Some(VideoMetadata {
             fps: Some(24.0),
-            start_offset: chrono::TimeDelta::seconds(1),
+            start_offset: SignedDuration::from_secs(1),
             ..Default::default()
         }),
         part_metadata: obj(json!({"src": {"name": "a"}, "list": [{"n": "1"}]})),
@@ -330,7 +330,7 @@ fn mutate_full_part(p: &mut Part) {
     p.thought_signature = sig.into();
     let vm = p.video_metadata.as_mut().unwrap();
     vm.fps = Some(60.0);
-    vm.start_offset = chrono::TimeDelta::hours(1);
+    vm.start_offset = SignedDuration::from_hours(1);
     p.part_metadata["src"]["name"] = json!("b");
     p.part_metadata["list"][0]["n"] = json!("2");
     p.media_resolution.as_mut().unwrap().level =

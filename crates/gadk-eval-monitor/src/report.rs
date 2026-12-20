@@ -17,8 +17,9 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use chrono::{DateTime, SecondsFormat, Utc};
 use gadk_eval::{Outcome, judge_model_counts, judge_models_line};
+use gadk_platform::time_text::{self, Fraction};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::error::MonitorError;
@@ -34,7 +35,8 @@ pub struct MonitorReport {
     /// The monitor spec's name.
     pub spec: String,
     /// When the report was made (the end of the window).
-    pub generated_at: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub generated_at: Timestamp,
     /// The window the runs started in.
     pub window: Window,
     /// The transcript source, for example `bigquery:<project>.<dataset>.<table>`.
@@ -165,13 +167,14 @@ impl MonitorReport {
     }
 }
 
-fn time(t: DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(SecondsFormat::Secs, true)
+fn time(t: Timestamp) -> String {
+    time_text::format_with(t, Fraction::Secs)
 }
 
 #[cfg(test)]
 mod tests {
     use gadk_eval::ScoreResult;
+    use gadk_platform::time_unix;
 
     use crate::testutil::{at, run};
 
@@ -301,5 +304,29 @@ mod tests {
                 three().summary()
             )
         );
+    }
+
+    /// The summary and JSON of a report, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn report_times_match_the_recording() {
+        let at = |secs, nanos| time_unix::from_unix(secs, nanos).unwrap();
+        let mut graded = scored("inv", 0, &[("contains", Outcome::Fail, "r")]);
+        graded.run.started_at = at(1_767_323_045, 0);
+        let r = MonitorReport {
+            generated_at: at(1_767_323_045, 123_456_789),
+            window: Window {
+                from: at(-2, 999_999_500),
+                to: at(1_767_323_045, 123_456_789),
+            },
+            ..report(vec![graded])
+        };
+        let text = serde_json::to_string(&r).unwrap();
+        let read: MonitorReport = serde_json::from_str(&text).unwrap();
+        assert_eq!(read, r);
+
+        let got = serde_json::json!({ "summary": r.summary(), "json": text });
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("testdata/time/report.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

@@ -32,9 +32,10 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use gadk_genai::{Content, Part};
+use gadk_platform::time_unix;
 use gadk_session::Event;
+use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
@@ -65,8 +66,8 @@ fn with_cancel_cause(cause: &TraceError) -> (CallbackCtx, CancellationToken) {
 }
 
 /// Go `time.Unix(1000, 0)`.
-fn unix_1000() -> DateTime<Utc> {
-    DateTime::from_timestamp(1000, 0).unwrap()
+fn unix_1000() -> Timestamp {
+    time_unix::from_unix(1000, 0).unwrap()
 }
 
 /// Go's `ready` / `release` channels around `tm.now`: a clock that reads `base`, except that its
@@ -75,7 +76,7 @@ fn unix_1000() -> DateTime<Utc> {
 fn gated_clock(
     n: i64,
     base: Clock,
-    held: impl Fn() -> DateTime<Utc> + Send + Sync + 'static,
+    held: impl Fn() -> Timestamp + Send + Sync + 'static,
 ) -> (Clock, Receiver<()>, Sender<()>) {
     let (ready_tx, ready_rx) = channel::<()>();
     let (release_tx, release_rx) = channel::<()>();
@@ -109,7 +110,7 @@ fn straddle_end_of_run<R: Send>(
     id: &Identity,
     callback: impl FnOnce(&TraceManager) -> R + Send,
 ) -> R {
-    let (clock, ready, release) = gated_clock(2, Arc::new(Utc::now), Utc::now);
+    let (clock, ready, release) = gated_clock(2, Arc::new(Timestamp::now), Timestamp::now);
     tm.now = clock;
     let tm = &*tm;
     std::thread::scope(|s| {
@@ -530,9 +531,9 @@ fn test_trace_manager_callbacks_across_end_of_run() {
         let mut tm = TraceManager::new();
         let base = unix_1000();
         let t0 = base;
-        let t1 = base + chrono::Duration::milliseconds(10);
-        let t2 = base + chrono::Duration::milliseconds(50);
-        let t3 = base + chrono::Duration::milliseconds(60);
+        let t1 = base + SignedDuration::from_millis(10);
+        let t2 = base + SignedDuration::from_millis(50);
+        let t3 = base + SignedDuration::from_millis(60);
         let clock = Arc::new(Mutex::new(t0));
         let plain: Clock = {
             let clock = clock.clone();
@@ -919,7 +920,7 @@ fn test_trace_manager_live_to_late_pending_reservation_survives_completion_press
         tm.max_tracked = 1;
         let handoff = ident("inv-handoff", "live", "", "");
         let inv_start = tm.invocation_span(&bg(), &handoff, None);
-        let (clock, ready, release) = gated_clock(2, Arc::new(Utc::now), Utc::now);
+        let (clock, ready, release) = gated_clock(2, Arc::new(Timestamp::now), Timestamp::now);
         tm.now = clock;
         let tm = &tm;
         let begin = std::thread::scope(|s| {

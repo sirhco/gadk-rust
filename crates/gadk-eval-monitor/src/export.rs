@@ -26,8 +26,9 @@ use std::io::Write as _;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::{DateTime, SecondsFormat, Utc};
 use gadk_eval::{EvalCase, EvalError, EvalSet, ScorerSpec, ToolExpect, append_cases};
+use gadk_platform::time_text::{self, Fraction};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 use crate::error::MonitorError;
@@ -54,7 +55,7 @@ pub struct RunScore {
     /// The comment, if any.
     pub comment: Option<String>,
     /// When it was recorded.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 impl RunScore {
@@ -65,7 +66,7 @@ impl RunScore {
         data_type: impl Into<String>,
         source: impl Into<String>,
         author: impl Into<String>,
-        at: DateTime<Utc>,
+        at: Timestamp,
     ) -> Self {
         Self {
             name: name.into(),
@@ -291,7 +292,7 @@ pub struct TraceInvocation {
     /// The invocation id.
     pub invocation_id: String,
     /// When the invocation started.
-    pub started_at: DateTime<Utc>,
+    pub started_at: Timestamp,
 }
 
 impl TraceInvocation {
@@ -299,7 +300,7 @@ impl TraceInvocation {
     pub fn new(
         trace_id: impl Into<String>,
         invocation_id: impl Into<String>,
-        started_at: DateTime<Utc>,
+        started_at: Timestamp,
     ) -> Self {
         Self {
             trace_id: trace_id.into(),
@@ -325,7 +326,7 @@ pub trait ExportSource: Send + Sync {
     async fn runs(
         &self,
         ids: &[String],
-        from: DateTime<Utc>,
+        from: Timestamp,
     ) -> Result<Vec<ProductionRun>, MonitorError>;
 
     /// For each of `runs`, keyed by invocation id: the up to 50 most recent runs of its session
@@ -341,7 +342,7 @@ pub trait ExportSource: Send + Sync {
     async fn contexts(
         &self,
         ids: &[String],
-        from: DateTime<Utc>,
+        from: Timestamp,
     ) -> Result<HashMap<String, ExportContext>, MonitorError>;
 
     /// The invocations, with their start, that started in `[q.from, q.to)` (of root agent
@@ -352,7 +353,7 @@ pub trait ExportSource: Send + Sync {
         &self,
         filters: &[ScoreFilter],
         q: &TranscriptQuery,
-    ) -> Result<Vec<(String, DateTime<Utc>)>, MonitorError>;
+    ) -> Result<Vec<(String, Timestamp)>, MonitorError>;
 }
 
 impl CompareOp {
@@ -411,7 +412,7 @@ pub fn run_to_case(
         format!("invocation {}", run.invocation_id),
         format!(
             "started {}",
-            run.started_at.to_rfc3339_opts(SecondsFormat::Secs, true)
+            time_text::format_with(run.started_at, Fraction::Secs)
         ),
         format!("agent {}", run.agent),
     ];
@@ -504,7 +505,7 @@ pub fn run_to_case(
 /// The first [`ExportSource`] error.
 pub async fn export_runs(
     source: &dyn ExportSource,
-    selected: &[(String, DateTime<Utc>)],
+    selected: &[(String, Timestamp)],
     opts: &ExportOptions,
 ) -> Result<Vec<(ProductionRun, Result<ExportedCase, String>)>, MonitorError> {
     let Some(from) = selected.iter().map(|(_, at)| *at).min() else {
@@ -689,6 +690,7 @@ fn truncate(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use gadk_eval::{EvalSet, ToolCall};
+    use gadk_platform::time_unix;
     use serde_json::json;
 
     use super::*;
@@ -1131,5 +1133,27 @@ mod tests {
             cases_text(None, " ", None, &[exported]).is_err(),
             "blank name"
         );
+    }
+
+    /// The comments that name a run's time, recorded from gadk 0.5.x. Do not edit the data
+    /// file.
+    #[test]
+    fn started_comments_match_the_recording() {
+        let got = json!(
+            [
+                (1_767_323_045, 123_456_789),
+                (1_767_323_045, 0),
+                (-2, 999_999_500),
+            ]
+            .map(|(secs, nanos)| {
+                let mut r = order_run();
+                r.started_at = time_unix::from_unix(secs, nanos).unwrap();
+                let case = run_to_case(&r, &[], &ctx(vec![]), &opts()).unwrap();
+                case.comments[3].clone()
+            })
+        );
+        let recorded: Value =
+            serde_json::from_str(include_str!("testdata/time/export.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

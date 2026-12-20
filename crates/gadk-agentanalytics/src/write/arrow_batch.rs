@@ -28,6 +28,7 @@ use arrow_ipc::writer::{
     DictionaryTracker, IpcDataGenerator, IpcWriteContext, IpcWriteOptions, write_message,
 };
 use arrow_schema::{ArrowError, DataType, Field, FieldRef, Fields, Schema};
+use gadk_platform::time_unix;
 
 use crate::config::Logger;
 use crate::error::Error;
@@ -152,7 +153,7 @@ fn build_column(field: &Field, rows: &[&Row]) -> Result<ArrayRef, Error> {
             // Microseconds since the epoch, floored.
             Arc::new(
                 rows.iter()
-                    .map(|row| row.timestamp(name).map(|t| t.timestamp_micros()))
+                    .map(|row| row.timestamp(name).map(time_unix::micros))
                     .collect::<TimestampMicrosecondArray>()
                     .with_timezone_opt(tz),
             )
@@ -391,5 +392,31 @@ mod tests {
             go["projectedObjectRefStringFields"],
             serde_json::json!(PROJECTED_OBJECT_REF_STRING_FIELDS)
         );
+    }
+
+    /// Timestamp cells in microseconds, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn timestamp_micros_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
+        let rows = times.map(|t| Row::from_iter([(TIMESTAMP_FIELD.to_owned(), t.into())]));
+
+        let unit = arrow_schema::TimeUnit::Microsecond;
+        let field = Field::new(
+            TIMESTAMP_FIELD,
+            DataType::Timestamp(unit, Some("UTC".into())),
+            true,
+        );
+        let column = build_column(&field, &rows.each_ref()).unwrap();
+        let micros = column.as_any().downcast_ref::<TimestampMicrosecondArray>();
+        let got = serde_json::json!(micros.unwrap().values().to_vec());
+        let recorded: Value =
+            serde_json::from_str(include_str!("../../testdata/time/arrow.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

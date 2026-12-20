@@ -156,13 +156,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, TimeDelta, Utc};
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
 use gadk_agent::Agent;
 use gadk_engine::llm::{LlmAgentConfig, agent as llm_agent};
 use gadk_eval::{EvalSet, Evaluator, JudgeBackend, Variant};
 use gadk_model::Llm;
+use gadk_platform::{time_text, time_unix};
 use gadk_prompts::{PromptRegistry, Selector, StoreError};
+use jiff::{SignedDuration, Timestamp};
 
 use crate::alert::{AlertCounts, AlertOutcome, RuleResult, RuleStatus, alerts_body, evaluate};
 use crate::alert_source::{AlertQuery, AlertSource, UsageGroup};
@@ -212,7 +213,7 @@ const DEFAULT_REPORT_LIMIT: usize = 20;
 const DEFAULT_EXPORT_LIMIT: usize = 50;
 
 /// The default `export --since` window.
-const DEFAULT_SINCE: TimeDelta = TimeDelta::days(7);
+const DEFAULT_SINCE: SignedDuration = SignedDuration::from_hours(24 * 7);
 
 /// What the `monitor` command builds from a spec: replaced in tests.
 #[async_trait::async_trait]
@@ -805,7 +806,7 @@ impl BatchFlags {
             .get_one::<String>("batch-timeout")
             .map_or(DEFAULT_BATCH_TIMEOUT, String::as_str);
         let timeout = parse_window(timeout)
-            .and_then(|d| d.to_std().ok())
+            .and_then(|d| Duration::try_from(d).ok())
             .ok_or_else(|| {
                 MonitorError::Spec(format!(
                     "--batch-timeout must be <n>m, <n>h or <n>d with n >= 1, got {timeout}"
@@ -1282,14 +1283,14 @@ fn parse_trace(s: &str) -> Result<String, String> {
 }
 
 /// `<n>h` or `<n>d`, from 1 hour to 90 days.
-fn parse_since(s: &str) -> Result<TimeDelta, String> {
+fn parse_since(s: &str) -> Result<SignedDuration, String> {
     let window = match amount(s) {
-        Some((n, 'h')) => TimeDelta::try_hours(n),
-        Some((n, 'd')) => TimeDelta::try_days(n),
+        Some((n, 'h')) => time_unix::duration(n, 3_600),
+        Some((n, 'd')) => time_unix::duration(n, 86_400),
         _ => None,
     };
     window
-        .filter(|w| *w <= TimeDelta::days(90))
+        .filter(|w| *w <= SignedDuration::from_hours(24 * 90))
         .ok_or_else(|| format!("expected <n>h or <n>d from 1h to 90d, got {s:?}"))
 }
 
@@ -1553,7 +1554,7 @@ async fn report(
             "{:<48} {:<24} {:<20} {:>5} {:>9} {:>6}",
             r.name,
             r.spec,
-            r.generated_at.format("%Y-%m-%dT%H:%M:%SZ"),
+            time_text::format_pattern(r.generated_at, "%Y-%m-%dT%H:%M:%SZ"),
             r.runs,
             rate,
             r.errors
@@ -1982,7 +1983,7 @@ async fn alerts(
 }
 
 /// One alert spec's rule results as an [`AlertRun`] of `spec` at `time`.
-fn alert_run(spec: &str, time: DateTime<Utc>, results: &[RuleResult]) -> AlertRun {
+fn alert_run(spec: &str, time: Timestamp, results: &[RuleResult]) -> AlertRun {
     let rules = results
         .iter()
         .map(|r| {
@@ -2004,7 +2005,7 @@ async fn usage(
     spec: &AlertSpec,
     max_bytes: i64,
     backends: &dyn Backends,
-) -> Result<(Vec<UsageGroup>, DateTime<Utc>), MonitorError> {
+) -> Result<(Vec<UsageGroup>, Timestamp), MonitorError> {
     let SourceSpec::BigQuery {
         project,
         dataset,
@@ -2017,8 +2018,9 @@ async fn usage(
         )));
     };
     let source = backends.alert_source(project, dataset, table, max_bytes)?;
-    let to = Utc::now();
-    let groups = source.usage(&AlertQuery::new(to - spec.window, to)).await?;
+    let to = Timestamp::now();
+    let from = time_unix::saturating_sub(to, spec.window);
+    let groups = source.usage(&AlertQuery::new(from, to)).await?;
     Ok((groups, to))
 }
 
@@ -2196,14 +2198,14 @@ async fn export(
         .get_many::<String>("trace")
         .map(|t| t.cloned().collect())
         .unwrap_or_default();
-    let selected: Vec<(String, DateTime<Utc>)> = if traces.is_empty() {
-        let now = Utc::now();
+    let selected: Vec<(String, Timestamp)> = if traces.is_empty() {
+        let now = Timestamp::now();
         let since = m
-            .get_one::<TimeDelta>("since")
+            .get_one::<SignedDuration>("since")
             .copied()
             .unwrap_or(DEFAULT_SINCE);
         let q = TranscriptQuery {
-            from: now - since,
+            from: time_unix::saturating_sub(now, since),
             to: now,
             agent: m.get_one::<String>("agent").cloned(),
             limit: limit.unwrap_or(DEFAULT_EXPORT_LIMIT),
@@ -2611,7 +2613,7 @@ mod tests {
     }
 
     fn passing(id: &str) -> ProductionRun {
-        let now = chrono::Utc::now().timestamp();
+        let now = time_unix::secs(Timestamp::now());
         prod_run(
             id,
             now - 60,
@@ -2620,7 +2622,7 @@ mod tests {
     }
 
     fn failing(id: &str) -> ProductionRun {
-        let now = chrono::Utc::now().timestamp();
+        let now = time_unix::secs(Timestamp::now());
         prod_run(id, now - 120, &[("hi", "hello", &[])])
     }
 
@@ -3093,7 +3095,7 @@ mod tests {
     #[derive(Default)]
     struct FakeExport {
         invocations: Vec<TraceInvocation>,
-        matches: Vec<(String, DateTime<Utc>)>,
+        matches: Vec<(String, Timestamp)>,
         runs: Vec<ProductionRun>,
         contexts: HashMap<String, ExportContext>,
         fail: Option<String>,
@@ -3127,9 +3129,9 @@ mod tests {
         async fn runs(
             &self,
             ids: &[String],
-            from: DateTime<Utc>,
+            from: Timestamp,
         ) -> Result<Vec<ProductionRun>, MonitorError> {
-            self.record(format!("runs {ids:?} {}", from.timestamp()))?;
+            self.record(format!("runs {ids:?} {}", time_unix::secs(from)))?;
             Ok(self
                 .runs
                 .iter()
@@ -3149,9 +3151,9 @@ mod tests {
         async fn contexts(
             &self,
             ids: &[String],
-            from: DateTime<Utc>,
+            from: Timestamp,
         ) -> Result<HashMap<String, ExportContext>, MonitorError> {
-            self.record(format!("contexts {ids:?} {}", from.timestamp()))?;
+            self.record(format!("contexts {ids:?} {}", time_unix::secs(from)))?;
             Ok(self.contexts.clone())
         }
 
@@ -3159,12 +3161,12 @@ mod tests {
             &self,
             filters: &[ScoreFilter],
             q: &TranscriptQuery,
-        ) -> Result<Vec<(String, DateTime<Utc>)>, MonitorError> {
+        ) -> Result<Vec<(String, Timestamp)>, MonitorError> {
             self.record(format!(
                 "matching {filters:?} {:?} {} {}",
                 q.agent,
                 q.limit,
-                (q.to - q.from).num_hours()
+                q.to.duration_since(q.from).as_hours()
             ))?;
             Ok(self.matches.clone())
         }
@@ -5125,7 +5127,7 @@ mod tests {
             let reports = ReportStore::open(&out).unwrap();
             let mut other = reports.find_guard(&ramped).await.unwrap().unwrap();
             other.spec = "g-other".into();
-            other.generated_at -= TimeDelta::days(2);
+            other.generated_at -= SignedDuration::from_hours(24 * 2);
             reports.put_guard(&other).await.unwrap();
             with_min_step_age(&spec);
             // Each held run stores a wait report; the next run still finds the applied ramp.
@@ -5135,7 +5137,7 @@ mod tests {
             let path = out_dir.join("guards").join(&ramped);
             let mut report =
                 GuardReport::from_json(&std::fs::read_to_string(&path).unwrap()).unwrap();
-            report.generated_at -= TimeDelta::days(2);
+            report.generated_at -= SignedDuration::from_hours(24 * 2);
             std::fs::write(&path, report.to_json().unwrap()).unwrap();
             let (code, stdout, stderr) =
                 cli_run(&["guard", &spec, "--apply", "--out", &out], &healthy()).await;
@@ -6015,11 +6017,14 @@ mod tests {
         impl AlertSource for FakeUsage {
             async fn usage(&self, q: &AlertQuery) -> Result<Vec<UsageGroup>, MonitorError> {
                 // The window ends now.
-                assert!((Utc::now() - q.to).num_seconds().abs() < 60, "{q:?}");
+                assert!(
+                    Timestamp::now().duration_since(q.to).as_secs().abs() < 60,
+                    "{q:?}"
+                );
                 self.calls
                     .lock()
                     .unwrap()
-                    .push(format!("usage {}", (q.to - q.from).num_seconds()));
+                    .push(format!("usage {}", q.to.duration_since(q.from).as_secs()));
                 self.groups.clone().map_err(MonitorError::Source)
             }
         }
@@ -7044,5 +7049,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The report list and the windows `--since` accepts (in seconds, or the error text),
+    /// recorded from gadk 0.5.x. Do not edit the data file.
+    #[tokio::test]
+    async fn times_match_the_recording() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = dir.path().display().to_string();
+        let store = ReportStore::open(&url).unwrap();
+        for (secs, nanos) in [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ] {
+            let t = time_unix::from_unix(secs, nanos).unwrap();
+            let r = crate::MonitorReport {
+                spec: "m".into(),
+                generated_at: t,
+                window: crate::report::Window { from: t, to: t },
+                source: "s".into(),
+                runs: vec![],
+            };
+            store.put(&r).await.unwrap();
+        }
+        let mut list = Vec::new();
+        report(&url, None, None, &mut list).await.unwrap();
+        let since: serde_json::Value = [
+            "1h",
+            "90d",
+            "2160h",
+            "91d",
+            "0h",
+            "2m",
+            "-1h",
+            "x",
+            "9223372036854775807h",
+            "9223372036854775807d",
+        ]
+        .into_iter()
+        .map(|s| match parse_since(s) {
+            Ok(d) => (s, d.as_secs().into()),
+            Err(e) => (s, serde_json::Value::from(e)),
+        })
+        .collect();
+
+        let got = serde_json::json!({
+            "reports": String::from_utf8(list).unwrap(),
+            "parse_since": since,
+        });
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("testdata/time/cli.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

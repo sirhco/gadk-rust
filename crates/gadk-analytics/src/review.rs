@@ -23,19 +23,19 @@
 //! ```
 //! use std::sync::Arc;
 //!
-//! use chrono::{TimeZone, Utc};
 //! use gadk_analytics::review::ReviewQueue;
 //! use gadk_analytics::testutil::{FakeHttp, pending_cells, pending_reply};
 //! use gadk_analytics::{AnalyticsSource, BigQueryTable, TimeRange};
 //! use gadk_bigquery::{BigQueryClient, NoAuth};
+//! use jiff::{SignedDuration, Timestamp};
 //!
 //! # tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-//! let end = Utc.with_ymd_and_hms(2026, 11, 23, 12, 0, 0).unwrap();
+//! let end: Timestamp = "2026-11-23T12:00:00Z".parse().unwrap();
 //! let trace = "0123456789abcdef0123456789abcdef";
 //! // One scripted `jobs.query` reply: one trace still waiting for a `quality` score.
 //! let http = FakeHttp::new(vec![pending_reply(vec![pending_cells(
 //!     trace,
-//!     end - chrono::TimeDelta::hours(2),
+//!     end - SignedDuration::from_hours(2),
 //!     &["triage@2"],
 //!     0,
 //! )])]);
@@ -53,7 +53,11 @@
 //! # }).unwrap();
 //! ```
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use gadk_platform::{
+    time_text::{self, Fraction},
+    time_unix,
+};
+use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -128,7 +132,8 @@ impl ReviewQueue {
 #[non_exhaustive]
 pub struct Cursor {
     /// The trace's first LLM response.
-    pub at: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub at: Timestamp,
     /// The trace id, lowercase.
     pub trace_id: String,
 }
@@ -136,7 +141,7 @@ pub struct Cursor {
 impl Cursor {
     /// The cursor of the trace `trace_id` whose first LLM response is `at`. The id is saved
     /// lowercase, as [`parse`](Self::parse) saves it.
-    pub fn new(at: DateTime<Utc>, trace_id: String) -> Self {
+    pub fn new(at: Timestamp, trace_id: String) -> Self {
         Self {
             at,
             trace_id: trace_id.to_ascii_lowercase(),
@@ -151,9 +156,7 @@ impl Cursor {
     /// The text of the 400 page, naming the `/review/next` parameter: `after: must be an RFC
     /// 3339 time` or `after_id: must be 32 hex digits`.
     pub fn parse(at: &str, trace_id: &str) -> Result<Cursor, String> {
-        let at = DateTime::parse_from_rfc3339(at)
-            .map_err(|_| "after: must be an RFC 3339 time".to_owned())?
-            .with_timezone(&Utc);
+        let at = time_text::parse(at).map_err(|_| "after: must be an RFC 3339 time".to_owned())?;
         let trace_id =
             TraceId::parse(trace_id).ok_or_else(|| "after_id: must be 32 hex digits".to_owned())?;
         Ok(Cursor {
@@ -165,8 +168,8 @@ impl Cursor {
 
 /// `t` as a URL value: RFC 3339 with microseconds and `Z` (BigQuery's precision, so a cursor
 /// compares exactly).
-pub fn at_text(t: DateTime<Utc>) -> String {
-    t.to_rfc3339_opts(SecondsFormat::Micros, true)
+pub fn at_text(t: Timestamp) -> String {
+    time_text::format_with(t, Fraction::Micros)
 }
 
 /// The newest judge score of one name on a pending trace: a `FEEDBACK` row with source `judge`,
@@ -196,7 +199,8 @@ pub struct PendingTrace {
     /// The trace id, lowercase.
     pub trace_id: String,
     /// The trace's earliest LLM response in the window.
-    pub first: DateTime<Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub first: Timestamp,
     /// The trace's prompt versions as `name@version`, sorted.
     pub prompts: Vec<String>,
     /// The distinct app thumbs-down scores on the trace.
@@ -209,12 +213,7 @@ pub struct PendingTrace {
 impl PendingTrace {
     /// The pending trace `trace_id` whose first LLM response is `first`, with its prompt
     /// versions `prompts`, `thumbs_down` app thumbs-down scores and no judge scores.
-    pub fn new(
-        trace_id: String,
-        first: DateTime<Utc>,
-        prompts: Vec<String>,
-        thumbs_down: u64,
-    ) -> Self {
+    pub fn new(trace_id: String, first: Timestamp, prompts: Vec<String>, thumbs_down: u64) -> Self {
         Self {
             trace_id,
             first,
@@ -241,7 +240,7 @@ impl AnalyticsSource {
         &self,
         q: &ReviewQueue,
         names: &[String],
-        end: DateTime<Utc>,
+        end: Timestamp,
     ) -> Result<Vec<PendingTrace>, SourceError> {
         if names.is_empty() {
             return Ok(Vec::new());
@@ -260,7 +259,7 @@ impl AnalyticsSource {
         &self,
         q: &ReviewQueue,
         names: &[String],
-        end: DateTime<Utc>,
+        end: Timestamp,
         after: &Cursor,
     ) -> Result<Option<PendingTrace>, SourceError> {
         if names.is_empty() {
@@ -279,11 +278,11 @@ impl AnalyticsSource {
 fn pending_params(
     q: &ReviewQueue,
     names: &[String],
-    end: DateTime<Utc>,
+    end: Timestamp,
     after: Option<&Cursor>,
     limit: usize,
 ) -> Vec<Value> {
-    let mut params = window_params(end - q.range.duration(), end);
+    let mut params = window_params(time_unix::saturating_sub(end, q.range.duration()), end);
     params.push(string_array_param("names", names));
     params.push(param("prompt", "STRING", q.prompt.clone()));
     params.push(param("version", "INT64", q.version.map(|v| v.to_string())));
@@ -450,8 +449,8 @@ LIMIT @limit"
 mod tests {
     use std::sync::Arc;
 
-    use chrono::{TimeZone, Utc};
     use gadk_bigquery::{BigQueryClient, NoAuth};
+    use jiff::{SignedDuration, Timestamp};
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -472,8 +471,8 @@ mod tests {
         )
     }
 
-    fn end() -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 11, 23, 12, 0, 0).unwrap()
+    fn end() -> Timestamp {
+        time_text::parse("2026-11-23T12:00:00Z").unwrap()
     }
 
     /// The score names `names`, owned.
@@ -483,8 +482,8 @@ mod tests {
 
     #[test]
     fn cursors_take_rfc3339_and_a_lowercased_trace_id() {
-        let at = Utc.with_ymd_and_hms(2026, 11, 23, 11, 0, 0).unwrap()
-            + chrono::TimeDelta::microseconds(123_456);
+        let at = time_text::parse("2026-11-23T11:00:00Z").unwrap()
+            + SignedDuration::from_micros(123_456);
         assert_eq!(at_text(at), "2026-11-23T11:00:00.123456Z");
         assert_eq!(
             Cursor::parse("2026-11-23T11:00:00.123456Z", &TRACE.to_uppercase()),
@@ -609,12 +608,12 @@ WHERE NOT IFNULL(agg.scored, FALSE)
 
     #[tokio::test]
     async fn pending_sends_the_window_queue_and_cap_and_reads_the_rows() {
-        let first = end() - chrono::TimeDelta::hours(2);
+        let first = end() - SignedDuration::from_hours(2);
         let fake = FakeHttp::new(vec![pending_reply(vec![
             pending_cells(TRACE, first, &["greet@1", "triage@2"], 2),
             pending_cells(
                 &"1".repeat(32),
-                first - chrono::TimeDelta::seconds(1),
+                first - SignedDuration::from_secs(1),
                 &[],
                 0,
             ),
@@ -639,7 +638,7 @@ WHERE NOT IFNULL(agg.scored, FALSE)
                 },
                 PendingTrace {
                     trace_id: "1".repeat(32),
-                    first: first - chrono::TimeDelta::seconds(1),
+                    first: first - SignedDuration::from_secs(1),
                     prompts: vec![],
                     thumbs_down: 0,
                     judge: vec![],
@@ -736,7 +735,7 @@ WHERE NOT IFNULL(agg.scored, FALSE)
 
     #[tokio::test]
     async fn next_pending_sends_the_cursor_and_reads_one_row() {
-        let first = end() - chrono::TimeDelta::hours(3);
+        let first = end() - SignedDuration::from_hours(3);
         let fake = FakeHttp::new(vec![
             pending_reply(vec![pending_cells(TRACE, first, &["triage@2"], 0)]),
             pending_reply(vec![]),
@@ -786,12 +785,19 @@ WHERE NOT IFNULL(agg.scored, FALSE)
 
     #[test]
     fn a_new_cursor_lowercases_its_trace_id() {
-        let at = Utc.with_ymd_and_hms(2026, 11, 23, 11, 0, 0).unwrap();
+        let at = time_text::parse("2026-11-23T11:00:00Z").unwrap();
         assert_eq!(Cursor::new(at, TRACE.to_uppercase()).trace_id, TRACE);
         assert_eq!(
             Cursor::new(at, TRACE.to_uppercase()),
             Cursor::parse("2026-11-23T11:00:00Z", TRACE).unwrap()
         );
+    }
+
+    #[test]
+    fn a_window_at_the_earliest_time_starts_there() {
+        let q = ReviewQueue::new(TimeRange::Days7);
+        let params = pending_params(&q, &names(&["q"]), Timestamp::MIN, None, 1);
+        assert_eq!(params[..2], window_params(Timestamp::MIN, Timestamp::MIN));
     }
 
     #[tokio::test]
@@ -823,7 +829,7 @@ WHERE NOT IFNULL(agg.scored, FALSE)
 
     #[tokio::test]
     async fn pending_reads_the_judge_scores_sorted_by_name() {
-        let first = end() - chrono::TimeDelta::hours(2);
+        let first = end() - SignedDuration::from_hours(2);
         let fake = FakeHttp::new(vec![pending_reply(vec![
             pending_judge_cells(
                 TRACE,
@@ -838,7 +844,7 @@ WHERE NOT IFNULL(agg.scored, FALSE)
             ),
             pending_cells(
                 &"1".repeat(32),
-                first - chrono::TimeDelta::seconds(1),
+                first - SignedDuration::from_secs(1),
                 &[],
                 0,
             ),
@@ -866,7 +872,7 @@ WHERE NOT IFNULL(agg.scored, FALSE)
 
     #[tokio::test]
     async fn judge_items_without_a_name_or_a_number_are_dropped() {
-        let mut cells = pending_cells(TRACE, end() - chrono::TimeDelta::hours(1), &[], 0);
+        let mut cells = pending_cells(TRACE, end() - SignedDuration::from_hours(1), &[], 0);
         *cells.last_mut().unwrap() = repeated(vec![
             record(vec![json!("m/ok"), json!("3"), json!("true")]),
             record(vec![json!("m/nan"), json!("NaN"), json!("true")]),

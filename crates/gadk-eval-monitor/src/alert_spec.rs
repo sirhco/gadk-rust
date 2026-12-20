@@ -32,7 +32,7 @@
 //!
 //! A rule fires when its value is strictly greater than `max`.
 
-use chrono::TimeDelta;
+use jiff::SignedDuration;
 use serde_json::{Map, Value};
 
 use crate::error::MonitorError;
@@ -56,7 +56,7 @@ pub struct AlertSpec {
     /// Where the calls come from (always [`SourceSpec::BigQuery`]).
     pub source: SourceSpec,
     /// How far back from now calls are counted (at most 30 days).
-    pub window: TimeDelta,
+    pub window: SignedDuration,
     /// The rules, in spec order (1-50, with unique names).
     pub rules: Vec<AlertRule>,
 }
@@ -67,7 +67,7 @@ impl AlertSpec {
     pub fn new(
         name: impl Into<String>,
         source: SourceSpec,
-        window: TimeDelta,
+        window: SignedDuration,
         rules: Vec<AlertRule>,
     ) -> Self {
         Self {
@@ -384,7 +384,7 @@ rules:
                 table: "agent_events".into(),
             }
         );
-        assert_eq!(s.window, TimeDelta::hours(24));
+        assert_eq!(s.window, SignedDuration::from_hours(24));
         assert_eq!(
             s.rules,
             vec![
@@ -458,11 +458,11 @@ rules:
     #[test]
     fn accepts_the_bounds() {
         let s = AlertSpec::from_yaml(&with("window: 1m")).unwrap();
-        assert_eq!(s.window, TimeDelta::minutes(1));
+        assert_eq!(s.window, SignedDuration::from_mins(1));
         let s = AlertSpec::from_yaml(&with("window: 30d")).unwrap();
-        assert_eq!(s.window, TimeDelta::days(30));
+        assert_eq!(s.window, SignedDuration::from_hours(24 * 30));
         let s = AlertSpec::from_yaml(&with("window: 720h")).unwrap();
-        assert_eq!(s.window, TimeDelta::days(30));
+        assert_eq!(s.window, SignedDuration::from_hours(24 * 30));
         let s = AlertSpec::from_yaml(&with(&format!("name: {}", "a".repeat(64)))).unwrap();
         assert_eq!(s.name.len(), 64);
         let r = rules(

@@ -230,9 +230,11 @@ pub struct SessionRow {
     /// The root agent of that invocation; empty when none.
     pub agent: String,
     /// The session's first activity in the range.
-    pub first: chrono::DateTime<chrono::Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub first: jiff::Timestamp,
     /// The session's last activity in the range.
-    pub last: chrono::DateTime<chrono::Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub last: jiff::Timestamp,
     /// Distinct invocations (turns).
     pub turns: u64,
     /// Model and tool errors, and rows with an error status.
@@ -256,9 +258,11 @@ pub struct PricedSessionRow {
     /// The root agent of that invocation; empty when none.
     pub agent: String,
     /// The session's first activity in the range.
-    pub first: chrono::DateTime<chrono::Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub first: jiff::Timestamp,
     /// The session's last activity in the range.
-    pub last: chrono::DateTime<chrono::Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub last: jiff::Timestamp,
     /// Distinct invocations (turns).
     pub turns: u64,
     /// Model and tool errors, and rows with an error status.
@@ -296,9 +300,11 @@ pub struct TurnRow {
     /// A trace id of the invocation's rows; null when none.
     pub trace_id: Option<String>,
     /// The invocation's first activity.
-    pub start: chrono::DateTime<chrono::Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub start: jiff::Timestamp,
     /// When the invocation completed; null when it has not.
-    pub end: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default, with = "gadk_platform::time_text::option")]
+    pub end: Option<jiff::Timestamp>,
     /// The invocation's error rows.
     pub errors: u64,
     /// The tools it called, distinct, in first-call order.
@@ -318,9 +324,11 @@ pub struct PricedTurnRow {
     /// A trace id of the invocation's rows; null when none.
     pub trace_id: Option<String>,
     /// The invocation's first activity.
-    pub start: chrono::DateTime<chrono::Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub start: jiff::Timestamp,
     /// When the invocation completed; null when it has not.
-    pub end: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default, with = "gadk_platform::time_text::option")]
+    pub end: Option<jiff::Timestamp>,
     /// The invocation's error rows.
     pub errors: u64,
     /// The tools it called, distinct, in first-call order.
@@ -352,7 +360,8 @@ pub struct UserRow {
     /// Latest boolean scores that are false.
     pub downs: u64,
     /// The last activity of those sessions.
-    pub last: chrono::DateTime<chrono::Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub last: jiff::Timestamp,
     /// The model response tokens per model.
     pub tokens: Vec<ModelTokens>,
 }
@@ -374,7 +383,8 @@ pub struct PricedUserRow {
     /// Latest boolean scores that are false.
     pub downs: u64,
     /// The last activity of those sessions.
-    pub last: chrono::DateTime<chrono::Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub last: jiff::Timestamp,
     /// The model response tokens per model.
     pub tokens: Vec<ModelTokens>,
     /// The sum of the priced calls in USD, unrounded; null when no call had a price (always, without --prices).
@@ -474,7 +484,8 @@ pub struct FeedbackRow {
 #[non_exhaustive]
 pub struct ScoreRow {
     /// When the score was written.
-    pub timestamp: chrono::DateTime<chrono::Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub timestamp: jiff::Timestamp,
     /// app or console (empty when the row has none).
     pub source: String,
     /// Who scored (empty when the row has none).
@@ -512,7 +523,8 @@ pub struct PendingTrace {
     /// The trace id, lowercase.
     pub trace_id: String,
     /// The trace's earliest model response in the range.
-    pub first: chrono::DateTime<chrono::Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub first: jiff::Timestamp,
     /// The trace's prompt versions as name@version, sorted.
     pub prompts: Vec<String>,
     /// The distinct app thumbs-down scores on the trace.
@@ -536,7 +548,8 @@ pub struct UsageBreakdown {
 #[non_exhaustive]
 pub struct UsageTrend {
     /// The window start; bucket counts buckets from here.
-    pub start: chrono::DateTime<chrono::Utc>,
+    #[serde(with = "gadk_platform::time_text")]
+    pub start: jiff::Timestamp,
     /// The bucket width in seconds.
     pub bucket_seconds: u64,
     /// The trend cells, each priced.
@@ -863,7 +876,7 @@ pub struct ListSessionsQuery {
     range: Option<Range>,
     user: Option<String>,
     agent: Option<String>,
-    after: Option<chrono::DateTime<chrono::Utc>>,
+    after: Option<jiff::Timestamp>,
     after_id: Option<String>,
 }
 
@@ -892,7 +905,7 @@ impl ListSessionsQuery {
     }
 
     /// The cursor: the last activity of the previous page's last session. Comes with after_id; next carries both.
-    pub fn after(mut self, v: chrono::DateTime<chrono::Utc>) -> Self {
+    pub fn after(mut self, v: jiff::Timestamp) -> Self {
         self.after = Some(v);
         self
     }
@@ -916,10 +929,7 @@ impl ListSessionsQuery {
             pairs.push(("agent", v.clone()));
         }
         if let Some(v) = &self.after {
-            pairs.push((
-                "after",
-                v.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
-            ));
+            pairs.push(("after", gadk_platform::time_text::format(*v)));
         }
         if let Some(v) = &self.after_id {
             pairs.push(("after_id", v.clone()));

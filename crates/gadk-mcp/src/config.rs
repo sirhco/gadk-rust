@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use rmcp::RoleClient;
 use rmcp::ServiceExt as _;
-use rmcp::model::{ClientCapabilities, ClientConfig, Implementation};
+use rmcp::model::{ClientCapabilities, ClientConfig, Implementation, ProtocolVersion};
 use rmcp::service::RunningService;
 use rmcp::transport::IntoTransport;
 
@@ -119,7 +119,13 @@ pub struct Config {
     /// How to reach the server.
     pub transport: McpTransport,
     /// The client's `initialize` parameters; `None` means client name `adk-mcp-client` with this
-    /// crate's version and default capabilities.
+    /// crate's version, default capabilities and protocol version
+    /// `ProtocolVersion::LATEST_WITH_INITIALIZE`.
+    ///
+    /// In your own value, set that version with `with_protocol_version`: `ClientConfig::new` picks
+    /// `ProtocolVersion::LATEST`, which has no `initialize` handshake and no sessions. rmcp then
+    /// sends no session id to a server that accepts that version in `initialize`, so a server that
+    /// requires its session id rejects the requests that follow. The value is sent as given.
     pub client_info: Option<ClientConfig>,
     /// Resolves and applies a credential to every MCP HTTP request; requires a streamable HTTP
     /// transport. Each distinct credential gets its own MCP session; a session idle for 10
@@ -183,12 +189,15 @@ pub fn new(cfg: Config) -> Result<McpToolset, Error> {
     Ok(McpToolset::from_parts(client, &cfg))
 }
 
-/// The default client identity: name `adk-mcp-client`, this crate's version, default capabilities.
+/// The default client identity: name `adk-mcp-client`, this crate's version, default capabilities,
+/// and the latest protocol version that has an `initialize` handshake. From the next version on
+/// rmcp sends no session id, which fails on a server that echoes the version and requires its id.
 pub(crate) fn default_client_info() -> ClientConfig {
     ClientConfig::new(
         ClientCapabilities::default(),
         Implementation::new("adk-mcp-client", env!("CARGO_PKG_VERSION")),
     )
+    .with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE)
 }
 
 #[cfg(test)]

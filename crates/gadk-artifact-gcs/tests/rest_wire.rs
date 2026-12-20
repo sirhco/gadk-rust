@@ -31,6 +31,8 @@ use gadk_artifact_gcs::{GcsArtifactService, GcsConfig};
 use gadk_genai::Part;
 use gadk_model::rest::test_util::{FakeResponse, FakeServer, RecordedRequest};
 use gadk_platform::env::MapEnv;
+use gadk_platform::time_text;
+use jiff::Timestamp;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 
@@ -136,7 +138,7 @@ fn handle(gcs: &Gcs, req: &RecordedRequest) -> FakeResponse {
             data,
             content_type: meta["contentType"].as_str().unwrap_or_default().to_owned(),
             metadata: meta.get("metadata").cloned().unwrap_or(json!({})),
-            created: chrono::Utc::now().to_rfc3339(),
+            created: time_text::format(Timestamp::now()),
         };
         objects.insert(name.clone(), object);
         return FakeResponse::json(json!({"name": name, "generation": "1"}).to_string());

@@ -17,15 +17,15 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
 use gadk_genai::serde_util::is_zero;
 use gadk_genai::{
     Content, FinishReason, GenerateContentResponseUsageMetadata, GroundingMetadata, Part,
     Transcription,
 };
-use gadk_platform::go_format_float_v;
+use gadk_platform::{go_format_float_v, time_unix};
 use gadk_session::toolauth;
 use gadk_session::{EventCompaction, NodeInfo, RequestInput, ToolConfirmation, zero_time};
+use jiff::Timestamp;
 use serde::ser::{Error as _, SerializeMap};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::value::RawValue;
@@ -160,7 +160,7 @@ impl Event {
         let timestamp = if ev.timestamp == zero_time() {
             0.0
         } else {
-            ev.timestamp.timestamp_micros() as f64 / 1e6
+            time_unix::micros(ev.timestamp) as f64 / 1e6
         };
         Event {
             id: ev.id.clone(),
@@ -264,7 +264,7 @@ const MAX_TIMESTAMP_MICROS: f64 = 253_402_300_799.0 * 1e6;
 /// A REST event timestamp as a time. Zero means the client sent
 /// none and maps to the zero time. A value outside years 1 to 9999 (most often epoch
 /// milliseconds sent as seconds) is an error rather than an instant.
-fn timestamp_from_epoch_seconds(secs: f64) -> Result<DateTime<Utc>, String> {
+fn timestamp_from_epoch_seconds(secs: f64) -> Result<Timestamp, String> {
     if secs == 0.0 {
         return Ok(zero_time());
     }
@@ -278,8 +278,8 @@ fn timestamp_from_epoch_seconds(secs: f64) -> Result<DateTime<Utc>, String> {
     if micros.is_nan() || !(MIN_TIMESTAMP_MICROS..=MAX_TIMESTAMP_MICROS).contains(&micros) {
         return Err(implausible());
     }
-    // In range by the check above, so the conversion is exact.
-    DateTime::from_timestamp_micros(micros as i64).ok_or_else(implausible)
+    // In range by the check above; an instant past `Timestamp::MAX` becomes it.
+    time_unix::from_micros(micros as i64).ok_or_else(implausible)
 }
 
 impl Serialize for Event {
@@ -528,5 +528,55 @@ mod tests {
             serde_json::to_value(Event::from_session_event(&gadk_session::Event::default()))
                 .unwrap();
         assert!(plain["actions"].get("rewindBeforeInvocationId").is_none());
+    }
+
+    /// The last second of year 9999 is accepted and reads as the latest time gadk holds.
+    #[test]
+    fn a_timestamp_past_the_latest_time_is_capped() {
+        let ev: Event =
+            serde_json::from_value(json!({ "timestamp": 253_402_300_799_i64 })).unwrap();
+        assert_eq!(ev.to_session_event().unwrap().timestamp, Timestamp::MAX);
+    }
+
+    /// Event JSON written, and epoch seconds read back (Unix microseconds, or the error text),
+    /// recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn times_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
+
+        let written = times.map(|timestamp| {
+            wire(&Event::from_session_event(&gadk_session::Event {
+                timestamp,
+                ..Default::default()
+            }))
+        });
+        let read: serde_json::Value = [
+            1_767_323_045.123_456,
+            1_767_323_045.0,
+            1_767_323_045.123_456_7,
+            -1.000_000_5,
+            253_402_207_199.0,
+            -62_135_596_801.0,
+            1_767_323_045_000.0,
+            1e300,
+            f64::NAN,
+        ]
+        .into_iter()
+        .map(|secs| match timestamp_from_epoch_seconds(secs) {
+            Ok(t) => (format!("{secs:?}"), json!(time_unix::micros(t))),
+            Err(e) => (format!("{secs:?}"), e.into()),
+        })
+        .collect();
+
+        let got = json!({ "written": written, "read": read });
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../../testdata/time/rest_event.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

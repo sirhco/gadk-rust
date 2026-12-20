@@ -84,7 +84,7 @@ pub fn value_from_spec(spec: &Value) -> Result<RowValue, String> {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use chrono::{TimeZone, Utc};
+    use gadk_platform::time_text;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -109,7 +109,7 @@ mod tests {
         assert_eq!(row["s"], RowValue::from("x"));
         assert_eq!(
             row["t"],
-            RowValue::Timestamp(Utc.with_ymd_and_hms(2026, 3, 5, 4, 30, 0).unwrap())
+            RowValue::Timestamp(time_text::parse("2026-03-05T04:30:00Z").unwrap())
         );
         assert_eq!(row["b"], RowValue::Bool(true));
         assert_eq!(row["i"], RowValue::Int(4));

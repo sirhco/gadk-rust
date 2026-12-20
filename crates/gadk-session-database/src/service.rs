@@ -19,7 +19,6 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use gadk_session::state_util::{
     check_not_stale, extract_state_deltas, merge_states, prepare_append, require,
     trim_temp_delta_state,
@@ -28,6 +27,7 @@ use gadk_session::{
     CreateRequest, DeleteRequest, Event, GetRequest, ListRequest, Session, SessionError,
     SessionService, zero_time,
 };
+use jiff::Timestamp;
 
 use crate::DatabaseSessionService;
 use crate::backend::Tx;
@@ -79,7 +79,7 @@ async fn fetch_user_state(
 async fn lock_app_state_row(
     tx: &mut Tx,
     app_name: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), SessionError> {
     let empty = AppStateRow {
         app_name: app_name.to_string(),
@@ -96,7 +96,7 @@ async fn lock_user_state_row(
     tx: &mut Tx,
     app_name: &str,
     user_id: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), SessionError> {
     let empty = UserStateRow {
         app_name: app_name.to_string(),
@@ -144,7 +144,7 @@ async fn save_delta(
     scope: Scope<'_>,
     state: &mut StateMap,
     delta: StateMap,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), SessionError> {
     if delta.is_empty() {
         return Ok(());

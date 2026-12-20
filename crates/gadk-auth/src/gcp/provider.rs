@@ -33,9 +33,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use chrono::{DateTime, TimeDelta, Utc};
 use futures::FutureExt;
 use futures::future::BoxFuture;
+use jiff::{SignedDuration, Timestamp};
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
@@ -258,7 +258,7 @@ pub(crate) fn build_provider(cfg: ProviderConfig) -> Result<Provider, Error> {
         new_client: default_new_client(AdcSource::Discover),
         init_timeout: DEFAULT_INIT_TIMEOUT,
         evict_timeout: DEFAULT_EVICT_TIMEOUT,
-        clock: Arc::new(Utc::now),
+        clock: Arc::new(Timestamp::now),
         state: Arc::new(Mutex::new(ProviderState {
             client: cfg.client,
             pending: None,
@@ -286,17 +286,14 @@ pub fn new_provider(cfg: ProviderConfig) -> Result<Arc<dyn CredentialProvider>, 
 /// `expires_at` may be cached as of `now`, or `None` when it may not be cached at all (no
 /// expiry, or no more than `EXPIRY_SKEW` left: the store would refuse to serve it). The far end
 /// is clamped to `MAX_CACHED_LIFETIME`, not rejected.
-pub(crate) fn cache_until(
-    now: DateTime<Utc>,
-    expires_at: Option<DateTime<Utc>>,
-) -> Option<DateTime<Utc>> {
+pub(crate) fn cache_until(now: Timestamp, expires_at: Option<Timestamp>) -> Option<Timestamp> {
     let expires_at = expires_at?;
     if crate::store::expired(now, expires_at) {
         return None;
     }
-    match TimeDelta::from_std(MAX_CACHED_LIFETIME)
+    match SignedDuration::try_from(MAX_CACHED_LIFETIME)
         .ok()
-        .and_then(|cap| now.checked_add_signed(cap))
+        .and_then(|cap| now.checked_add(cap).ok())
     {
         Some(capped) if expires_at > capped => Some(capped),
         _ => Some(expires_at),

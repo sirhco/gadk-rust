@@ -24,13 +24,13 @@ use std::any::Any;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use gadk_agent::{
     Agent, AgentConfig, AgentError, AgentRunFn, AgentState, AgentType, ContextDelta, EventStream,
     InvocationContext, LiveAgent, LiveSession, Mode,
 };
 use gadk_session::{Event, Session, State};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 use crate::llm::config::LlmAgentConfig;
@@ -300,7 +300,7 @@ impl Session for WrappedSession {
         evs
     }
 
-    fn last_update_time(&self) -> DateTime<Utc> {
+    fn last_update_time(&self) -> Timestamp {
         self.inner.last_update_time()
     }
 

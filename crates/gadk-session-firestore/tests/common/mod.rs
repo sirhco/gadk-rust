@@ -19,14 +19,15 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use gadk_firestore::FirestoreConfig;
 use gadk_firestore::fake::Fake;
 use gadk_model::rest::test_util::RecordedRequest;
 use gadk_platform::Platform;
 use gadk_platform::env::MapEnv;
+use gadk_platform::time_text;
 use gadk_session::{CreateRequest, Event, GetRequest, Session, SessionError};
 use gadk_session_firestore::FirestoreSessionService;
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 /// The root document every test service writes under.
@@ -69,11 +70,11 @@ pub fn get_req(app: &str, user: &str, id: &str) -> GetRequest {
     }
 }
 
-pub fn ts(s: &str) -> DateTime<Utc> {
-    s.parse().unwrap()
+pub fn ts(s: &str) -> Timestamp {
+    time_text::parse(s).unwrap()
 }
 
-pub fn event(id: &str, at: DateTime<Utc>) -> Event {
+pub fn event(id: &str, at: Timestamp) -> Event {
     Event {
         id: id.into(),
         timestamp: at,

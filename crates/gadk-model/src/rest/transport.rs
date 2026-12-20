@@ -426,7 +426,9 @@ impl RestTransport {
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use gadk_platform::{time_text, time_unix};
     use http::{HeaderValue, StatusCode};
+    use jiff::{SignedDuration, Timestamp};
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -793,9 +795,26 @@ mod tests {
     }
 
     fn http_date(from_now: i64) -> String {
-        (chrono::Utc::now() + chrono::Duration::seconds(from_now))
-            .format("%a, %d %b %Y %H:%M:%S GMT")
-            .to_string()
+        http_date_text(Timestamp::now() + SignedDuration::from_secs(from_now))
+    }
+
+    fn http_date_text(t: Timestamp) -> String {
+        time_text::format_pattern(t, "%a, %d %b %Y %H:%M:%S GMT")
+    }
+
+    /// HTTP dates, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn http_dates_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+        ]
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
+        let got = serde_json::json!(times.map(http_date_text));
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/time/http_date.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 
     #[tokio::test(start_paused = true)]

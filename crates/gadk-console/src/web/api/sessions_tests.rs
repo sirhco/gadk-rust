@@ -16,12 +16,12 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, TimeDelta, Utc};
 use gadk_analytics::testutil::{
     FakeHttp, SESSION_FIELDS, TurnCells, USER_FIELDS, param_value, reply, session_cells,
     turn_reply, user_cells,
 };
 use http::StatusCode;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
 use super::tests::{api_get, assert_api_headers, bq_state, error_body};
@@ -30,8 +30,8 @@ use crate::web::sessions::NEEDS_BIGQUERY_SESSIONS;
 use crate::web::testutil::{FakeSource, fixed_now, state};
 
 /// `fixed_now` minus `secs` seconds and 250 microseconds.
-fn ago(secs: i64) -> DateTime<Utc> {
-    fixed_now() - TimeDelta::seconds(secs) - TimeDelta::microseconds(250)
+fn ago(secs: i64) -> Timestamp {
+    fixed_now() - SignedDuration::from_secs(secs) - SignedDuration::from_micros(250)
 }
 
 fn param(fake: &FakeHttp, i: usize, name: &str) -> Value {

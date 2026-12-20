@@ -19,13 +19,14 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeZone, Utc};
 use gadk_agent::{AgentError, Context, Memory};
 use gadk_genai::{Blob, Content, Part, ROLE_MODEL, ROLE_USER};
 use gadk_memory::{MemoryEntry, SearchResponse};
 use gadk_model::LlmRequest;
+use gadk_platform::time_text;
 use gadk_session::Session;
 use gadk_tools::preload_memory;
+use jiff::Timestamp;
 
 /// Go `mockMemory`'s `searchCalls` / `lastQuery`, shared so the test can read them after the
 /// memory moves into the context.
@@ -72,8 +73,8 @@ fn create_tool_context(mem: MockMemory, user_content: Option<Content>) -> Contex
     b.build()
 }
 
-fn jan(day: u32) -> Option<DateTime<Utc>> {
-    Some(Utc.with_ymd_and_hms(2025, 1, day, 12, 0, 0).unwrap())
+fn jan(day: u32) -> Option<Timestamp> {
+    Some(time_text::parse(&format!("2025-01-{day:02}T12:00:00Z")).unwrap())
 }
 
 fn inline_part() -> Part {

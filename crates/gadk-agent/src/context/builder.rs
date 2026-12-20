@@ -264,7 +264,7 @@ pub(crate) struct LocalSession {
     pub(crate) id: String,
     pub(crate) state: LocalState,
     pub(crate) events: parking_lot::RwLock<Vec<Event>>,
-    pub(crate) last_update: chrono::DateTime<chrono::Utc>,
+    pub(crate) last_update: jiff::Timestamp,
 }
 
 impl LocalSession {
@@ -302,7 +302,7 @@ impl Session for LocalSession {
         self.events.read().clone()
     }
 
-    fn last_update_time(&self) -> chrono::DateTime<chrono::Utc> {
+    fn last_update_time(&self) -> jiff::Timestamp {
         self.last_update
     }
 
@@ -400,7 +400,7 @@ pub(crate) mod test_support {
         fn events(&self) -> Vec<Event> {
             Vec::new()
         }
-        fn last_update_time(&self) -> chrono::DateTime<chrono::Utc> {
+        fn last_update_time(&self) -> jiff::Timestamp {
             gadk_session::zero_time()
         }
         fn as_any(&self) -> &dyn Any {
@@ -447,7 +447,7 @@ pub(crate) mod test_support {
         fn events(&self) -> Vec<Event> {
             Vec::new()
         }
-        fn last_update_time(&self) -> chrono::DateTime<chrono::Utc> {
+        fn last_update_time(&self) -> jiff::Timestamp {
             gadk_session::zero_time()
         }
         fn as_any(&self) -> &dyn Any {

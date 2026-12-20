@@ -18,7 +18,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 use crate::error::SessionError;
@@ -75,7 +75,7 @@ pub trait Session: Send + Sync {
     /// The events of the session, in order.
     fn events(&self) -> Vec<Event>;
     /// The time of the last update.
-    fn last_update_time(&self) -> DateTime<Utc>;
+    fn last_update_time(&self) -> Timestamp;
     /// Downcasting support for implementations.
     fn as_any(&self) -> &dyn std::any::Any;
 }
@@ -132,7 +132,7 @@ pub struct GetRequest {
     /// Return at most this many most recent events; `0` applies no filter.
     pub num_recent_events: usize,
     /// Return events with timestamp >= this time; `None` applies no filter.
-    pub after: Option<DateTime<Utc>>,
+    pub after: Option<Timestamp>,
 }
 
 /// A request to list sessions.

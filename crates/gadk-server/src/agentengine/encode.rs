@@ -30,9 +30,10 @@
 use std::collections::BTreeMap;
 
 use bytes::Bytes;
-use chrono::TimeDelta;
 use gadk_genai::{Content, GroundingMetadata, Transcription};
 use gadk_model::LlmResponse;
+use gadk_platform::{time_text, time_unix};
+use jiff::SignedDuration;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -461,8 +462,8 @@ fn int_of(v: &Value) -> i64 {
 /// epoch / 1e6: Unix seconds keeping the fractional microseconds.
 fn time_secs(v: Option<&Value>) -> f64 {
     match v {
-        Some(Value::String(s)) => chrono::DateTime::parse_from_rfc3339(s)
-            .map(|t| t.timestamp_micros() as f64 / 1e6)
+        Some(Value::String(s)) => time_text::parse(s)
+            .map(|t| time_unix::micros(t) as f64 / 1e6)
             .unwrap_or(ZERO_TIME_SECS as f64),
         Some(Value::Number(n)) => n.as_f64().unwrap_or(ZERO_TIME_SECS as f64),
         _ => ZERO_TIME_SECS as f64,
@@ -646,17 +647,13 @@ impl GoSnake for Map<String, Value> {
 }
 
 /// A duration as nanoseconds (saturating to the `i64` range).
-fn nanos(d: TimeDelta) -> i64 {
-    d.num_nanoseconds().unwrap_or(if d < TimeDelta::zero() {
-        i64::MIN
-    } else {
-        i64::MAX
-    })
+fn nanos(d: SignedDuration) -> i64 {
+    i64::try_from(d.as_nanos()).unwrap_or(if d.is_negative() { i64::MIN } else { i64::MAX })
 }
 
 /// Writes `d`'s nanoseconds under `key` of the object `v` (genai's serde text is whole seconds,
 /// but the wire value is the duration itself).
-fn set_nanos(v: &mut Value, key: &str, d: TimeDelta) {
+fn set_nanos(v: &mut Value, key: &str, d: SignedDuration) {
     if let Some(o) = v.as_object_mut() {
         o.insert(key.to_owned(), Value::from(nanos(d)));
     }
@@ -785,7 +782,6 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
-    use chrono::{DateTime, TimeDelta, Utc};
     use gadk_genai::{
         Citation, CitationMetadata, CivilDate, Content, FinishReason, GroundingChunk,
         GroundingChunkMaps, GroundingChunkMapsRoute, GroundingMetadata, LogprobsResult,
@@ -827,7 +823,7 @@ mod tests {
     fn go_truth_event() -> Event {
         let mut ev = Event {
             id: "e1".into(),
-            timestamp: DateTime::<Utc>::from_timestamp(1_767_323_045, 999_000_000).unwrap(),
+            timestamp: time_unix::from_unix(1_767_323_045, 999_000_000).unwrap(),
             invocation_id: "inv".into(),
             author: "a".into(),
             long_running_tool_ids: vec!["t1".into()],
@@ -856,8 +852,8 @@ mod tests {
                 Part {
                     text: "x".into(),
                     video_metadata: Some(VideoMetadata {
-                        start_offset: TimeDelta::milliseconds(1500),
-                        end_offset: TimeDelta::seconds(2),
+                        start_offset: SignedDuration::from_millis(1500),
+                        end_offset: SignedDuration::from_secs(2),
                         fps: Some(2.5),
                     }),
                     ..Default::default()
@@ -865,7 +861,7 @@ mod tests {
                 Part {
                     audio_transcription: Some(Transcription {
                         text: "a".into(),
-                        end_offset: TimeDelta::milliseconds(250),
+                        end_offset: SignedDuration::from_millis(250),
                         ..Default::default()
                     }),
                     ..Default::default()
@@ -893,14 +889,14 @@ mod tests {
         });
         r.input_transcription = Some(Transcription {
             text: "hi".into(),
-            start_offset: TimeDelta::milliseconds(1500),
+            start_offset: SignedDuration::from_millis(1500),
             ..Default::default()
         });
         r.grounding_metadata = Some(GroundingMetadata {
             grounding_chunks: vec![GroundingChunk {
                 maps: Some(GroundingChunkMaps {
                     route: Some(GroundingChunkMapsRoute {
-                        duration: TimeDelta::milliseconds(90_500),
+                        duration: SignedDuration::from_millis(90_500),
                         ..Default::default()
                     }),
                     ..Default::default()
@@ -1127,8 +1123,8 @@ mod tests {
                 v.as_str().filter(|s| !s.is_empty()).map(|_| v.clone())
             }
             GoKind::Time => {
-                let t = DateTime::<Utc>::from_timestamp_micros((v.as_f64()? * 1e6).round() as i64)?;
-                Some(Value::String(gadk_platform::go_format_rfc3339_nano(&t)))
+                let t = time_unix::from_micros((v.as_f64()? * 1e6).round() as i64)?;
+                Some(Value::String(gadk_platform::go_format_rfc3339_nano(t)))
             }
             GoKind::Struct(t) => Some(Value::Object(unsnake_struct(
                 shape(t)?,
@@ -1213,5 +1209,38 @@ mod tests {
         // main_09 (1), main_10 (1), main_11 (3), main_12 (error), main_14 (1), main_15 (1).
         assert_eq!(checked, 8);
         assert!(lines.lock().is_empty(), "{:?}", lines.lock());
+    }
+
+    /// Event timestamps and durations as the stream writes them, recorded from gadk 0.5.x. Do
+    /// not edit the data file.
+    #[test]
+    fn times_match_the_recording() {
+        let times = [
+            (1_767_323_045, 123_456_789),
+            (1_767_323_045, 0),
+            (-2, 999_999_500),
+            (-62_135_596_800, 0),
+        ]
+        .map(|(secs, nanos)| time_unix::from_unix(secs, nanos).unwrap());
+        let durations = [
+            SignedDuration::from_nanos(1_500_000_001),
+            SignedDuration::from_nanos(-1_500_000_001),
+            SignedDuration::ZERO,
+            SignedDuration::from_hours(3_000_000),
+            SignedDuration::from_hours(-3_000_000),
+        ];
+
+        let (log, _) = recording_log();
+        let events = times.map(|timestamp| {
+            let ev = Event {
+                timestamp,
+                ..Default::default()
+            };
+            line(&emit_json(&ev, &log).unwrap()).to_owned()
+        });
+        let got = json!({ "events": events, "nanos": durations.map(nanos) });
+        let recorded: Value =
+            serde_json::from_str(include_str!("../../testdata/time/encode.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

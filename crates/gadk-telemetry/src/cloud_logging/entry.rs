@@ -19,7 +19,8 @@ use std::time::SystemTime;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use chrono::{DateTime, SecondsFormat, Utc};
+use gadk_platform::time_text::{self, Fraction};
+use jiff::Timestamp;
 use opentelemetry::Key;
 use opentelemetry::logs::AnyValue;
 use opentelemetry::trace::{SpanId, TraceId};
@@ -83,13 +84,19 @@ pub(crate) fn severity(record: &SdkLogRecord) -> &'static str {
     }
 }
 
-/// The record time, else the observed time, else `now`: UTC, nine fractional digits, `Z`.
+/// The record time, else the observed time, else `now`: UTC, nine fractional digits, `Z`. A time
+/// outside the range of [`Timestamp`] is written as the nearer end of that range.
 pub(crate) fn timestamp(record: &SdkLogRecord, now: SystemTime) -> String {
     let t = record
         .timestamp()
         .or_else(|| record.observed_timestamp())
         .unwrap_or(now);
-    DateTime::<Utc>::from(t).to_rfc3339_opts(SecondsFormat::Nanos, true)
+    let t = Timestamp::try_from(t).unwrap_or(if t < SystemTime::UNIX_EPOCH {
+        Timestamp::MIN
+    } else {
+        Timestamp::MAX
+    });
+    time_text::format_with(t, Fraction::Nanos)
 }
 
 /// A record's Cloud Trace correlation.
@@ -483,5 +490,43 @@ mod tests {
         let line = stdout_line(&r, &target, at(0, 0));
         assert!(serde_json::to_vec(&line).unwrap().len() <= ENTRY_LIMIT);
         assert_eq!(line["gadk.truncated"], json!(true));
+    }
+
+    /// A time past either end of the timestamp range is that end, not 1970.
+    #[test]
+    fn far_off_times_are_the_ends_of_the_range() {
+        let text = |t: Option<SystemTime>| {
+            let (r, _) = record(|r| r.set_timestamp(t.unwrap()));
+            timestamp(&r, UNIX_EPOCH)
+        };
+        // About 9,500 years, which a Windows `SystemTime` can hold too.
+        let late = Duration::from_secs(300_000_000_000);
+        assert_eq!(
+            text(UNIX_EPOCH.checked_add(late)),
+            "9999-12-30T22:00:00.999999999Z"
+        );
+        // A Windows `SystemTime` starts in 1601, so it holds no time before the range.
+        #[cfg(unix)]
+        assert_eq!(
+            text(UNIX_EPOCH.checked_sub(Duration::from_secs(1_000_000_000_000))),
+            "-9999-01-02T01:59:59.000000000Z"
+        );
+    }
+
+    /// Entry timestamps, recorded from gadk 0.5.x. Do not edit the data file.
+    #[test]
+    fn timestamps_match_the_recording() {
+        let times = [
+            at(1_767_323_045, 123_456_789),
+            at(1_767_323_045, 0),
+            UNIX_EPOCH - Duration::from_nanos(1_000_000_500),
+        ];
+        let got = json!(times.map(|t| {
+            let (r, _) = record(|r| r.set_timestamp(t));
+            timestamp(&r, UNIX_EPOCH)
+        }));
+        let recorded: serde_json::Value =
+            serde_json::from_str(include_str!("../../testdata/time/entry.json")).unwrap();
+        assert_eq!(got, recorded);
     }
 }

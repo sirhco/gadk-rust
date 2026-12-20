@@ -24,8 +24,8 @@
 //! `GADK_EVAL_MONITOR_LIVE_TABLE` (default `agent_events`), `GADK_EVAL_MONITOR_LIVE_DAYS`
 //! (default 7).
 
-use chrono::{TimeDelta, Utc};
 use gadk_eval_monitor::{BigQueryTranscriptSource, TranscriptQuery, TranscriptSource};
+use jiff::{SignedDuration, Timestamp};
 
 #[tokio::test]
 #[ignore = "needs GADK_EVAL_MONITOR_LIVE_PROJECT, GADK_EVAL_MONITOR_LIVE_DATASET and ADC"]
@@ -43,9 +43,9 @@ async fn lists_recent_runs() {
         .and_then(|d| d.parse().ok())
         .unwrap_or(7);
     let source = BigQueryTranscriptSource::new(&project, &dataset, &table).unwrap();
-    let now = Utc::now();
+    let now = Timestamp::now();
     let q = TranscriptQuery {
-        from: now - TimeDelta::days(days),
+        from: now - SignedDuration::from_hours(24 * days),
         to: now,
         agent: None,
         limit: 5,
