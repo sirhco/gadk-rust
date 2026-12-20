@@ -83,10 +83,10 @@ session is not an error.
 
 ## TTL
 
-`with_ttl(d)` sets `expire_at = now + d` on the session at `create` and at every
-`append_event`, and on each event it writes; a TTL too large for a timestamp gives
-`9999-12-30T22:00:00.999999Z`, the latest time gadk writes, which Firestore accepts. Firestore deletes expired
-documents only once a TTL policy covers the field, for both collection groups:
+`with_ttl(d)` sets `expire_at = now + d` on the session at `create` and at every `append_event`,
+and on each event it writes; a TTL too large for a timestamp gives `9999-12-30T22:00:00.999999Z`,
+the latest time gadk writes, which Firestore accepts. Firestore deletes expired documents only once
+a TTL policy covers the field, for both collection groups:
 
 ```sh
 gcloud firestore fields ttls update expire_at --collection-group=sessions --enable-ttl
