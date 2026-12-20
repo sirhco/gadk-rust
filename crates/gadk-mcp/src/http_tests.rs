@@ -21,6 +21,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use gadk_agent::tool::Toolset;
 use gadk_auth::{
     Bearer, ConsentRequiredError, Credential, CredentialFuture, Error as AuthError, ProviderFn,
     RefreshingProvider,
@@ -28,10 +29,11 @@ use gadk_auth::{
 use http::{Method, StatusCode};
 use pretty_assertions::assert_eq;
 use rmcp::ServiceError;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::config::{Config, McpTransport, default_client_info};
-use crate::testutil::{FrontHook, HttpTestServer, RecordedRequest, weather_server};
+use crate::testutil::{FrontHook, HttpTestServer, RecordedRequest, user_tool_ctx, weather_server};
 use crate::transport::{HttpTarget, build_transport, http_factory_for};
 
 fn bearer(token: &str) -> Arc<dyn Credential> {
@@ -573,4 +575,59 @@ async fn a_credential_user_agent_is_merged_after_the_tracking_tokens() {
         let xgac: Vec<_> = r.headers.get_all("x-goog-api-client").iter().collect();
         assert_eq!(xgac, [adk.as_str()]);
     }
+}
+
+/// A hand-written streamable HTTP server with sessions: `initialize` echoes the protocol version
+/// the client asked for and issues a session id, every later request without that id gets a 400,
+/// and `tools/list` answers one tool, `echo`.
+fn echoes_the_version_and_requires_its_session() -> FrontHook {
+    const SESSION: &str = "s-1";
+    Arc::new(|parts, body| {
+        let answer = |status: StatusCode, body: String| {
+            http::Response::builder()
+                .status(status)
+                .header("content-type", "application/json")
+                .header("mcp-session-id", SESSION)
+                .body(body)
+                .unwrap()
+        };
+        let message: Value = serde_json::from_slice(body).unwrap_or_default();
+        let result = |result: Value| {
+            let reply = json!({"jsonrpc": "2.0", "id": message["id"], "result": result});
+            answer(StatusCode::OK, reply.to_string())
+        };
+        if message["method"] == "initialize" {
+            return Some(result(json!({
+                "protocolVersion": message["params"]["protocolVersion"],
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "echoing", "version": "1.0.0"},
+            })));
+        }
+        if parts.headers.get("mcp-session-id").map(|id| id.as_bytes()) != Some(SESSION.as_bytes()) {
+            return Some(answer(StatusCode::BAD_REQUEST, String::new()));
+        }
+        Some(match (&parts.method, message["method"].as_str()) {
+            (&Method::GET, _) => answer(StatusCode::METHOD_NOT_ALLOWED, String::new()),
+            (_, Some("tools/list")) => {
+                result(json!({"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}))
+            }
+            _ => answer(StatusCode::ACCEPTED, String::new()),
+        })
+    })
+}
+
+/// rmcp sends no session id at a protocol version without `initialize`, so the default client must
+/// not ask for one: a server that echoes it would reject every request after the handshake.
+#[tokio::test]
+async fn the_default_client_keeps_its_session_on_a_server_that_echoes_the_version() {
+    let server = HttpTestServer::start(weather_server).await;
+    server.set_front(Some(echoes_the_version_and_requires_its_session()));
+    let toolset = crate::new(Config::new(McpTransport::Endpoint(server.url()))).unwrap();
+
+    let ctx = user_tool_ctx("alice").await;
+    let tools = toolset.tools(&ctx).await.unwrap();
+
+    let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
+    assert_eq!(names, ["echo"]);
+    toolset.close().await.unwrap();
 }
