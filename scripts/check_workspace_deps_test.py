@@ -372,8 +372,10 @@ class EdgeTest(unittest.TestCase):
                          {"gadk-agent", "gadk-engine", "gadk-genai", "gadk-model", "gadk-gemini",
                           "gadk-goyaml", "gadk-launcher", "gadk-mcp", "gadk-platform",
                           "gadk-session", "gadk-tools"})
-        # 6c-2: nothing depends on it, the façade included; its tests use the engine's testutil.
-        self.assertEqual([c for c, deps in cwd.ALLOWED.items() if "gadk-configurable" in deps], [])
+        # Only the façade depends on it (feature `configurable`); its tests use the engine's testutil.
+        self.assertEqual([c for c, deps in cwd.ALLOWED.items() if "gadk-configurable" in deps], ["gadk"])
+        self.assertIn(("gadk", "gadk-configurable"), cwd.OPTIONAL)
+        self.assertIn(("gadk-configurable", "gadk-launcher"), cwd.OPTIONAL)
         self.assertIn("gadk-configurable", cwd.ENGINE_DEPENDENTS)
         self.assertNotIn("gadk-configurable", cwd.LICENSE_OVERRIDES)
 
@@ -393,10 +395,11 @@ class EdgeTest(unittest.TestCase):
         errs = cwd.check(self.repo)
         self.assertTrue(any("gadk-configurable -> gadk-server is not allowed" in e for e in errs), errs)
 
-    def test_facade_dependency_on_configurable_is_rejected(self):
-        self.edit("gadk", "[dependencies]\n", "[dependencies]\ngadk-configurable = { workspace = true }\n")
+    def test_facade_dependency_on_configurable_must_be_optional(self):
+        self.edit("gadk", "gadk-configurable = { workspace = true, optional = true }",
+                  "gadk-configurable = { workspace = true }")
         errs = cwd.check(self.repo)
-        self.assertTrue(any("gadk -> gadk-configurable is not allowed" in e for e in errs), errs)
+        self.assertTrue(any("gadk -> gadk-configurable must be optional = true" in e for e in errs), errs)
 
     def test_agentanalytics_edges_are_exactly_agent_engine_genai_model_platform_session(self):
         self.assertEqual(cwd.ALLOWED["gadk-agentanalytics"],

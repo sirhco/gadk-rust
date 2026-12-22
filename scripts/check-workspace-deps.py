@@ -70,11 +70,11 @@
   `package.license` is `Apache-2.0 AND MIT` (LICENSE_OVERRIDES: the yaml.v3 port keeps
   libyaml's MIT license for the libyaml-derived files) instead of the inherited one.
 - 6c-2: `gadk-configurable` (ADK-Go's `internal/configurable`, its conformance plugins and the
-  `adkcli` binary; `publish = false`) depends on exactly `gadk-agent`, `gadk-engine`,
+  `adkcli` binary, both behind its `conformance` feature) depends on exactly `gadk-agent`, `gadk-engine`,
   `gadk-genai`, `gadk-model`, `gadk-gemini`, `gadk-goyaml`, `gadk-launcher`, `gadk-mcp`,
   `gadk-platform`, `gadk-session` and `gadk-tools`; it is the eighth crate that may depend on
-  `gadk-engine` (its tests use the engine's `testutil` feature), and nothing depends on it, the
-  façade included.
+  `gadk-engine` (its tests use the engine's `testutil` feature). Only the façade depends on it (feature
+  `configurable`), and its `gadk-launcher` edge is optional.
 - 7b-1: `gadk-agentanalytics` (ADK-Go's `plugin/agentanalytics` foundations) depends on exactly
   `gadk-genai`, `gadk-model` (REST transport, `gcp-auth`), `gadk-platform` and `gadk-session`
   (the `user:` / `app:` / `temp:` key prefixes); it never depends on `gadk-engine`, and only the
@@ -215,7 +215,7 @@ ALLOWED = {
              "gadk-a2a", "gadk-launcher", "gadk-agentregistry", "gadk-telemetry",
              "gadk-agentanalytics", "gadk-prompts", "gadk-prompts-firestore", "gadk-eval",
              "gadk-bigquery", "gadk-openapi",
-             "gadk-memory-bigquery", "gadk-decide", "gadk-guard"},
+             "gadk-memory-bigquery", "gadk-decide", "gadk-guard", "gadk-configurable"},
 }
 # (crate, dependency) normal edges that must be `optional = true`.
 OPTIONAL = {("gadk-engine", "gadk-gemini"), ("gadk-engine", "gadk-httprr"), ("gadk-a2a", "gadk-server"),
@@ -227,7 +227,8 @@ OPTIONAL = {("gadk-engine", "gadk-gemini"), ("gadk-engine", "gadk-httprr"), ("ga
             ("gadk", "gadk-bigquery"), ("gadk-analytics", "gadk-model"),
             ("gadk", "gadk-openapi"), ("gadk", "gadk-session-firestore"),
             ("gadk", "gadk-memory-bigquery"), ("gadk", "gadk-decide"),
-            ("gadk-eval", "gadk-decide"), ("gadk", "gadk-guard")}
+            ("gadk-eval", "gadk-decide"), ("gadk", "gadk-guard"),
+            ("gadk", "gadk-configurable"), ("gadk-configurable", "gadk-launcher")}
 FACADE = "gadk"  # no crate may dev-depend on the façade
 ENGINE_DEPENDENTS = ("gadk", "gadk-tools", "gadk-server", "gadk-a2a", "gadk-launcher",
                      "gadk-agentregistry", "gadk-telemetry", "gadk-configurable",

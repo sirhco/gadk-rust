@@ -1,9 +1,11 @@
 # gadk-goyaml
 
-Internal crate (`publish = false`): a pure-Rust YAML library that reproduces
+A pure-Rust YAML library that reproduces
 [`gopkg.in/yaml.v3`](https://github.com/go-yaml/yaml) v3.0.1 byte for byte, so gadk reads and
-writes YAML exactly as ADK does. Its only dependent is the internal `gadk-configurable`
-(configurable agents and the conformance plugins), and the `gadk` façade never re-exports it.
+writes YAML exactly as ADK does. `gadk-configurable` uses it to load agents. For general use prefer a
+maintained YAML crate: this one follows yaml.v3's rules, not serde's usual ones.
+
+`Options::strict` turns unknown keys into errors that name the key's path.
 
 - Module layout: `yamlh.rs` (token, event and parser/emitter types), `api.rs` (parser and emitter
   construction and handlers), `reader.rs`, `scanner.rs`, `parser.rs`, `emitter.rs` and

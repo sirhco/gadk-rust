@@ -73,6 +73,9 @@ agentregistry = ["dep:gadk-agentregistry"]
 # redaction, BigQuery REST admin client, Storage Write client, batch processor, GCS offloader);
 # not in `default`.
 agentanalytics = ["dep:gadk-agentanalytics"]
+# Agents and workflows from YAML files (gadk-configurable: the loader, with pluggable models,
+# prompts and tools); not in `default`.
+configurable = ["dep:gadk-configurable"]
 # The BigQuery toolset (gadk-bigquery: list datasets and tables, read their metadata, run SQL with
 # a read-only default); not in `default`.
 bigquery = ["dep:gadk-bigquery"]
@@ -110,6 +113,7 @@ gadk-telemetry = { workspace = true, optional = true }
 gadk-agentregistry = { workspace = true, optional = true }
 gadk-agentanalytics = { workspace = true, optional = true }
 gadk-bigquery = { workspace = true, optional = true }
+gadk-configurable = { workspace = true, optional = true }
 gadk-openapi = { workspace = true, optional = true }
 gadk-prompts = { workspace = true, optional = true }
 gadk-prompts-firestore = { workspace = true, optional = true }

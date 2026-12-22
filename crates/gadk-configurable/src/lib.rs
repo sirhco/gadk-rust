@@ -28,6 +28,7 @@
 
 mod check;
 pub mod config;
+#[cfg(feature = "conformance")]
 pub mod conformance;
 pub mod error;
 pub mod govalue;
@@ -54,6 +55,7 @@ use gadk_agent::{
 use gadk_engine::workflow::Node;
 use gadk_genai::Content;
 use gadk_platform::env::{EnvProvider, ProcessEnv};
+#[cfg(any(test, feature = "conformance"))]
 pub(crate) use gadk_platform::go_filepath_rel;
 use gadk_platform::{go_path_clean, go_path_dir, go_path_join, go_quote, safe_subpath};
 use gadk_session::Event;
@@ -728,6 +730,7 @@ pub(crate) fn go_abs(path: &Path) -> Result<PathBuf, ConfigError> {
 /// them, and a `..`-prefixed or absolute result rejected with `<plugin> config error: 'dir' is
 /// not within the allowed base directory`; an absolute-form or relative-path failure is
 /// `invalid path format: {cause}`. Returns the absolute form of `case_dir`.
+#[cfg(feature = "conformance")]
 pub(crate) fn check_within_base_dir(
     allowed_base_dir: &Path,
     case_dir: &str,

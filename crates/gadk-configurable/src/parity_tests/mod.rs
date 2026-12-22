@@ -23,8 +23,13 @@ mod internal_configurable_configurable_utils;
 mod internal_configurable_configurable_utils_windows;
 mod internal_configurable_configurable_workflow;
 mod internal_configurable_configurable_workflow_ref;
+#[cfg(feature = "conformance")]
 mod internal_configurable_conformance_recordplugin_record_plugin;
+#[cfg(feature = "conformance")]
 mod internal_configurable_conformance_recordplugin_yaml_clean;
+#[cfg(feature = "conformance")]
 mod internal_configurable_conformance_replayplugin_replay_plugin;
+#[cfg(feature = "conformance")]
 mod internal_configurable_conformance_replayplugin_replay_plugin_internal;
+#[cfg(feature = "conformance")]
 mod internal_configurable_conformance_replayplugin_yaml_utils;

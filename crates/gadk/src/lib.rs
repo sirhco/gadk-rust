@@ -68,6 +68,11 @@ pub use gadk_auth as auth;
 /// of `gadk-bigquery`).
 #[cfg(feature = "bigquery")]
 pub use gadk_bigquery as bigquery;
+/// Agents and workflows from YAML files: `Registry::from_config`, and `Registry::builder` to choose
+/// the models, prompts and tools they may use (feature `configurable`, not on by default;
+/// re-export of `gadk-configurable`).
+#[cfg(feature = "configurable")]
+pub use gadk_configurable as configurable;
 /// Typed decisions with probabilities: yes/no, choice and score questions about an input,
 /// answered by sampling Gemini (feature `decide`, not on by default; re-export of
 /// `gadk-decide`).

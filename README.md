@@ -128,8 +128,8 @@ The `gadk` crate re-exports the member crates as modules (`gadk::agent`, `gadk::
 | [`gadk-telemetry`](crates/gadk-telemetry/README.md) | OpenTelemetry providers, OTLP and GCP export (Cloud Trace, Cloud Monitoring, Cloud Logging) |
 | [`gadk-agentanalytics`](crates/gadk-agentanalytics/README.md) | BigQuery Agent Analytics plugin |
 | [`gadk-analytics`](crates/gadk-analytics/README.md) | Typed BigQuery queries over the agent-analytics table: usage and cost, sessions, prompt versions, scores, review queues |
-| [`gadk-goyaml`](crates/gadk-goyaml/README.md) | YAML library that reads and writes YAML exactly as ADK does (internal) |
-| [`gadk-configurable`](crates/gadk-configurable/README.md) | YAML agent configs, conformance record/replay, `adkcli` (internal) |
+| [`gadk-goyaml`](crates/gadk-goyaml/README.md) | YAML library that reads and writes YAML exactly as ADK does |
+| [`gadk-configurable`](crates/gadk-configurable/README.md) | Agents and workflows from YAML files; conformance record/replay and `adkcli` (feature `conformance`) |
 | [`gadk-httprr`](crates/gadk-httprr/README.md) | HTTP record/replay for deterministic tests |
 | [`gadk-cloudtrace`](crates/gadk-cloudtrace/README.md) | Cloud Trace v1 read client (list and get traces), used by the console and the eval monitors |
 | [`gadk-bigquery`](crates/gadk-bigquery/README.md) | BigQuery toolset for agents (read-only by default) and its REST client |

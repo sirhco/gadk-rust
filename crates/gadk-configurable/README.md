@@ -1,11 +1,28 @@
 # gadk-configurable
 
-Internal crate (`publish = false`): YAML-configured agents (the `configurable` loader), the
-conformance support (the record and replay plugins, callbacks, function tools, node function and
-agent loader) and the `adkcli` binary. It exists so gadk can run ADK's cross-language
-conformance cases: record a run into `generated-recordings.yaml` byte-identical to ADK's, and
-replay a recording against a live agent. No other crate depends on it and the `gadk` façade never
-re-exports it.
+Loads gadk agents and workflows from YAML files in ADK's format. The `gadk` façade re-exports it as
+`gadk::configurable` (feature `configurable`).
+
+`Registry::new()` behaves like ADK's loader: Gemini models with `GOOGLE_API_KEY`, and unknown keys
+ignored. `Registry::builder()` changes that:
+
+```rust,ignore
+let registry = Registry::builder()
+    .model_resolver(models)              // any `model` text to any `Llm`
+    .instruction_resolver(prompts)       // enables the `instruction_prompt` key
+    .allowed_tools(["exit_loop"])        // any other tool is an error
+    .strict(true)                        // unknown keys are errors naming the file and key path
+    .build();
+let agent = registry.from_config("agent.yaml".as_ref()).await?;
+```
+
+`Registry::check_file(path)` checks one file on its own, without loading what it refers to. A
+registry caches the agents it loads; use a new one to load changed files.
+
+The `conformance` feature adds the support for ADK's cross-language conformance cases (the record
+and replay plugins, callbacks, function tools, node function and agent loader) and the `adkcli`
+binary: record a run into `generated-recordings.yaml` byte-identical to ADK's, and replay a
+recording against a live agent.
 
 - `Registry` holds the shared registries (agent classes, tool and toolset factories, callbacks,
   node functions, and the agent and node caches); `Registry::new()` registers the built-in set.
@@ -25,7 +42,7 @@ re-exports it.
 ## adkcli
 
 ```
-cargo run -p gadk-configurable --bin adkcli -- [console|web …] [flags]
+cargo run -p gadk-configurable --features conformance --bin adkcli -- [console|web …] [flags]
 ```
 
 Run it from a directory tree of conformance cases: it registers the conformance content, loads

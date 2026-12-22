@@ -29,7 +29,7 @@
 //! - [`GoValue`]: a dynamically typed YAML value; [`InlineMap`]: a catch-all map for the keys no
 //!   other field matched.
 //!
-//! Internal crate (`publish = false`); the libyaml-derived modules keep libyaml's MIT license.
+//! The libyaml-derived modules keep libyaml's MIT license.
 
 #![forbid(unsafe_code)]
 

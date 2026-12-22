@@ -1,12 +1,12 @@
 [package]
 name = "gadk-configurable"
+description = "Load gadk agents and workflows from YAML files"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-# Internal: the configurable-agent loader, its conformance plugins and `adkcli`.
-publish = false
+keywords.workspace = true
 
 [lints]
 workspace = true
@@ -14,6 +14,23 @@ workspace = true
 [[bin]]
 name = "adkcli"
 path = "src/bin/adkcli.rs"
+required-features = ["conformance"]
+
+[[test]]
+name = "adkcli"
+required-features = ["conformance"]
+
+[[test]]
+name = "plugins_integration"
+required-features = ["conformance"]
+
+[[test]]
+name = "recordings_differential"
+required-features = ["conformance"]
+
+[features]
+# ADK's conformance support (record and replay plugins, functions, callbacks) and `adkcli`.
+conformance = ["dep:gadk-launcher", "dep:schemars", "dep:regex", "dep:base64", "dep:jiff"]
 
 [dependencies]
 gadk-agent = { workspace = true }
@@ -22,7 +39,7 @@ gadk-genai = { workspace = true }
 gadk-model = { workspace = true }
 gadk-gemini = { workspace = true }
 gadk-goyaml = { workspace = true }
-gadk-launcher = { workspace = true }
+gadk-launcher = { workspace = true, optional = true }
 gadk-mcp = { workspace = true }
 gadk-platform = { workspace = true }
 gadk-session = { workspace = true }
@@ -31,11 +48,11 @@ tokio = { workspace = true }
 futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-schemars = { workspace = true }
-regex = { workspace = true }
-base64 = { workspace = true }
+schemars = { workspace = true, optional = true }
+regex = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
 parking_lot = { workspace = true }
-jiff = { workspace = true }
+jiff = { workspace = true, optional = true }
 
 [dev-dependencies]
 gadk-engine = { workspace = true, features = ["testutil"] }
@@ -43,3 +60,4 @@ tokio = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
 pretty_assertions = { workspace = true }
 reqwest = { workspace = true }
+jiff = { workspace = true }
