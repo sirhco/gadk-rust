@@ -391,3 +391,67 @@ impl a2a_client::middleware::CallInterceptor for HeaderInterceptor {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// A server that repeats every `x-key-…` header and the display name.
+    async fn echo(headers: HeaderMap, body: axum::Json<Value>) -> axum::Json<Value> {
+        let sent: Vec<&str> = headers
+            .iter()
+            .filter(|(name, _)| name.as_str().starts_with("x-key-") || *name == "x-display-name")
+            .map(|(_, value)| value.to_str().unwrap())
+            .collect();
+        axum::Json(
+            json!({"jsonrpc": "2.0", "id": body["id"], "result": {"message": {
+            "messageId": "m1", "role": "ROLE_AGENT", "parts": [{"text": sent.join(" ")}]}}}),
+        )
+    }
+
+    #[tokio::test]
+    async fn many_headers_push_no_credential_out() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let app = axum::Router::new().route("/", axum::routing::post(echo));
+        let server = tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let mut headers: Vec<(String, String)> = (0..20)
+            .map(|i| (format!("x-key-{i:02}"), format!("header-value-{i:02}")))
+            .collect();
+        headers.push(("x-display-name".into(), "remote agent".into()));
+        let provider = CompatClientProvider::new(Egress {
+            client: EgressClient::Option(reqwest::Client::new()),
+            headers,
+        })
+        .unwrap();
+        let card: a2a::AgentCard = serde_json::from_value(json!({
+            "name": "remote", "version": "1.0", "capabilities": {},
+            "supportedInterfaces":
+                [{"url": url, "protocolBinding": "JSONRPC", "protocolVersion": "1.0"}],
+        }))
+        .unwrap();
+        let client = provider
+            .create_client(ClientContext::Detached, &card)
+            .await
+            .unwrap();
+        let request = a2a::SendMessageRequest {
+            message: a2a::Message::new(a2a::Role::User, vec![a2a::Part::text("hi")]),
+            configuration: None,
+            metadata: None,
+            tenant: None,
+        };
+        let got = client.send_message(&request).await.unwrap();
+        server.abort();
+        let a2a::SendMessageResponse::Message(got) = got else {
+            panic!("not a message: {got:?}");
+        };
+        let text = got.text().unwrap();
+        assert!(!text.contains("header-value"), "{text}");
+        assert_eq!(text.matches("<redacted>").count(), 20, "{text}");
+        assert!(text.contains("remote agent"), "{text}");
+    }
+}

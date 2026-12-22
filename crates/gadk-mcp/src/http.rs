@@ -55,10 +55,10 @@ pub(crate) struct AdkHttpClient {
     pub(crate) headers: http::HeaderMap,
     /// The provider and the identity of the session's creator.
     pub(crate) auth: Option<(Arc<dyn CredentialProvider>, AuthContext)>,
-    /// The credentials this client sent, which are taken out of everything it returns. Shared by
-    /// all requests of the session: a stream that is open can repeat the credential of a later
-    /// request.
-    pub(crate) sent: SentCredentials,
+    /// The last credentials of the provider, from all requests of the session: a stream that is
+    /// open can repeat the credential of a later request. They are taken out of every answer, after
+    /// the request's own, of which none is ever dropped.
+    pub(crate) recent: SentCredentials,
 }
 
 impl AdkHttpClient {
@@ -118,18 +118,34 @@ impl AdkHttpClient {
         Fut: Future<Output = Result<T, HttpError>> + Send,
         T: Answer + Send,
     {
-        let answered = self.exchange(custom_headers, call).await;
-        match answered {
-            Ok(answer) => answer.redacted(&self.sent),
-            Err(err) => Err(redact_error(&self.sent.redactor(), err)),
-        }
+        let own = SentCredentials::new();
+        let answered = self.exchange(custom_headers, call, &own).await;
+        [&own, &self.recent]
+            .into_iter()
+            .fold(answered, |answered, sent| match answered {
+                Ok(answer) => answer.redacted(sent),
+                Err(err) => Err(redact_error(&sent.redactor(), err)),
+            })
     }
 
-    /// [`send`](Self::send) without the last step.
+    /// Records what the provider's credential changed in `request`, giving `applied`.
+    fn record(&self, own: &SentCredentials, request: &HeaderMap, applied: &HeaderMap) {
+        own.record_applied(request, applied);
+        // Without the configured headers, which every request has among its own.
+        let changed = applied
+            .iter()
+            .filter(|(name, value)| !request.get_all(*name).iter().any(|v| v == value))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        self.recent.record_applied(&HeaderMap::new(), &changed);
+    }
+
+    /// [`send`](Self::send) without the last step. Records what it sends in `own`.
     async fn exchange<T, F, Fut>(
         &self,
         custom_headers: HashMap<HeaderName, HeaderValue>,
         call: F,
+        own: &SentCredentials,
     ) -> Result<T, HttpError>
     where
         F: Fn(HashMap<HeaderName, HeaderValue>) -> Fut + Send + Sync,
@@ -137,7 +153,7 @@ impl AdkHttpClient {
         T: Send,
     {
         let request = self.request_headers(custom_headers);
-        self.sent.record_headers(&self.headers);
+        own.record_headers(&request);
         let Some((provider, cx)) = &self.auth else {
             return call(tracked(&request)).await;
         };
@@ -145,7 +161,7 @@ impl AdkHttpClient {
         let cred = apply_credential(provider.as_ref(), cx, &mut first)
             .await
             .map_err(credential_error)?;
-        self.sent.record_applied(&request, &first);
+        self.record(own, &request, &first);
         let rejection = match call(tracked(&first)).await {
             Err(err) if is_rejection(&err) => err,
             other => return other,
@@ -166,7 +182,7 @@ impl AdkHttpClient {
             .apply(&mut replay)
             .await
             .map_err(|e| credential_error(gadk_auth::Error::ApplyCredential(Box::new(e))))?;
-        self.sent.record_applied(&request, &replay);
+        self.record(own, &request, &replay);
         call(tracked(&replay)).await
     }
 }

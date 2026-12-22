@@ -22,12 +22,12 @@ use gadk_platform::redact::is_credential_header;
 use http::{HeaderMap, HeaderName, HeaderValue};
 use parking_lot::Mutex;
 
-/// How many different credentials one [`SentCredentials`] keeps; the one unused for the longest
-/// time goes first. Looking for one takes time with every answer, so few are kept: enough for a token,
-/// the one before its refresh, and some requests of other users on the way.
-const MAX_KEPT: usize = 8;
+/// How many different credentials [`SentCredentials::recent`] keeps; the one unused for the longest
+/// time goes first. Looking for one takes time with every answer, so few are kept.
+const MAX_RECENT: usize = 8;
 
-/// The credentials sent with one request, or with all requests of one session.
+/// The credentials sent with one request ([`new`](Self::new)), or the last ones of many requests
+/// ([`recent`](Self::recent)).
 ///
 /// A server can repeat them in its answer. Record each one when it is applied, and pass what the
 /// server answered through [`redactor`](Self::redactor) before it is returned. As an extension of
@@ -50,8 +50,8 @@ const MAX_KEPT: usize = 8;
 /// # }
 /// ```
 ///
-/// Clones share what is recorded. The last 8 different credentials are kept, or all of the last
-/// request if it has more. `Debug` shows none
+/// Clones share what is recorded. Make a new one for each request: it keeps everything recorded, so
+/// one that lives longer grows with each new token. `Debug` shows none
 /// of them. See [`gadk_platform::redact`] for what is found and for the rule on credentials
 /// shorter than 8 bytes.
 #[derive(Clone, Default)]
@@ -61,6 +61,8 @@ pub struct SentCredentials(Arc<Mutex<Inner>>);
 struct Inner {
     /// The least recently used first.
     kept: Vec<Kept>,
+    /// Whether only the last [`MAX_RECENT`] are kept.
+    recent: bool,
     /// Built from `kept`.
     redactor: Arc<Redactor>,
 }
@@ -78,9 +80,19 @@ impl std::fmt::Debug for SentCredentials {
 }
 
 impl SentCredentials {
-    /// Nothing recorded yet.
+    /// For one request: keeps everything that is recorded. Nothing is yet.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// For many requests, such as those of a session: keeps the last 8 different credentials, or
+    /// all of the last call if it recorded more. A later request can push out one whose answer is
+    /// still to come, so record each request's credentials in its own [`new`](Self::new) too.
+    pub fn recent() -> Self {
+        SentCredentials(Arc::new(Mutex::new(Inner {
+            recent: true,
+            ..Default::default()
+        })))
     }
 
     /// Records what a credential changed: the headers of `after` that `before` does not have with
@@ -128,8 +140,10 @@ impl SentCredentials {
         if !changed {
             return;
         }
-        let extra = inner.kept.len().saturating_sub(MAX_KEPT.max(used_now));
-        inner.kept.drain(..extra);
+        if inner.recent {
+            let extra = inner.kept.len().saturating_sub(MAX_RECENT.max(used_now));
+            inner.kept.drain(..extra);
+        }
         let mut redactor = Redactor::new();
         for kept in &inner.kept {
             match kept {
@@ -239,8 +253,8 @@ mod tests {
     }
 
     #[test]
-    fn the_last_8_credentials_are_kept() {
-        let sent = SentCredentials::new();
+    fn recent_keeps_the_last_8_credentials() {
+        let sent = SentCredentials::recent();
         sent.record_secret("always-used");
         for i in 0..100 {
             sent.record_secret(format!("secret-{i:03}"));
@@ -260,13 +274,16 @@ mod tests {
             let value = HeaderValue::from_str(&format!("key-value-{i:02}")).unwrap();
             (name, value)
         }));
-        let sent = SentCredentials::new();
-        sent.record_headers(&headers);
+        // In one call, or in one for each.
+        let (one_call, sent) = (SentCredentials::recent(), SentCredentials::new());
+        one_call.record_headers(&headers);
+        for (name, value) in &headers {
+            sent.record_headers(&HeaderMap::from_iter([(name.clone(), value.clone())]));
+        }
         for i in 0..12 {
-            assert!(
-                sent.redactor()
-                    .is_in(format!("key-value-{i:02}").as_bytes())
-            );
+            let value = format!("key-value-{i:02}");
+            assert!(one_call.redactor().is_in(value.as_bytes()));
+            assert!(sent.redactor().is_in(value.as_bytes()));
         }
     }
 

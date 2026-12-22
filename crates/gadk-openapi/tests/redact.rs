@@ -251,3 +251,26 @@ async fn an_answer_without_the_credential_is_unchanged() {
     let got = call(srv.url(), config).await.unwrap();
     assert_eq!(got["body"], "a test is a test");
 }
+
+/// However many headers are configured, every credential of the request is found: the query key,
+/// the provider's token and each header.
+#[tokio::test]
+async fn many_headers_push_no_credential_out() {
+    let srv = TestServer::start(|req: RecordedRequest| async move {
+        let keys: Vec<String> = (0..20)
+            .filter_map(|i| req.header(&format!("x-key-{i}")).map(str::to_owned))
+            .collect();
+        Reply::ok(format!("{} {}", seen(&req), keys.join(" ")))
+    })
+    .await;
+    let mut config = OpenApiConfig::new()
+        .query_api_key("key", "query-S3cret-1")
+        .auth(static_token(HEADER_TOKEN));
+    for i in 0..20 {
+        config = config.header(format!("x-key-{i}"), format!("header-value-{i:02}"));
+    }
+    let text = call(srv.url(), config).await.unwrap().to_string();
+    assert_clean("many headers", &text);
+    assert!(!text.contains("header-value"), "{text}");
+    assert_eq!(text.matches("<redacted>").count(), 23, "{text}");
+}

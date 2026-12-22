@@ -146,7 +146,7 @@ fn auth_client(provider: Arc<dyn CredentialProvider>) -> AdkHttpClient {
         inner: reqwest::Client::new(),
         headers: http::HeaderMap::new(),
         auth: Some((provider, AuthContext::anonymous())),
-        sent: SentCredentials::new(),
+        recent: SentCredentials::recent(),
     }
 }
 
@@ -444,7 +444,7 @@ fn configured_headers_are_sent_and_joined() {
         inner: reqwest::Client::new(),
         headers,
         auth: None,
-        sent: Default::default(),
+        recent: SentCredentials::recent(),
     };
     let mut rmcp_own = HashMap::new();
     rmcp_own.insert(
@@ -561,7 +561,7 @@ async fn a_credential_user_agent_is_merged_after_the_tracking_tokens() {
         inner: reqwest::Client::new(),
         headers,
         auth: Some((Arc::new(AgentProvider), AuthContext::anonymous())),
-        sent: Default::default(),
+        recent: SentCredentials::recent(),
     };
     client
         .delete_session(server.url().into(), "s-1".into(), None, HashMap::new())

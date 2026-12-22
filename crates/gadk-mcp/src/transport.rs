@@ -137,7 +137,7 @@ impl HttpFactory {
                 inner: target.client.clone(),
                 headers: target.headers.clone(),
                 auth,
-                sent: SentCredentials::new(),
+                recent: SentCredentials::recent(),
             },
         }
     }

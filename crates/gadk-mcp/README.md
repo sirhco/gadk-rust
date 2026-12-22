@@ -56,6 +56,8 @@ toolset.close().await?;
 - A server can repeat the credential it was sent. Results, errors and notifications have it replaced
   by `<redacted>`, also when it is encoded or cut. A credential shorter than 8 bytes is only found
   behind its scheme (`Bearer test`), so use longer ones.
+  A static header counts as a credential only if its name says so (such as `x-api-key`) or its value
+  is marked sensitive; for other secrets use `auth`.
 - `to_mcp_tool` goes the other way: it turns a gadk tool into an MCP tool definition.
 - Close a toolset with `McpToolset::close` when done; dropping it cancels its sessions without
   waiting.

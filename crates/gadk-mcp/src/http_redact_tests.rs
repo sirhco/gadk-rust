@@ -73,7 +73,7 @@ fn client(provider: Arc<dyn CredentialProvider>) -> AdkHttpClient {
         inner: reqwest::Client::new(),
         headers: HeaderMap::new(),
         auth: Some((provider, AuthContext::anonymous())),
-        sent: Default::default(),
+        recent: SentCredentials::recent(),
     }
 }
 
@@ -456,7 +456,7 @@ async fn every_kind_of_credential_is_covered() {
                     format!("Bearer {FRESH}").parse().unwrap(),
                 )]),
                 auth: None,
-                sent: Default::default(),
+                recent: SentCredentials::recent(),
             },
         ),
     ];
@@ -531,4 +531,61 @@ async fn a_whole_error_body_keeps_its_last_word() {
     .await;
     got.unwrap_err();
     assert!(text.contains(&expected), "{text}");
+}
+
+/// A new token for every request.
+struct PerRequest(std::sync::atomic::AtomicUsize);
+
+#[async_trait::async_trait]
+impl CredentialProvider for PerRequest {
+    async fn credential(&self, _cx: &AuthContext) -> Result<Arc<dyn Credential>, AuthError> {
+        let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(bearer(&format!("token-of-request-{n:02}")))
+    }
+}
+
+/// The first answer comes after 20 more requests with other tokens, and repeats all of its
+/// request's credentials. None was pushed out: not its token, and none of 20 configured headers.
+#[tokio::test]
+async fn later_requests_push_no_credential_out() {
+    let server = HttpTestServer::start(weather_server).await;
+    server.set_front(Some(Arc::new(|parts, _| {
+        let mut sent = String::new();
+        for (name, value) in &parts.headers {
+            if name.as_str().starts_with("x-key-") || name == "authorization" {
+                sent = format!("{sent} {}", value.to_str().unwrap());
+            }
+        }
+        let data = result(sent);
+        Some(reply(200, "text/event-stream", format!("data: {data}\n\n")))
+    })));
+    let client = AdkHttpClient {
+        headers: (0..20)
+            .map(|i| {
+                let name = HeaderName::from_bytes(format!("x-key-{i}").as_bytes()).unwrap();
+                let value = format!("header-value-{i:02}").parse().unwrap();
+                (name, value)
+            })
+            .collect(),
+        ..client(Arc::new(PerRequest(Default::default())))
+    };
+    let post = || {
+        client.post_message(
+            server.url().into(),
+            list_tools(),
+            Some("s-1".into()),
+            None,
+            HashMap::new(),
+        )
+    };
+    let StreamableHttpPostResponse::Sse(mut first, _) = post().await.unwrap() else {
+        panic!("not a stream");
+    };
+    for _ in 0..20 {
+        post().await.unwrap();
+    }
+    let text = format!("{:?}", first.next().await.unwrap().unwrap());
+    assert!(!text.contains("token-of-request"), "{text}");
+    assert!(!text.contains("header-value"), "{text}");
+    assert_eq!(text.matches("<redacted>").count(), 21, "{text}");
 }

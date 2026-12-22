@@ -90,6 +90,9 @@ the public API.
     token endpoint. Successful answers of these are passed on as they are. That includes an error
     event inside a streamed 200 answer of a model provider. The close reason of a Gemini live
     connection is not cleaned either.
+  - A configured static header counts as a credential only if its name says so (it has `auth`,
+    `cookie`, `token`, `secret`, `password`, `credential` or `key` in it) or its value is marked
+    sensitive. Send any other secret through `auth`.
   - A credential shorter than 8 bytes could be an ordinary word, so it is only replaced behind its
     scheme, as in `Bearer test`. Use longer ones.
 - `gadk-server`: when a live run fails, the WebSocket close reason is `live run failed`. Before, it
@@ -124,6 +127,9 @@ the public API.
 - `gadk-prompts`: the error of a prompt file that does not parse, and the registry's refresh
   warning, no longer quote the file, which may hold a secret pasted by mistake. They name the file,
   the line and column and, where known, the field.
+- `gadk-engine`: after a rewind, a workflow resumes from the events that the rewind left. A pause
+  that was answered in a rewound turn can be answered again, and the nodes after it run again.
+  Before, the run failed with `no waiting node matched the supplied responses`.
 - `gadk-session-database`: processes that call `auto_migrate` at once on one PostgreSQL database wait
   for each other, with an advisory lock that only `auto_migrate` takes. Before, all but one could
   fail, for example with `duplicate key value violates unique constraint "pg_type_typname_nsp_index"`
