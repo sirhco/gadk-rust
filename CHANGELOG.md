@@ -46,7 +46,8 @@ the public API.
 - `gadk-configurable`: with `RegistryBuilder::allowed_tools`, `tools` and `cachedcontent` in the
   `generate_content_config` of any agent file are load errors naming the file and the field. Before,
   a file could bring provider tools such as code execution, retrieval or MCP servers past the list.
-  Without a list, nothing changes.
+  Without a list, nothing changes. The list limits tools only: file and output URIs in that config
+  are not checked.
 - `gadk-anthropic`: a streamed 200 response that holds no message, because its body is empty or not
   an event stream, is an error, as an empty body is without streaming. Before, it was a finished
   turn without content. ADK-Go still answers with one.

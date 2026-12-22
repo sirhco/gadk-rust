@@ -337,6 +337,10 @@ impl RegistryBuilder {
     /// is a load error naming the file and the field. This holds for every agent file, those of
     /// sub-agents, `AgentTool`s, workflow nodes and custom agent classes included. An own key
     /// through which a custom class or a tool factory adds tools is up to its code.
+    ///
+    /// The list limits tools only, not where else a request reaches. In `generate_content_config`,
+    /// `generationoutputconfig.outputuriprefix` can still name a place the provider writes output
+    /// to, and a part of `systeminstruction` can name a file URI for it to read.
     pub fn allowed_tools(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.allowed_tools = Some(names.into_iter().map(Into::into).collect());
         self

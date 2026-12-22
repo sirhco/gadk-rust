@@ -17,7 +17,9 @@ let agent = registry.from_config("agent.yaml".as_ref()).await?;
 ```
 
 With `allowed_tools`, a file cannot bring tools through `generate_content_config` either: `tools`
-and `cachedcontent` in it are errors, in every agent file that is loaded.
+and `cachedcontent` in it are errors, in every agent file that is loaded. The list limits tools only:
+an output location (`generationoutputconfig.outputuriprefix`) and file URIs in `systeminstruction`
+are not checked.
 
 `Registry::check_file(path)` checks one file on its own, without loading what it refers to. A
 registry caches the agents it loads; use a new one to load changed files.
