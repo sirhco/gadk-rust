@@ -114,9 +114,13 @@ pub(crate) async fn send(req: Request<'_>) -> Result<(String, Url), Error> {
     let redactor = sent.redactor();
     let status = response.status();
     if !status.is_success() {
-        let excerpt = error_excerpt(&mut response).await;
-        // The excerpt may end inside a credential.
-        let excerpt = redactor.redact_cut_str(&excerpt);
+        let (excerpt, cut) = error_excerpt(&mut response).await;
+        // A cut one may end inside a credential.
+        let excerpt = if cut {
+            redactor.redact_cut_str(&excerpt)
+        } else {
+            redactor.redact_str(&excerpt)
+        };
         return Err(fetch_error(if excerpt.is_empty() {
             format!("HTTP status {status}")
         } else {
@@ -147,21 +151,29 @@ pub(crate) async fn send(req: Request<'_>) -> Result<(String, Url), Error> {
 }
 
 /// The first [`ERROR_EXCERPT_BYTES`] bytes of `response`'s body, cut to their longest valid
-/// UTF-8 prefix and trimmed. A body that cannot be read gives what was read before the failure.
-async fn error_excerpt(response: &mut reqwest::Response) -> String {
+/// UTF-8 prefix and trimmed, and whether it may lack the end of the body. A body that cannot be read
+/// gives what was read before the failure.
+async fn error_excerpt(response: &mut reqwest::Response) -> (String, bool) {
     let mut bytes = Vec::new();
+    let mut whole = false;
     while bytes.len() < ERROR_EXCERPT_BYTES {
         match response.chunk().await {
             Ok(Some(chunk)) => bytes.extend_from_slice(&chunk),
-            Ok(None) | Err(_) => break,
+            Ok(None) => {
+                whole = true;
+                break;
+            }
+            Err(_) => break,
         }
     }
+    whole &= bytes.len() <= ERROR_EXCERPT_BYTES;
     bytes.truncate(ERROR_EXCERPT_BYTES);
     let valid = match std::str::from_utf8(&bytes) {
         Ok(text) => text,
         Err(err) => std::str::from_utf8(&bytes[..err.valid_up_to()]).unwrap_or_default(),
     };
-    valid.trim().to_string()
+    whole &= valid.len() == bytes.len();
+    (valid.trim().to_string(), !whole)
 }
 
 /// The text of a failed send. A middleware error (such as a credential that could not be

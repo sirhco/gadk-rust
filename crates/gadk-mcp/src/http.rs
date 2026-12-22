@@ -366,6 +366,21 @@ impl Answer for BoxedSseResponse {
 /// HTTP body follow.
 const CUT_BODY: &str = "server/discover rejected with HTTP ";
 
+/// `text`, a message of rmcp that ends with what the server sent, without credentials.
+///
+/// rmcp keeps the first 64 KiB of an error body and the first 256 bytes of an answer that is not
+/// JSON-RPC, and does not say whether it cut. A text too short for that is whole. The limits here
+/// are lower, because rmcp decodes the bytes and cuts at a character.
+fn redact_quote<'a>(redactor: &Redactor, text: &'a str) -> Cow<'a, str> {
+    let error_body = text.starts_with("HTTP ") || text.starts_with(CUT_BODY);
+    let limit = if error_body { 32 << 10 } else { 250 };
+    if text.len() < limit {
+        redactor.redact_str(text)
+    } else {
+        redactor.redact_cut_str(text)
+    }
+}
+
 /// `value`, a JSON-RPC message, without credentials. Its `id` is left alone: it is the number
 /// rmcp gave the request, and without it the answer is lost.
 fn redact_rpc(redactor: &Redactor, value: &mut Value) {
@@ -383,7 +398,7 @@ fn redact_message(
     // rmcp makes this message from a body it cut.
     if let ServerJsonRpcMessage::Error(e) = &mut message
         && e.error.message.starts_with(CUT_BODY)
-        && let Cow::Owned(clean) = redactor.redact_cut_str(&e.error.message)
+        && let Cow::Owned(clean) = redact_quote(redactor, &e.error.message)
     {
         e.error.message = clean.into();
     }
@@ -425,7 +440,7 @@ fn redact_error(redactor: &Redactor, err: HttpError) -> HttpError {
     };
     match err {
         StreamableHttpError::UnexpectedServerResponse(text) => {
-            let clean = match redactor.redact_cut_str(&text) {
+            let clean = match redact_quote(redactor, &text) {
                 Cow::Borrowed(_) => None,
                 Cow::Owned(clean) => Some(clean),
             };

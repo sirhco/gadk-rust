@@ -87,7 +87,9 @@ the public API.
   - `gadk-a2a` with `A2AConfig::auth`, and remote agents from `gadk-agentregistry`: agent cards,
     messages, tasks, events and errors.
   - Error answers to model providers, Google Cloud clients, the OTLP exporters and the OAuth 2.0
-    token endpoint. Successful answers of these are passed on as they are.
+    token endpoint. Successful answers of these are passed on as they are. That includes an error
+    event inside a streamed 200 answer of a model provider. The close reason of a Gemini live
+    connection is not cleaned either.
   - A credential shorter than 8 bytes could be an ordinary word, so it is only replaced behind its
     scheme, as in `Bearer test`. Use longer ones.
 - `gadk-server`: when a live run fails, the WebSocket close reason is `live run failed`. Before, it

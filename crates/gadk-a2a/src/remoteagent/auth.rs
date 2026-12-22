@@ -118,12 +118,13 @@ tokio::task_local! {
     pub(crate) static SENT: SentCredentials;
 }
 
-/// Records that `headers`, which carry a credential, are sent with the current A2A call. The
-/// client of [`new_a2a_client_provider`](super::client::new_a2a_client_provider) then takes them
+/// Records the credentials among `headers`, which are sent with the current A2A call: those marked
+/// sensitive or with a name that says so
+/// ([`is_credential_header`](gadk_platform::redact::is_credential_header)). The client of [`new_a2a_client_provider`](super::client::new_a2a_client_provider) then takes them
 /// out of the answer, which can repeat them. For a `CallInterceptor` that adds a credential, called
 /// in its `before`; outside of a call of such a client it does nothing.
 pub fn record_sent_headers(headers: &HeaderMap) {
-    let _ = SENT.try_with(|sent| sent.record_applied(&HeaderMap::new(), headers));
+    let _ = SENT.try_with(|sent| sent.record_headers(headers));
 }
 
 /// Applies the scope's credential to every A2A call: `before` resolves
@@ -141,7 +142,8 @@ impl a2a_client::middleware::CallInterceptor for AuthInterceptor {
     ) -> Result<(), a2a::A2AError> {
         let mut headers = HeaderMap::new();
         apply_credential(&mut headers).await?;
-        record_sent_headers(&headers);
+        // All of these come from the credential.
+        let _ = SENT.try_with(|sent| sent.record_applied(&HeaderMap::new(), &headers));
         write_service_params(params, &headers)?;
         Ok(())
     }

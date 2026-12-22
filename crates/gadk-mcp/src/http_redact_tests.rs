@@ -496,7 +496,7 @@ async fn a_redirect_does_not_return_the_credential_in_its_url() {
     let server = HttpTestServer::start(weather_server).await;
     server.set_front(Some(Arc::new(|parts, _| {
         if parts.uri.path().starts_with("/next") {
-            return Some(reply(500, "text/plain", String::new()));
+            return Some(reply(400, "text/plain", String::new()));
         }
         Some(
             http::Response::builder()
@@ -512,7 +512,23 @@ async fn a_redirect_does_not_return_the_credential_in_its_url() {
         .err()
         .unwrap();
     assert_clean("redirect", &shown(&err));
-    if let StreamableHttpError::Client(e) = &err {
-        assert_eq!(e.status(), Some(StatusCode::INTERNAL_SERVER_ERROR));
-    }
+    // rmcp turns other statuses into errors without the URL, which would prove nothing.
+    let StreamableHttpError::Client(e) = &err else {
+        panic!("not the error with the URL: {err:?}");
+    };
+    assert_eq!(e.status(), Some(StatusCode::BAD_REQUEST));
+    assert!(e.url().unwrap().path().starts_with("/next"));
+}
+
+/// An answer that was not cut may end like the credential starts.
+#[tokio::test]
+async fn a_whole_error_body_keeps_its_last_word() {
+    let body = format!("wrong {}", &FRESH[..5]);
+    let expected = body.clone();
+    let (got, text) = post(after_refresh(move |_| {
+        reply(400, "text/plain", body.clone())
+    }))
+    .await;
+    got.unwrap_err();
+    assert!(text.contains(&expected), "{text}");
 }

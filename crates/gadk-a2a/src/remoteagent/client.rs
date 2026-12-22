@@ -449,4 +449,47 @@ mod tests {
             })
             .await;
     }
+
+    /// Sends a name, which is no secret, and a key.
+    struct TwoHeaders;
+
+    #[async_trait::async_trait]
+    impl a2a_client::middleware::CallInterceptor for TwoHeaders {
+        async fn before(
+            &self,
+            _method: &str,
+            params: &mut a2a_client::ServiceParams,
+        ) -> Result<(), a2a::A2AError> {
+            let mut headers = http::HeaderMap::new();
+            headers.insert("x-display-name", "remote agent".parse().unwrap());
+            headers.insert("x-api-key", "s3cret-key".parse().unwrap());
+            crate::remoteagent::record_sent_headers(&headers);
+            for (name, value) in &headers {
+                let value = value.to_str().unwrap().to_owned();
+                params.insert(name.to_string(), vec![value]);
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn only_headers_that_carry_a_credential_are_taken_out() {
+        let (base, _) = serve(|_, req| {
+            let rpc: Value = serde_json::from_slice(&req.body).unwrap();
+            let message = json!({"messageId": "m1", "role": "ROLE_AGENT",
+                "parts": [{"text": "hello from the remote agent, s3cret-key"}]});
+            let reply = json!({"jsonrpc": "2.0", "id": rpc["id"], "result": {"message": message}});
+            (200, reply.to_string())
+        })
+        .await;
+        let factory = a2a_client::A2AClientFactory::builder()
+            .with_interceptor(Arc::new(TwoHeaders))
+            .build();
+        let client = new_a2a_client_provider(Some(Arc::new(factory)))
+            .create_client(ClientContext::Detached, &card(&[(&base, "JSONRPC")]))
+            .await
+            .unwrap();
+        let got = client.send_message(&request("hi")).await.unwrap();
+        assert_eq!(reply_text(got), "hello from the remote agent, <redacted>");
+    }
 }

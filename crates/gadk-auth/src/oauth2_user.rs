@@ -610,9 +610,13 @@ impl OAuth2UserProvider {
             .await
             .map_err(|err| TokenFailure::other(err.to_string()))?;
         if !status.is_success() {
-            // The excerpt may end inside a secret.
-            let excerpt = excerpt(&bytes);
-            let excerpt = redactor.redact_cut_str(&excerpt);
+            let (excerpt, cut) = excerpt(&bytes);
+            // A cut one may end inside a secret.
+            let excerpt = if cut {
+                redactor.redact_cut_str(&excerpt)
+            } else {
+                redactor.redact_str(&excerpt)
+            };
             let message = if excerpt.is_empty() {
                 format!("HTTP status {status}")
             } else {
@@ -806,14 +810,15 @@ fn store_expires_at(now: Timestamp, refresh_token_expires_in: Option<i64>) -> Ti
     )
 }
 
-/// The first [`ERROR_EXCERPT_BYTES`] bytes of `body`, cut to valid UTF-8 and trimmed.
-fn excerpt(body: &[u8]) -> String {
+/// The first [`ERROR_EXCERPT_BYTES`] bytes of `body`, cut to valid UTF-8 and trimmed, and
+/// whether some of `body` was cut off.
+fn excerpt(body: &[u8]) -> (String, bool) {
     let head = &body[..body.len().min(ERROR_EXCERPT_BYTES)];
     let text = match std::str::from_utf8(head) {
         Ok(text) => text,
         Err(err) => std::str::from_utf8(&head[..err.valid_up_to()]).unwrap_or_default(),
     };
-    text.trim().to_owned()
+    (text.trim().to_owned(), text.len() < body.len())
 }
 
 #[cfg(test)]

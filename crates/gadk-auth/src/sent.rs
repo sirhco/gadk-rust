@@ -23,8 +23,9 @@ use http::{HeaderMap, HeaderName, HeaderValue};
 use parking_lot::Mutex;
 
 /// How many different credentials one [`SentCredentials`] keeps; the one unused for the longest
-/// time goes first.
-const MAX_KEPT: usize = 64;
+/// time goes first. Looking for one takes time with every answer, so few are kept: enough for a token,
+/// the one before its refresh, and some requests of other users on the way.
+const MAX_KEPT: usize = 8;
 
 /// The credentials sent with one request, or with all requests of one session.
 ///
@@ -49,7 +50,8 @@ const MAX_KEPT: usize = 64;
 /// # }
 /// ```
 ///
-/// Clones share what is recorded. At most 64 different credentials are kept. `Debug` shows none
+/// Clones share what is recorded. The last 8 different credentials are kept, or all of the last
+/// request if it has more. `Debug` shows none
 /// of them. See [`gadk_platform::redact`] for what is found and for the rule on credentials
 /// shorter than 8 bytes.
 #[derive(Clone, Default)]
@@ -109,7 +111,9 @@ impl SentCredentials {
     fn record(&self, new: impl Iterator<Item = Kept>) {
         let mut inner = self.0.lock();
         let mut changed = false;
+        let mut used_now = 0;
         for kept in new {
+            used_now += 1;
             match inner.kept.iter().position(|k| *k == kept) {
                 Some(at) => {
                     let used = inner.kept.remove(at);
@@ -124,7 +128,7 @@ impl SentCredentials {
         if !changed {
             return;
         }
-        let extra = inner.kept.len().saturating_sub(MAX_KEPT);
+        let extra = inner.kept.len().saturating_sub(MAX_KEPT.max(used_now));
         inner.kept.drain(..extra);
         let mut redactor = Redactor::new();
         for kept in &inner.kept {
@@ -235,7 +239,7 @@ mod tests {
     }
 
     #[test]
-    fn the_last_64_credentials_are_kept() {
+    fn the_last_8_credentials_are_kept() {
         let sent = SentCredentials::new();
         sent.record_secret("always-used");
         for i in 0..100 {
@@ -245,8 +249,25 @@ mod tests {
         let redactor = sent.redactor();
         assert!(redactor.is_in(b"always-used"));
         assert!(redactor.is_in(b"secret-099"));
-        assert!(redactor.is_in(b"secret-037"));
-        assert!(!redactor.is_in(b"secret-036"));
+        assert!(redactor.is_in(b"secret-093"));
+        assert!(!redactor.is_in(b"secret-092"));
+    }
+
+    #[test]
+    fn all_credentials_of_one_request_are_kept() {
+        let headers = HeaderMap::from_iter((0..12).map(|i| {
+            let name = HeaderName::from_bytes(format!("x-key-{i}").as_bytes()).unwrap();
+            let value = HeaderValue::from_str(&format!("key-value-{i:02}")).unwrap();
+            (name, value)
+        }));
+        let sent = SentCredentials::new();
+        sent.record_headers(&headers);
+        for i in 0..12 {
+            assert!(
+                sent.redactor()
+                    .is_in(format!("key-value-{i:02}").as_bytes())
+            );
+        }
     }
 
     #[test]
