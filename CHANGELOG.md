@@ -7,6 +7,12 @@ the public API.
 
 ## [Unreleased]
 
+### Fixed
+
+- `gadk-prompts`: `FileStore` skips files and directories whose name starts with `.`. In a Kubernetes
+  ConfigMap volume it loaded every prompt three times, also as `..data/<name>` and
+  `..<timestamp>/<name>`.
+
 ## [0.6.0] - 2026-12-20
 
 [Migrating to gadk 0.6](https://github.com/sirhco/gadk-rust/blob/main/docs/migrating-to-0.6.md) shows how to change your code.

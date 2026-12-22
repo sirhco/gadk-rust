@@ -222,6 +222,9 @@ fn name_of(root: &Path, path: &Path) -> Option<String> {
     Some(parts.join("/"))
 }
 
+/// The `.yaml` files under `dir`. Entries starting with `.` are skipped: no prompt name has such a
+/// segment, and a Kubernetes ConfigMap volume keeps its files a second and third time under
+/// `..data` and `..<timestamp>`.
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     let rd = match std::fs::read_dir(dir) {
         Ok(rd) => rd,
@@ -229,7 +232,11 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
         Err(e) => return Err(e),
     };
     for ent in rd {
-        let p = ent?.path();
+        let ent = ent?;
+        if ent.file_name().as_encoded_bytes().starts_with(b".") {
+            continue;
+        }
+        let p = ent.path();
         if p.is_dir() {
             walk(&p, out)?;
         } else if p.extension().is_some_and(|x| x == "yaml") {
@@ -684,6 +691,43 @@ mod tests {
             Err(StoreError::Decode(msg)) => assert!(msg.contains("percent"), "{msg}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// A Kubernetes ConfigMap volume: `x.yaml -> ..data/x.yaml`, `..data -> ..<timestamp>/`, and
+    /// an update that swaps `..data` to a new directory.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn file_store_reads_a_configmap_volume_once_and_sees_its_updates() {
+        use std::os::unix::fs::symlink;
+
+        let src = tempfile::tempdir().unwrap();
+        let writer = FileStore::new(src.path());
+        writer.create_version(nv("one")).await.unwrap();
+        let file = format!("{}.yaml", nv("one").name);
+
+        let vol = tempfile::tempdir().unwrap();
+        let root = vol.path();
+        let publish = |dir: &str| {
+            std::fs::create_dir(root.join(dir)).unwrap();
+            std::fs::copy(src.path().join(&file), root.join(dir).join(&file)).unwrap();
+            symlink(dir, root.join("..data_tmp")).unwrap();
+            std::fs::rename(root.join("..data_tmp"), root.join("..data")).unwrap();
+        };
+        publish("..2026_01_01");
+        symlink(format!("..data/{file}"), root.join(&file)).unwrap();
+
+        let store = FileStore::new(root);
+        let snap = store.load_all().await.unwrap();
+        let names: Vec<_> = snap.prompts.keys().cloned().collect();
+        assert_eq!(names, [nv("one").name]);
+        assert_eq!(snap.prompts[&nv("one").name].versions.len(), 1);
+
+        writer.create_version(nv("two")).await.unwrap();
+        publish("..2026_01_02");
+        std::fs::remove_dir_all(root.join("..2026_01_01")).unwrap();
+        let snap = store.load_all().await.unwrap();
+        assert_eq!(snap.prompts.len(), 1);
+        assert_eq!(snap.prompts[&nv("one").name].versions.len(), 2);
     }
 
     #[tokio::test]
