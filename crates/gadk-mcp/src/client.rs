@@ -30,6 +30,7 @@ use rmcp::service::{Peer, RunningService};
 use rmcp::transport::streamable_http_client::StreamableHttpError;
 use rmcp::{ClientCacheConfig, RoleClient, ServiceError};
 use tokio::sync::{Mutex, MutexGuard, OnceCell};
+use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::config::TransportFactory;
@@ -161,8 +162,15 @@ impl ConnectionRefresher {
 
     /// Opens a fresh session with the response cache off, giving up with [`Error::Cancelled`] when
     /// `cx.cancel` fires. The caller holds the lock.
+    ///
+    /// The factory runs in a task of its own, outside the caller's `tracing` span: rmcp keeps the
+    /// span it is started in for as long as the session lives, so the span of the run that
+    /// connects would stay open and never be exported.
     async fn connect(&self, cx: &CallContext) -> Result<Session, BoxError> {
-        let connected = unless_cancelled(cx, self.factory.connect(self.client_info.clone()))
+        let factory = Arc::clone(&self.factory);
+        let client_info = self.client_info.clone();
+        let connecting = in_own_task(async move { factory.connect(client_info).await });
+        let connected = unless_cancelled(cx, connecting)
             .await
             .map_err(|cancelled| -> BoxError { Box::new(cancelled) })??;
         // A listing must never be served from a cache: tools change between sessions.
@@ -255,6 +263,22 @@ impl ConnectionRefresher {
         };
         let value = unless_cancelled(cx, op(peer)).await??;
         Ok((value, true))
+    }
+}
+
+/// Runs `fut` in a new task, which has no current `tracing` span. Dropping the returned future
+/// aborts the task; a panic in `fut` continues in the caller.
+async fn in_own_task<T: Send + 'static>(
+    fut: impl Future<Output = Result<T, BoxError>> + Send + 'static,
+) -> Result<T, BoxError> {
+    let mut task = JoinSet::new();
+    task.spawn(fut);
+    match task.join_next().await {
+        Some(Ok(result)) => result,
+        Some(Err(err)) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
+        // The runtime is shutting down.
+        Some(Err(err)) => Err(Box::new(err)),
+        None => Err("the connect task is missing".into()),
     }
 }
 

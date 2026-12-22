@@ -107,6 +107,10 @@ the public API.
 
 ### Fixed
 
+- `gadk-mcp`: the run that opens or reopens an MCP session exports its spans when it ends. Before,
+  the session kept the run's `invoke_agent` span open, so it was missing from the trace. A
+  `TransportFactory` now connects in a task of its own, without the caller's `tracing` span and
+  task-locals.
 - `gadk-configurable`: agent files that refer to each other in a cycle, and a
   `LongRunningFunctionTool` whose `func` names itself, are load errors. Before, they overflowed the
   stack and aborted the process.

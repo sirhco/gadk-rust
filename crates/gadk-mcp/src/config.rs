@@ -50,6 +50,9 @@ pub type CommandBuilder = Arc<dyn Fn() -> tokio::process::Command + Send + Sync>
 /// Opens a fresh, initialized MCP client session. The toolset calls it on every (re)connect, so
 /// each call must build a new transport. Implement it for transports [`McpTransport`] does not
 /// cover, usually with [`serve_client`].
+///
+/// The toolset connects in a task of its own, so `connect` sees neither the `tracing` span nor the
+/// task-locals of the run that needs the session; dropping that run's future still cancels it.
 #[async_trait::async_trait]
 pub trait TransportFactory: Send + Sync {
     /// Connects and runs the MCP `initialize` handshake with `client_info`.
