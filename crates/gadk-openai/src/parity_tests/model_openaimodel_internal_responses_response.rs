@@ -125,12 +125,12 @@ fn test_convert_response_text() {
         id: Some("resp-1".into()),
         model: Some("gpt-test".into()),
         output: Some(vec![message(vec![output_text("hello")])]),
-        usage: ResponseUsage {
+        usage: Some(ResponseUsage {
             input_tokens: 5,
             output_tokens: 2,
             total_tokens: 7,
             ..ResponseUsage::default()
-        },
+        }),
         ..Response::default()
     };
     let got = convert_response(Some(&resp)).unwrap();

@@ -44,6 +44,9 @@ the public API.
 - `gadk-openai`: `candidates_token_count` and its details leave out reasoning tokens, which
   `thoughts_token_count` reports. Before, they were counted in both, so token metrics and costs
   counted them twice. ADK-Go still reports the whole output as candidates.
+- `gadk-openai`: a Responses API reply without `usage` has `usage_metadata` `None`, as on the Chat
+  Completions API. Before, it was all zeros, which looked like a call that cost nothing. ADK-Go still
+  reports zeros.
 - `gadk-prompts`: `FileStore` skips files and directories whose name starts with `.`. In a Kubernetes
   ConfigMap volume it loaded every prompt three times, also as `..data/<name>` and
   `..<timestamp>/<name>`.

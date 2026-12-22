@@ -611,7 +611,7 @@ fn restore_unstated(
 
 /// Closes out a streamed turn on the aggregated response
 /// (`turn_complete`; metadata and model version from the last response seen; with a terminal
-/// event, its usage, finish reason, logprobs and finish signal; without one,
+/// event, its usage if it reports one, finish reason, logprobs and finish signal; without one,
 /// FINISH_REASON_UNSPECIFIED and no usage).
 fn finalize_stream_response(final_resp: &mut LlmResponse, term: &TerminalEvent) {
     final_resp.turn_complete = true;
@@ -625,7 +625,7 @@ fn finalize_stream_response(final_resp: &mut LlmResponse, term: &TerminalEvent) 
         final_resp.finish_reason = Some(FinishReason::Unspecified);
         return;
     };
-    final_resp.usage_metadata = Some(convert_usage(&resp.usage));
+    final_resp.usage_metadata = resp.usage.as_ref().map(convert_usage);
     final_resp.finish_reason = Some(finish_reason(Some(resp), term.incomplete));
     final_resp.logprobs_result =
         logprobs_for(Some(resp), &answer_text(final_resp.content.as_ref()));

@@ -616,9 +616,13 @@ pub(crate) struct Response {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) status: Option<String>,
-    /// `usage`.
-    #[serde(default, deserialize_with = "lenient")]
-    pub(crate) usage: ResponseUsage,
+    /// `usage` (`Some` only when present and an object).
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) usage: Option<ResponseUsage>,
 }
 
 impl Response {
@@ -1089,9 +1093,10 @@ mod tests {
         assert_eq!(items[1].arguments.as_ref().unwrap().get(), r#""{\"a\":1}""#);
         assert_eq!(items[2].content[0].text, "think");
         assert_eq!(items[2].summary[0].text, "sum");
-        assert_eq!(resp.usage.total_tokens, 5);
-        assert_eq!(resp.usage.input_tokens_details.cached_tokens, 1);
-        assert_eq!(resp.usage.output_tokens_details.reasoning_tokens, 1);
+        let usage = resp.usage.as_ref().unwrap();
+        assert_eq!(usage.total_tokens, 5);
+        assert_eq!(usage.input_tokens_details.cached_tokens, 1);
+        assert_eq!(usage.output_tokens_details.reasoning_tokens, 1);
 
         let again: Response = serde_json::from_str(&serde_json::to_string(&resp).unwrap()).unwrap();
         assert_eq!(

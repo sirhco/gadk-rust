@@ -46,7 +46,8 @@ pub(crate) fn convert_response(
         candidates: vec![candidate],
         model_version: resp.model_str().to_string(),
         response_id: resp.id_str().to_string(),
-        usage_metadata: Some(convert_usage(&resp.usage)),
+        // A reply without usage has not said that it cost nothing, which zeros would.
+        usage_metadata: resp.usage.as_ref().map(convert_usage),
         ..GenerateContentResponse::default()
     })
 }

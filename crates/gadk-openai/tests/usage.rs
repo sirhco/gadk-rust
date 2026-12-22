@@ -115,3 +115,16 @@ async fn reasoning_tokens_are_not_candidate_tokens() {
         }
     }
 }
+
+/// Zeros would say that the call was free.
+#[tokio::test]
+async fn a_reply_without_usage_has_none() {
+    for (api, stream) in CASES {
+        for none in [Value::Null, json!("x")] {
+            let what = format!("{api} stream={stream} {none}");
+            assert_eq!(usage(api, stream, none).await, None, "{what}");
+        }
+        let zeros = usage(api, stream, json!({})).await;
+        assert_eq!(zeros.unwrap().total_token_count, 0, "{api} stream={stream}");
+    }
+}
