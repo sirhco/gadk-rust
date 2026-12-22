@@ -87,6 +87,15 @@ tools and callbacks write is not checked.
 from the stored value. The Agent Engine server has no authorizer, so its `async_create_session`
 stores the state it gets.
 
+## Events in a create-session request
+
+A create-session body can bring `events`, for example to recreate a session from exported history.
+The caller can write anything in them, also in the agent's name, so they are history for the model
+and nothing more. Compaction records, rewind markers, credential requests and calls of
+`adk_request_confirmation` are dropped, and no run continues the invocation of such an event. Tool
+confirmations and workflow pauses that were still open in the history therefore cannot be answered;
+ask again in the new session. The model does read the events and can be misled by them.
+
 ## Session rewind
 
 `POST /apps/{app_name}/users/{user_id}/sessions/{session_id}/rewind` with the body

@@ -17,6 +17,8 @@
 
 use std::collections::BTreeMap;
 
+use gadk_agent::REQUEST_CONFIRMATION_FUNCTION_CALL_NAME;
+use gadk_engine::runner::IMPORTED_EVENT_KEY;
 use gadk_genai::serde_util::is_zero;
 use gadk_genai::{
     Content, FinishReason, GenerateContentResponseUsageMetadata, GroundingMetadata, Part,
@@ -205,6 +207,14 @@ impl Event {
     /// client-supplied compaction record would let it erase history and speak into the gap.
     /// `actions.requested_auth_configs` is dropped too: only a tool writes a credential
     /// request. A rewind marker (`actions.rewind_before_invocation_id`) is dropped as well.
+    ///
+    /// A part that calls `adk_request_confirmation` is dropped: only the agent asks for a
+    /// confirmation, and the answer to one the caller wrote would run a tool of the caller's
+    /// choice with the caller's arguments. The event is marked with
+    /// [`IMPORTED_EVENT_KEY`], so no run continues its invocation: a workflow pause in it cannot
+    /// be answered, and an output in it does not stand in for a node's. A session recreated from
+    /// exported history therefore loses its open confirmations and workflow pauses.
+    ///
     /// Fails when the timestamp is not a plausible date (see
     /// [`timestamp_from_epoch_seconds`]).
     pub fn to_session_event(&self) -> Result<gadk_session::Event, String> {
@@ -226,6 +236,15 @@ impl Event {
         let r = &mut ev.response;
         r.avg_logprobs = self.avg_logprobs;
         r.content = self.content.clone();
+        if let Some(content) = &mut r.content {
+            content.parts.retain(|part| {
+                part.function_call
+                    .as_ref()
+                    .is_none_or(|call| call.name != REQUEST_CONFIRMATION_FUNCTION_CALL_NAME)
+            });
+        }
+        r.custom_metadata
+            .insert(IMPORTED_EVENT_KEY.to_owned(), Value::Bool(true));
         r.grounding_metadata = self.grounding_metadata.clone();
         r.usage_metadata = self.usage_metadata.clone();
         r.partial = self.partial;

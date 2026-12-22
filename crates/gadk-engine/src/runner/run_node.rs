@@ -31,7 +31,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::agent_node::new_agent_node;
 use super::compaction::InvocationGuard;
-use super::{Processed, RunOptions, RunnerInner, wrap};
+use super::{IMPORTED_EVENT_KEY, Processed, RunOptions, RunnerInner, wrap};
 use crate::artifacts::ScopedArtifacts;
 use crate::llm::mode::with_bound_mode;
 use crate::memory::ScopedMemory;
@@ -305,7 +305,10 @@ fn open_long_running_call_ids(sess: Option<&dyn Session>) -> HashSet<String> {
     };
     let mut answered = HashSet::new();
     for ev in gadk_session::rewind::visible(&sess.events()) {
-        open.extend(ev.long_running_tool_ids.iter().cloned());
+        // An imported call has no paused run: its answer is a new turn.
+        if !is_imported(&ev) {
+            open.extend(ev.long_running_tool_ids.iter().cloned());
+        }
         for fr in function_responses(ev.response.content.as_ref()) {
             if !fr.id.is_empty() {
                 answered.insert(fr.id.clone());
@@ -345,7 +348,8 @@ fn waiting_interrupt_ids(state: &RunState) -> HashSet<String> {
 
 /// The invocation ID of the event holding the first answered call found in history, so a HITL
 /// resume shares its pause's invocation (`""` for a fresh turn or when no answered call is in
-/// history), and whether the answered calls belong to more than one invocation.
+/// history), and whether the answered calls belong to more than one invocation. Imported events
+/// (see [`IMPORTED_EVENT_KEY`]) do not count: their invocation was never a run of this session.
 pub(super) fn resolve_invocation_id(
     sess: Option<&dyn Session>,
     msg: Option<&Content>,
@@ -362,6 +366,9 @@ pub(super) fn resolve_invocation_id(
         let Some(ev) = find_event_by_function_call_id(Some(sess), &fr.id) else {
             continue;
         };
+        if is_imported(&ev) {
+            continue;
+        }
         match &id {
             None => id = Some(ev.invocation_id),
             Some(first) if *first != ev.invocation_id => spans_invocations = true,
@@ -369,6 +376,11 @@ pub(super) fn resolve_invocation_id(
         }
     }
     (id.unwrap_or_default(), spans_invocations)
+}
+
+/// Whether a caller handed the event in (see [`IMPORTED_EVENT_KEY`]).
+fn is_imported(ev: &Event) -> bool {
+    ev.response.custom_metadata.get(IMPORTED_EVENT_KEY) == Some(&Value::Bool(true))
 }
 
 /// The most recent event carrying a function call with `id` (reverse scan). Events a rewind hides

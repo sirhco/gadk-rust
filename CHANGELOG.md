@@ -31,6 +31,9 @@ the public API.
   `Transport` fills, and `redact_request_error` cleans a `reqwest::Error`. `gadk-model`:
   `rest::redact_error_body`. `gadk-a2a`: `remoteagent::record_sent_headers`, for a call interceptor
   that adds a credential.
+- `gadk-engine`: `runner::IMPORTED_EVENT_KEY` marks an event that a caller handed in. The runner does
+  not continue the invocation of a marked event. Set it if your own server stores events from
+  requests.
 - `gadk-eval`: `Evaluator::plugin_config` applies plugins to every run.
 - `gadk-openai` and `gadk-anthropic`: `should_fail_over`, a failover check for
   `FallbackLlm::with_should_fail_over`. The default check does not know the errors of these crates,
@@ -51,6 +54,18 @@ the public API.
     was edited, gets a 403 if that state has `app:` keys.
   - If your own `Authorizer` wraps `strict()`, pass `can_write_app_state` on to it; otherwise app
     state stays open.
+- `gadk-server`: the events of a create-session request can no longer make a tool or a workflow node
+  run. This holds with every authorizer, and without one.
+  - Function calls named `adk_request_confirmation` are dropped. Before, a caller could write one in
+    the agent's name, answer it with `/run` or `/run_sse`, and so run any tool of the agent or of a
+    sub-agent with arguments of their choice, also a tool that needs no confirmation.
+  - A run never continues the invocation of such an event. Before, a caller could write a workflow
+    pause and answer it: the nodes before the pause, also one that asks a person for approval, were
+    skipped, and the next ones ran with the caller's value or with outputs the caller had written.
+  - A client that recreates a session from exported history loses the confirmations and workflow
+    pauses that are still open in it. The rest of the history stays, and the answer to an open
+    long-running call still reaches the model, in a new invocation.
+  - Sessions stored before this release are not cleaned: forged events in them still count.
 - A credential that gadk adds to a request is taken out of the answer. Before, a remote server that
   repeated its `Authorization` header or API key put it into tool results, errors, traces, session
   events and the model's next prompt. It is replaced by `<redacted>`, also when it is
