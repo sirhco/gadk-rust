@@ -144,8 +144,14 @@ impl StreamAccumulator {
     }
 
     /// After the body ended: applies the buffered tool inputs (unless the turn hit the token
-    /// limit) and converts the accumulated message.
+    /// limit) and converts the accumulated message. A body that held no part of a message (it was
+    /// empty, or not an event stream) is an error, as an empty body is without streaming.
     pub(crate) fn finish(mut self) -> Result<LlmResponse, AnthropicError> {
+        if self.acc == Message::default() {
+            return Err(AnthropicError::lost_body(
+                "the stream ended without a message",
+            ));
+        }
         if self.acc.stop_reason != "max_tokens"
             && self.acc.stop_reason != "model_context_window_exceeded"
         {
@@ -1092,9 +1098,29 @@ mod tests {
         assert!(got[0].as_ref().unwrap_err().is_deadline_exceeded());
     }
 
+    // parity: adapted: a body without a message is an error (Go yields an empty response)
     #[tokio::test]
-    async fn empty_body_yields_an_empty_final_response() {
-        let got = run_ok("", false).await;
+    async fn a_body_without_a_message_is_an_error() {
+        for text in [
+            "",
+            ": hello\n\n",
+            "event: ping\ndata: {}\n\n",
+            "<html></html>\n",
+        ] {
+            let got = run(text, false, "").await;
+            assert_eq!(got.len(), 1, "{text}");
+            assert_eq!(
+                got[0].as_ref().unwrap_err().to_string(),
+                "anthropicmodel: request failed: the stream ended without a message",
+                "{text}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_without_content_yields_an_empty_final_response() {
+        let start = r#"{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"claude","content":[],"usage":{"input_tokens":1,"output_tokens":0}}}"#;
+        let got = run_ok(&format!("event: message_start\ndata: {start}\n\n"), false).await;
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].finish_reason, Some(FinishReason::Unspecified));
         assert!(got[0].turn_complete);

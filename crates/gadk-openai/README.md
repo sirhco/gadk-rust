@@ -9,7 +9,9 @@ servers (Ollama, LM Studio, vLLM, …) implement.
 Every `GenerateContentConfig` field is translated, rejected with an error naming it, or
 ignored, per API. Errors are `OpenAiError`, with an `ErrorKind`; an API failure carries an
 `ApiError` with the HTTP status and response body. In a `gadk_model::FallbackLlm`, set
-`should_fail_over` as the failover check; the default one does not know these errors.
+`should_fail_over` as the failover check; the default one does not know these errors. It also moves
+on from a reply without text or a tool call: a prompt whose answer a content filter removed goes to
+the backup too, and a call whose reasoning used up the output limit is paid for twice.
 
 Most applications use this crate through the `gadk` façade (`gadk::openai`, feature `openai`,
 not on by default).

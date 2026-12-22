@@ -149,6 +149,9 @@ pub struct AnthropicError {
     message: String,
     api: Option<Box<ApiError>>,
     origin: Origin,
+    /// The status of a final error response whose body was lost or is unreadable;
+    /// [`should_fail_over`] decides by it.
+    reply_status: Option<u16>,
 }
 
 impl fmt::Display for AnthropicError {
@@ -198,6 +201,7 @@ impl AnthropicError {
             message: format!("{kind}: {detail}"),
             api: None,
             origin: Origin::Sentinel,
+            reply_status: None,
         }
     }
 
@@ -208,6 +212,7 @@ impl AnthropicError {
             message: format!("{outer}: {inner}: {detail}"),
             api: None,
             origin: Origin::Sentinel,
+            reply_status: None,
         }
     }
 
@@ -218,6 +223,7 @@ impl AnthropicError {
             message: err.to_string(),
             api: Some(Box::new(err)),
             origin: Origin::Api,
+            reply_status: None,
         }
     }
 
@@ -228,6 +234,7 @@ impl AnthropicError {
             message: "context deadline exceeded".to_string(),
             api: None,
             origin: Origin::DeadlineExceeded,
+            reply_status: None,
         }
     }
 
@@ -239,6 +246,7 @@ impl AnthropicError {
             message: format!("anthropicmodel: transport error: {detail}"),
             api: None,
             origin: Origin::Transport,
+            reply_status: None,
         }
     }
 
@@ -262,14 +270,14 @@ impl AnthropicError {
 
     /// Whether another model may answer where this error ended the call.
     fn is_temporary(&self) -> bool {
+        if let Some(status) = self.reply_status {
+            return is_temporary_status(status);
+        }
         match self.origin {
             Origin::Transport | Origin::DeadlineExceeded | Origin::LostBody => true,
-            Origin::Api => self.api_error().is_some_and(|e| {
-                matches!(
-                    e.status_code,
-                    408 | 429 | 500 | 502 | 503 | 504 | STATUS_OVERLOADED
-                )
-            }),
+            Origin::Api => self
+                .api_error()
+                .is_some_and(|e| is_temporary_status(e.status_code)),
             Origin::Setup | Origin::Request | Origin::Sentinel | Origin::Plain => false,
         }
     }
@@ -281,6 +289,7 @@ impl AnthropicError {
             message: format!("anthropicmodel: request failed: {detail}"),
             api: None,
             origin: Origin::Request,
+            reply_status: None,
         }
     }
 
@@ -292,6 +301,7 @@ impl AnthropicError {
             message: message.into(),
             api: None,
             origin: Origin::Plain,
+            reply_status: None,
         }
     }
 
@@ -355,10 +365,12 @@ impl From<AnthropicError> for ModelError {
 ///
 /// - an [`ApiError`] with status 408, 429, 500, 502, 503 or 504, or [`STATUS_OVERLOADED`] (529,
 ///   what Anthropic answers instead of 503 when it is overloaded), also when it arrives as the
-///   first event of a stream;
-/// - a transport failure: no response, or a response that broke off;
+///   first event of a stream or its body broke off;
+/// - a transport failure: no response, or a successful response that broke off;
 /// - a timeout: of the response headers, or the request's `http_options.timeout`;
-/// - an empty body.
+/// - an empty body, or a stream that ended without a message.
+///
+/// A message without content is a valid answer and stays with the model that gave it.
 ///
 /// `false` for every other error: a bad request, failed authentication (Vertex credentials that
 /// yield no token included) and a request or client configuration that cannot be sent.
@@ -370,6 +382,14 @@ pub fn should_fail_over(err: &ModelError) -> bool {
     default_should_fail_over(err)
         || matches!(err, ModelError::Other(e)
             if e.downcast_ref::<AnthropicError>().is_some_and(AnthropicError::is_temporary))
+}
+
+/// The statuses that [`default_should_fail_over`] accepts, and Anthropic's own for overload.
+fn is_temporary_status(status: u16) -> bool {
+    matches!(
+        status,
+        408 | 429 | 500 | 502 | 503 | 504 | STATUS_OVERLOADED
+    )
 }
 
 /// The shared transport's failures and their texts:
@@ -391,8 +411,12 @@ impl From<RestError> for AnthropicError {
             },
             RestError::ResponseHeaderTimeout => Self::transport(RestError::ResponseHeaderTimeout),
             RestError::DeadlineExceeded => Self::deadline_exceeded(),
-            RestError::DroppedBody { source, .. } => {
-                Self::from_body_error(source, "error reading response body: ")
+            RestError::DroppedBody { parts, source } => {
+                let status = parts.status.as_u16();
+                Self {
+                    reply_status: (status >= 400).then_some(status),
+                    ..Self::from_body_error(source, "error reading response body: ")
+                }
             }
         }
     }

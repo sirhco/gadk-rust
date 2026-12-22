@@ -28,7 +28,9 @@ the public API.
 - `gadk-openai` and `gadk-anthropic`: `should_fail_over`, a failover check for
   `FallbackLlm::with_should_fail_over`. The default check does not know the errors of these crates,
   so a `FallbackLlm` over their models never moved to the backup, also not after a 429, a 503 or a
-  refused connection. Set the new check on such a chain; the default check is unchanged.
+  refused connection. Set the new check on such a chain; the default check is unchanged. For OpenAI
+  models it also moves on from a reply without text or a tool call, for example after a content
+  filter.
 
 ### Changed
 
@@ -45,6 +47,9 @@ the public API.
   `generate_content_config` of any agent file are load errors naming the file and the field. Before,
   a file could bring provider tools such as code execution, retrieval or MCP servers past the list.
   Without a list, nothing changes.
+- `gadk-anthropic`: a streamed 200 response that holds no message, because its body is empty or not
+  an event stream, is an error, as an empty body is without streaming. Before, it was a finished
+  turn without content. ADK-Go still answers with one.
 - `gadk-openai`: `candidates_token_count` and its details leave out reasoning tokens, which
   `thoughts_token_count` reports. Before, they were counted in both, so token metrics and costs
   counted them twice. ADK-Go still reports the whole output as candidates.

@@ -269,8 +269,6 @@ enum Origin {
     /// The request could not be built from the configuration (a bad header or URL). Reported as
     /// a transport error, but another try cannot help.
     Setup,
-    /// An HTTP error status whose body is not the API's error shape.
-    UnreadableApi(u16),
     /// A body with nothing in it.
     EmptyBody,
     /// No response headers arrived within the default client's response-header timeout
@@ -296,6 +294,9 @@ pub struct OpenAiError {
     message: String,
     api: Option<Box<ApiError>>,
     origin: Origin,
+    /// The status of a final error response whose body was lost or is unreadable;
+    /// [`should_fail_over`] decides by it.
+    reply_status: Option<u16>,
 }
 
 impl fmt::Display for OpenAiError {
@@ -363,6 +364,7 @@ impl OpenAiError {
             message: kind.sentinel_text().to_string(),
             api: None,
             origin: Origin::Sentinel,
+            reply_status: None,
         }
     }
 
@@ -378,6 +380,7 @@ impl OpenAiError {
             message: message.into(),
             api: None,
             origin: Origin::Plain,
+            reply_status: None,
         }
     }
 
@@ -389,6 +392,7 @@ impl OpenAiError {
             message: api.to_string(),
             api: Some(Box::new(api)),
             origin: Origin::Api,
+            reply_status: None,
         }
     }
 
@@ -400,6 +404,7 @@ impl OpenAiError {
             message: detail.into(),
             api: None,
             origin: Origin::Transport,
+            reply_status: None,
         }
     }
 
@@ -416,7 +421,7 @@ impl OpenAiError {
     /// error shape.
     pub(crate) fn unreadable_api(status: u16, message: impl Into<String>) -> Self {
         Self {
-            origin: Origin::UnreadableApi(status),
+            reply_status: Some(status),
             ..Self::plain(message)
         }
     }
@@ -431,11 +436,13 @@ impl OpenAiError {
 
     /// Whether another model may answer where this error ended the call.
     fn is_temporary(&self) -> bool {
+        if let Some(status) = self.reply_status {
+            return is_temporary_status(status);
+        }
         match self.origin {
             Origin::Transport | Origin::Timeout | Origin::DeadlineExceeded | Origin::EmptyBody => {
                 true
             }
-            Origin::UnreadableApi(status) => is_temporary_status(status),
             Origin::Api => self.status().is_some_and(is_temporary_status),
             Origin::Sentinel => [
                 ErrorKind::EmptyResponse,
@@ -457,6 +464,7 @@ impl OpenAiError {
             message: RestError::ResponseHeaderTimeout.to_string(),
             api: None,
             origin: Origin::Timeout,
+            reply_status: None,
         }
     }
 
@@ -467,6 +475,7 @@ impl OpenAiError {
             message: "context deadline exceeded".to_string(),
             api: None,
             origin: Origin::DeadlineExceeded,
+            reply_status: None,
         }
     }
 
@@ -478,6 +487,7 @@ impl OpenAiError {
             message: "context canceled".to_string(),
             api: None,
             origin: Origin::Canceled,
+            reply_status: None,
         }
     }
 
@@ -535,11 +545,16 @@ impl From<OpenAiError> for ModelError {
 ///
 /// `true` when [`default_should_fail_over`] is, and for an [`OpenAiError`] that is
 ///
-/// - an HTTP error with status 408, 429, 500, 502, 503 or 504;
-/// - a transport failure: no response, or a response that broke off;
+/// - an HTTP error with status 408, 429, 500, 502, 503 or 504, also when its body broke off;
+/// - a transport failure: no response, or a successful response that broke off;
 /// - a timeout: of the response headers, or the request's `http_options.timeout`;
 /// - an empty response (an empty body, [`ErrorKind::EmptyResponse`], [`ErrorKind::NoChoices`],
 ///   [`ErrorKind::NoOutputItems`] or [`ErrorKind::NoTextOrToolContent`]).
+///
+/// A reply with neither text nor a tool call is empty whatever ended it. If a content filter removed
+/// the whole answer, the same prompt goes to the backup; if reasoning used up the output limit, the
+/// backup answers a call that the first model has already charged for. To keep such replies with the
+/// first model, exclude `NoTextOrToolContent` and `NoOutputItems` in a check of your own.
 ///
 /// `false` for every other error: a bad request, failed authentication, a request or client
 /// configuration that cannot be sent, and a failure the server reports inside a 200 response
@@ -602,8 +617,12 @@ impl From<RestError> for OpenAiError {
             RestError::DeadlineExceeded => Self::deadline_exceeded(),
             RestError::DroppedBody { parts, source } => {
                 let read = Self::from_body_error(source);
-                if parts.status.as_u16() >= 400 {
-                    read
+                let status = parts.status.as_u16();
+                if status >= 400 {
+                    Self {
+                        reply_status: Some(status),
+                        ..read
+                    }
                 } else {
                     read.prefixed("error reading response body: ")
                 }

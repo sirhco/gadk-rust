@@ -232,6 +232,71 @@ async fn permanent_errors_stay_with_the_primary() {
     }
 }
 
+/// The status decides, although the body that explains it is lost.
+#[tokio::test]
+async fn an_error_whose_body_breaks_off_is_decided_by_its_status() {
+    for api in APIS {
+        for stream in [false, true] {
+            for status in [400, 401, 403, 404, 429, 503] {
+                let what = format!("{api} stream={stream} {status}");
+                let server = FakeServer::always(
+                    error_reply(status, r#"{"error":{"#)
+                        .delay(Duration::from_millis(50))
+                        .fail("connection lost"),
+                );
+                let got = run(model("p", api, &server.url(), "k"), api, stream, None).await;
+                assert_eq!(server.hits(), 1, "{what}");
+                if status == 429 || status == 503 {
+                    assert_backup_answered(&what, &got);
+                } else {
+                    let err = only_error(&what, got);
+                    assert!(err.is_transport() && err.status().is_none(), "{what}");
+                }
+            }
+        }
+    }
+}
+
+/// A reply without text or tool calls counts as empty, whatever ended it.
+#[tokio::test]
+async fn a_reply_without_text_moves_to_the_backup() {
+    let responses = |reason: &str| {
+        format!(
+            r#"{{"id":"r","status":"incomplete","incomplete_details":{{"reason":"{reason}"}},"output":[{{"type":"reasoning","id":"x","summary":[]}}]}}"#
+        )
+    };
+    let chat = |message: &str, reason: &str| {
+        format!(
+            r#"{{"id":"c","model":"m","choices":[{{"index":0,"finish_reason":"{reason}","{message}":{{"role":"assistant","content":""}}}}]}}"#
+        )
+    };
+    for (api, stream, reply) in [
+        (Api::Responses, false, responses("content_filter")),
+        (Api::Responses, false, responses("max_output_tokens")),
+        (
+            Api::ChatCompletions,
+            false,
+            chat("message", "content_filter"),
+        ),
+        (Api::ChatCompletions, false, chat("message", "length")),
+        (Api::Responses, true, responses("content_filter")),
+        (Api::Responses, true, responses("max_output_tokens")),
+        (Api::ChatCompletions, true, chat("delta", "content_filter")),
+        (Api::ChatCompletions, true, chat("delta", "length")),
+    ] {
+        let what = format!("{api} stream={stream} {reply}");
+        let server = FakeServer::always(match (api, stream) {
+            (_, false) => FakeResponse::json(reply),
+            (Api::Responses, true) => FakeResponse::sse(format!(
+                "data: {{\"type\":\"response.incomplete\",\"response\":{reply}}}\n\n"
+            )),
+            (_, true) => FakeResponse::sse(format!("data: {reply}\n\ndata: [DONE]\n\n")),
+        });
+        let got = run(model("p", api, &server.url(), "k"), api, stream, None).await;
+        assert_backup_answered(&what, &got);
+    }
+}
+
 #[tokio::test]
 async fn configuration_errors_stay_with_the_primary() {
     let server = FakeServer::json("{}");

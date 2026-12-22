@@ -174,6 +174,13 @@ async fn a_response_that_breaks_before_any_output_moves_to_the_backup() {
             FakeResponse::sse(": hello\n\n").fail("connection lost"),
         ),
         ("empty body", false, FakeResponse::json("")),
+        ("empty stream", true, FakeResponse::sse("")),
+        (
+            "ping only",
+            true,
+            FakeResponse::sse(sse_event("ping", "{}")),
+        ),
+        ("not SSE", true, FakeResponse::sse("<html></html>\n")),
         (
             "overloaded event",
             true,
@@ -204,6 +211,36 @@ async fn permanent_errors_stay_with_the_primary() {
                     status,
                     "{what}"
                 );
+            }
+        }
+    }
+}
+
+/// The status decides, although the body that explains it is lost.
+#[tokio::test]
+async fn an_error_whose_body_breaks_off_is_decided_by_its_status() {
+    for backend in BACKENDS {
+        for stream in [false, true] {
+            for status in [400, 401, 403, 404, 429, 529] {
+                let what = format!("{backend:?} stream={stream} {status}");
+                let server = FakeServer::always(
+                    FakeResponse::json_status(status, r#"{"type":"error","#)
+                        .delay(Duration::from_millis(50))
+                        .fail("connection lost"),
+                );
+                let got = run(config(backend, &server.url()), stream, None).await;
+                assert_eq!(server.hits(), 1, "{what}");
+                if status == 429 || status == 529 {
+                    assert_backup_answered(&what, &got);
+                } else {
+                    let text = only_error(&what, got).to_string();
+                    assert!(
+                        text.starts_with(
+                            "anthropicmodel: request failed: error reading response body: "
+                        ),
+                        "{what}: {text}"
+                    );
+                }
             }
         }
     }
