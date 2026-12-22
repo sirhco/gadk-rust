@@ -23,8 +23,9 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
-use gadk_agent::Agent;
+use gadk_agent::{Agent, Plugin};
 use gadk_engine::llm::{LlmAgentConfig, agent as llm_agent};
+use gadk_engine::runner::PluginConfig;
 use gadk_engine::testutil::MockModel;
 use gadk_eval::{
     EvalError, EvalSet, Evaluator, JudgeBackend, JudgeOutcome, JudgeRequest, Outcome,
@@ -546,4 +547,31 @@ async fn a_simulated_run_at_the_turn_cap_fails_finished() {
         "reached max_turns (3) before the plan was finished"
     );
     assert!(!report.all_passed());
+}
+
+#[tokio::test]
+async fn plugins_see_every_run() {
+    let set = EvalSet::from_yaml(TWO_CASES).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let plugin = Plugin::new(gadk_agent::PluginConfig {
+        name: "count".into(),
+        before_model_callback: Some(Arc::new(move |_ctx, req| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move { (req, Ok(None)) })
+        })),
+        ..Default::default()
+    });
+    Evaluator::new(judge(&[]))
+        .runs_per_case(2)
+        .plugin_config(PluginConfig {
+            plugins: vec![plugin],
+            ..Default::default()
+        })
+        .run(&set, &[Variant::new("one")], |_| {
+            Ok::<_, String>(agent(always("Within 30 days.", 4)))
+        })
+        .await
+        .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 4);
 }

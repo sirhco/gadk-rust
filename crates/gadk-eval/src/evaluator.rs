@@ -19,6 +19,7 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use gadk_agent::Agent;
+use gadk_engine::runner::PluginConfig;
 use gadk_model::Llm;
 
 use crate::error::EvalError;
@@ -68,6 +69,8 @@ pub struct Evaluator {
     concurrency: usize,
     runs_per_case: u32,
     run_timeout: Duration,
+    /// The plugins of every run's runner, from [`Evaluator::plugin_config`].
+    plugin_config: PluginConfig,
 }
 
 /// Where an [`Evaluator`]'s judge scorers are graded.
@@ -105,6 +108,7 @@ impl Evaluator {
             concurrency: 4,
             runs_per_case: 1,
             run_timeout: Duration::from_secs(120),
+            plugin_config: PluginConfig::default(),
         }
     }
 
@@ -141,6 +145,13 @@ impl Evaluator {
     /// longer is an error (values below 1 ms mean 1 ms).
     pub fn run_timeout(mut self, d: Duration) -> Self {
         self.run_timeout = d.max(Duration::from_millis(1));
+        self
+    }
+
+    /// The plugins every run's runner applies (none by default). They see the agent's model and
+    /// tool calls, not the judge's or the user simulator's.
+    pub fn plugin_config(mut self, plugin_config: PluginConfig) -> Self {
+        self.plugin_config = plugin_config;
         self
     }
 
@@ -220,7 +231,14 @@ impl Evaluator {
                 let case = &set.cases[ci];
                 let (transcript, metrics) = match &agents[vi] {
                     Ok(agent) => {
-                        run_case_measured(agent.clone(), case, timeout, simulator.clone()).await
+                        run_case_measured(
+                            agent.clone(),
+                            case,
+                            timeout,
+                            simulator.clone(),
+                            self.plugin_config.clone(),
+                        )
+                        .await
                     }
                     Err(e) => (
                         RunTranscript {

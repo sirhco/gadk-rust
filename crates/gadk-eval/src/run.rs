@@ -60,11 +60,17 @@ pub(crate) async fn run_case_measured(
     case: &EvalCase,
     timeout: Duration,
     simulator: Option<Arc<dyn Llm>>,
+    plugin_config: PluginConfig,
 ) -> (RunTranscript, RunMetrics) {
     let mut t = RunTranscript::default();
     let mut models = BTreeMap::new();
     let start = tokio::time::Instant::now();
-    match tokio::time::timeout(timeout, drive(agent, case, simulator, &mut t, &mut models)).await {
+    match tokio::time::timeout(
+        timeout,
+        drive(agent, case, simulator, plugin_config, &mut t, &mut models),
+    )
+    .await
+    {
         Ok(Ok(())) => {}
         Ok(Err(e)) => t.error = Some(e),
         Err(_) => t.error = Some(format!("run timed out after {timeout:?}")),
@@ -80,6 +86,7 @@ async fn drive(
     agent: Arc<dyn Agent>,
     case: &EvalCase,
     simulator: Option<Arc<dyn Llm>>,
+    plugin_config: PluginConfig,
     t: &mut RunTranscript,
     models: &mut BTreeMap<String, TokenCounts>,
 ) -> Result<(), String> {
@@ -95,7 +102,7 @@ async fn drive(
         session_service: sessions.clone(),
         artifact_service: None,
         memory_service: None,
-        plugin_config: PluginConfig::default(),
+        plugin_config,
         auto_create_session: false,
         platform: Platform::default(),
         compaction: None,
@@ -289,7 +296,9 @@ mod tests {
 
     /// The transcript of [`run_case_measured`].
     async fn run_case(agent: Arc<dyn Agent>, case: &EvalCase, timeout: Duration) -> RunTranscript {
-        run_case_measured(agent, case, timeout, None).await.0
+        run_case_measured(agent, case, timeout, None, PluginConfig::default())
+            .await
+            .0
     }
 
     #[tokio::test]
@@ -453,6 +462,7 @@ mod tests {
             &case(&["hi", "again"], json!({})),
             T,
             None,
+            PluginConfig::default(),
         )
         .await;
         assert_eq!(t.error, None);
@@ -467,6 +477,7 @@ mod tests {
             &case(&["hi"], json!({})),
             Duration::from_millis(50),
             None,
+            PluginConfig::default(),
         )
         .await;
         assert_eq!(t.error.as_deref(), Some("run timed out after 50ms"));
@@ -518,6 +529,7 @@ mod tests {
             &case(&["1", "2", "3", "4", "5"], json!({})),
             T,
             None,
+            PluginConfig::default(),
         )
         .await;
         assert_eq!(t.error, None);
@@ -545,8 +557,14 @@ mod tests {
             model_version: "m-a".into(),
             ..Default::default()
         })]);
-        let (t, m) =
-            run_case_measured(agent(model, "", vec![]), &case(&["hi"], json!({})), T, None).await;
+        let (t, m) = run_case_measured(
+            agent(model, "", vec![]),
+            &case(&["hi"], json!({})),
+            T,
+            None,
+            PluginConfig::default(),
+        )
+        .await;
         assert_eq!(
             t.error.as_deref(),
             Some("turn 1: model error SAFETY: blocked")
@@ -588,6 +606,7 @@ mod tests {
             &simulated(max_turns),
             T,
             Some(simulator),
+            PluginConfig::default(),
         )
         .await
         .0
@@ -729,6 +748,7 @@ mod tests {
             &simulated(5),
             Duration::from_millis(50),
             Some(Arc::new(Hang)),
+            PluginConfig::default(),
         )
         .await;
         assert_eq!(t.error.as_deref(), Some("run timed out after 50ms"));
