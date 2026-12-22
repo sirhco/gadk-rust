@@ -14,6 +14,7 @@
 
 //! A loaded OpenAPI document ([`OpenApiSpec`]).
 
+use std::borrow::Cow;
 use std::fmt;
 use std::marker::PhantomData;
 use std::path::Path;
@@ -21,12 +22,13 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gadk_auth::{AuthContext, CredentialProvider};
+use gadk_auth::{AuthContext, CredentialProvider, SentCredentials, redact_request_error};
 use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde_json::Value;
 use url::Url;
 
+use crate::call;
 use crate::discovery;
 use crate::error::Error;
 use crate::google;
@@ -92,7 +94,11 @@ pub(crate) async fn send(req: Request<'_>) -> Result<(String, Url), Error> {
         Some(provider) => gadk_auth::client(base, provider, AuthContext::anonymous()),
         None => base.into(),
     };
-    let mut builder = client.request(req.method, parsed);
+    // Taken out of the document and of an error: the server can repeat them.
+    let sent = SentCredentials::new();
+    let mut builder = client
+        .request(req.method, parsed)
+        .with_extension(sent.clone());
     for (name, value) in req.headers {
         builder = builder.header(*name, *value);
     }
@@ -104,10 +110,13 @@ pub(crate) async fn send(req: Request<'_>) -> Result<(String, Url), Error> {
     let mut response = builder
         .send()
         .await
-        .map_err(|err| fetch_error(send_error_text(&err)))?;
+        .map_err(|err| fetch_error(send_error_text(&call::redact_error(&sent, err))))?;
+    let redactor = sent.redactor();
     let status = response.status();
     if !status.is_success() {
         let excerpt = error_excerpt(&mut response).await;
+        // The excerpt may end inside a credential.
+        let excerpt = redactor.redact_cut_str(&excerpt);
         return Err(fetch_error(if excerpt.is_empty() {
             format!("HTTP status {status}")
         } else {
@@ -119,7 +128,7 @@ pub(crate) async fn send(req: Request<'_>) -> Result<(String, Url), Error> {
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|err| fetch_error(err.to_string()))?
+        .map_err(|err| fetch_error(redact_request_error(&redactor, err).to_string()))?
     {
         if body.len() + chunk.len() > FETCH_MAX_BYTES {
             return Err(fetch_error(format!(
@@ -128,6 +137,10 @@ pub(crate) async fn send(req: Request<'_>) -> Result<(String, Url), Error> {
         }
         body.extend_from_slice(&chunk);
     }
+    let body = match redactor.redact_body(&body) {
+        Cow::Borrowed(_) => body,
+        Cow::Owned(clean) => clean,
+    };
     let text = String::from_utf8(body)
         .map_err(|err| fetch_error(format!("the document is not UTF-8: {err}")))?;
     Ok((text, final_url))

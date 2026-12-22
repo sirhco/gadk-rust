@@ -450,7 +450,7 @@ class EdgeTest(unittest.TestCase):
         self.assertTrue(any("gadk-agentanalytics -> gadk-session is missing" in e for e in errs), errs)
 
     def test_model_edges_are_unchanged_by_gcp_auth(self):
-        self.assertEqual(cwd.ALLOWED["gadk-model"], {"gadk-genai"})
+        self.assertEqual(cwd.ALLOWED["gadk-model"], {"gadk-genai", "gadk-platform"})
 
     def test_genai_edge_is_exactly_platform(self):
         self.assertEqual(cwd.ALLOWED["gadk-genai"], {"gadk-platform"})

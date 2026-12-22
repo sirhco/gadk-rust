@@ -33,6 +33,9 @@
 //! here. The GCP agent-identity integration lives in the `gcp` module (feature `gcp`, on by
 //! default).
 //!
+//! A server can repeat the credential it was sent. [`SentCredentials`] records what was applied to
+//! a request, so that the caller can take it out of the answer.
+//!
 //! [`OAuth2UserProvider`] calls an API as the end user with the OAuth 2.0 authorization-code
 //! flow and PKCE, and keeps each user's token in a [`CredentialStore`]. A tool drives its
 //! interactive consent through the `adk_request_credential` round trip with
@@ -46,6 +49,7 @@ pub mod gcp;
 pub mod oauth2_user;
 pub mod provider;
 pub mod providers;
+pub mod sent;
 pub mod store;
 pub mod transport;
 
@@ -69,6 +73,7 @@ pub use provider::{
 pub use providers::{
     ServiceAccountConfig, adc, api_key, service_account, static_token, token_source,
 };
+pub use sent::{SentCredentials, redact_request_error};
 pub use store::{CredentialKey, CredentialStore, EXPIRY_SKEW, InMemoryCredentialStore};
 pub use transport::{
     Transport, apply_credential, client, find_consent_in, is_auth_rejected, refresh_credential,

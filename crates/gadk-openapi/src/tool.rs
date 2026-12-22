@@ -21,12 +21,13 @@ use std::time::Duration;
 use gadk_agent::tool::{ConfirmationProvider, RunnableTool, Tool};
 use gadk_agent::{Context, ToolError};
 use gadk_auth::{
-    AuthContext, ConsentRequiredError, ConsentStep, CredentialProvider, find_consent,
-    find_consent_in,
+    AuthContext, ConsentRequiredError, ConsentStep, CredentialProvider, SentCredentials,
+    find_consent, find_consent_in, redact_request_error,
 };
 use gadk_genai::FunctionDeclaration;
 use serde_json::{Map, Value};
 
+use crate::call;
 use crate::config::RequireConfirmation;
 use crate::error::Error;
 use crate::operation::{Operation, is_json};
@@ -86,7 +87,7 @@ impl RestApiTool {
 
     /// Whether a call with `args` needs confirmation, before any confirmation is given.
     fn confirmation_required(&self, args: &Value) -> bool {
-        crate::call::confirmation_required(
+        call::confirmation_required(
             self.shared.confirmation_provider.as_ref(),
             self.shared.require_confirmation,
             &self.name,
@@ -96,7 +97,16 @@ impl RestApiTool {
     }
 
     /// Sends the request and shapes the response into `{status, body[, truncated]}`.
+    ///
+    /// The server can repeat the credentials of the request, so all of them (the provider's, the
+    /// refreshed one included, the query key and the configured headers') are taken out of the
+    /// result and of an error.
     async fn exchange(&self, ctx: &Context, parts: Parts) -> Result<Map<String, Value>, Error> {
+        let sent = SentCredentials::new();
+        if let Some((_, key)) = &self.shared.query_api_key {
+            sent.record_secret(key);
+        }
+        call::record_headers(&sent, &self.shared.headers);
         let client = match &self.shared.auth {
             Some(provider) => gadk_auth::client(
                 self.shared.client.clone(),
@@ -105,7 +115,9 @@ impl RestApiTool {
             ),
             None => reqwest_middleware::ClientBuilder::new(self.shared.client.clone()).build(),
         };
-        let mut request = client.request(self.operation.method.clone(), parts.url);
+        let mut request = client
+            .request(self.operation.method.clone(), parts.url)
+            .with_extension(sent.clone());
         for (name, value) in parts.headers.iter().chain(&self.shared.headers) {
             request = request.header(name.as_str(), value.as_str());
         }
@@ -115,18 +127,20 @@ impl RestApiTool {
         let mut response = request
             .send()
             .await
-            .map_err(|err| self.request_error(Box::new(err)))?;
+            .map_err(|err| self.request_error(Box::new(call::redact_error(&sent, err))))?;
         let status = response.status().as_u16();
         let json = response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .is_some_and(is_json);
-        let (bytes, truncated) =
-            crate::call::read_capped(&mut response, self.shared.max_response_bytes)
-                .await
-                .map_err(|err| self.request_error(Box::new(err)))?;
-        Ok(crate::call::status_body(status, &bytes, truncated, json))
+        let (bytes, truncated) = call::read_capped(&mut response, self.shared.max_response_bytes)
+            .await
+            .map_err(|err| {
+                self.request_error(Box::new(redact_request_error(&sent.redactor(), err)))
+            })?;
+        let bytes = call::redact_body(&sent.redactor(), &bytes, truncated);
+        Ok(call::status_body(status, &bytes, truncated, json))
     }
 
     /// Sends `parts`. On a consent error from the credential provider it asks

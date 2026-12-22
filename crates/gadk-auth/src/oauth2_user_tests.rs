@@ -782,3 +782,31 @@ fn pending_requests_at_the_limits() {
     assert!(!early.expired(Timestamp::MIN + ten_minutes - SignedDuration::from_nanos(1)));
     assert!(early.expired(Timestamp::MIN + ten_minutes));
 }
+
+#[tokio::test]
+async fn an_error_does_not_quote_what_the_form_holds() {
+    let long = "x".repeat(ERROR_EXCERPT_BYTES - 10);
+    for body in [
+        "bad rt-secret-refresh/1".to_owned(),
+        "bad rt-secret-refresh%2F1".to_owned(),
+        format!("{long}rt-secret-refresh/1"),
+    ] {
+        let srv = token_server(Reply::status(500, body.clone())).await;
+        let f = fixture(srv.url());
+        seed(
+            &f,
+            "alice",
+            UserToken::new(
+                "at-1",
+                "rt-secret-refresh/1",
+                t0() + SignedDuration::from_secs(30),
+                "",
+            ),
+        )
+        .await;
+        let err = f.provider.credential(&alice()).await.unwrap_err();
+        let text = err.to_string();
+        assert!(!text.contains("rt-secret"), "{text}");
+        assert!(text.ends_with("<redacted>"), "{text}");
+    }
+}

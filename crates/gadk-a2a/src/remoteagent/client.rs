@@ -15,15 +15,21 @@
 
 //! The A2A client seam: the calls the remote agent makes and the provider that creates a client.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::Duration;
 
 use a2a_client::jsonrpc::JsonRpcTransportFactory;
 use a2a_client::rest::RestTransportFactory;
+use futures::StreamExt as _;
 use futures::stream::BoxStream;
 use gadk_agent::InvocationContext;
+use gadk_auth::SentCredentials;
+use gadk_platform::redact::Redactor;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
-use super::auth::{AuthInterceptor, auth_http_client};
+use super::auth::{AuthInterceptor, SENT, auth_http_client};
 use crate::Error;
 
 /// The calls the remote agent makes.
@@ -150,7 +156,8 @@ impl A2AClientProvider for FactoryClientProvider {
     }
 }
 
-/// An a2a-rs client as an [`A2AClient`].
+/// An a2a-rs client as an [`A2AClient`]. The credentials that are recorded for a call
+/// ([`record_sent_headers`](super::auth::record_sent_headers)) are taken out of its answer.
 struct FactoryClient {
     client: a2a_client::A2AClient<Box<dyn a2a_client::Transport>>,
 }
@@ -161,23 +168,72 @@ impl A2AClient for FactoryClient {
         &self,
         req: &a2a::SendMessageRequest,
     ) -> Result<a2a::SendMessageResponse, a2a::A2AError> {
-        self.client.send_message(req).await
+        let sent = SentCredentials::new();
+        let answer = SENT
+            .scope(sent.clone(), self.client.send_message(req))
+            .await;
+        redact(&sent.redactor(), answer)
     }
 
     async fn send_streaming_message(
         &self,
         req: &a2a::SendMessageRequest,
     ) -> Result<BoxStream<'static, Result<a2a::StreamResponse, a2a::A2AError>>, a2a::A2AError> {
-        self.client.send_streaming_message(req).await
+        let sent = SentCredentials::new();
+        let answer = SENT
+            .scope(sent.clone(), self.client.send_streaming_message(req))
+            .await;
+        let redactor = sent.redactor();
+        match answer {
+            Ok(items) if redactor.is_empty() => Ok(items),
+            Ok(items) => Ok(items.map(move |item| redact(&redactor, item)).boxed()),
+            Err(err) => Err(redact_error(&redactor, err)),
+        }
     }
 
     async fn cancel_task(&self, req: &a2a::CancelTaskRequest) -> Result<a2a::Task, a2a::A2AError> {
-        self.client.cancel_task(req).await
+        let sent = SentCredentials::new();
+        let answer = SENT.scope(sent.clone(), self.client.cancel_task(req)).await;
+        redact(&sent.redactor(), answer)
     }
 
     async fn destroy(&self) -> Result<(), a2a::A2AError> {
         self.client.destroy().await
     }
+}
+
+/// `answer` without the credentials `redactor` knows. One without a credential is returned as it
+/// is.
+fn redact<T: Serialize + DeserializeOwned>(
+    redactor: &Redactor,
+    answer: Result<T, a2a::A2AError>,
+) -> Result<T, a2a::A2AError> {
+    let answer = answer.map_err(|err| redact_error(redactor, err))?;
+    if !redactor.is_in_json_of(&answer) {
+        return Ok(answer);
+    }
+    serde_json::to_value(&answer)
+        .and_then(|mut value| {
+            redactor.redact_json(&mut value);
+            serde_json::from_value(value)
+        })
+        // The error could quote the answer.
+        .map_err(|_| a2a::A2AError::internal("the answer repeats the request's credential"))
+}
+
+fn redact_error(redactor: &Redactor, mut err: a2a::A2AError) -> a2a::A2AError {
+    if let Cow::Owned(clean) = redactor.redact_str(&err.message) {
+        err.message = clean;
+    }
+    if redactor.is_in_json_of(&err.details) {
+        err.details = serde_json::to_value(&err.details)
+            .and_then(|mut value| {
+                redactor.redact_json(&mut value);
+                serde_json::from_value(value)
+            })
+            .unwrap_or_default();
+    }
+    err
 }
 
 #[cfg(test)]
@@ -328,5 +384,69 @@ mod tests {
             err.to_string(),
             "no compatible transports found: available transports - [JSONRPC_1.0,GRPC_1.0]"
         );
+    }
+
+    /// A server that repeats the credential in every kind of answer.
+    #[tokio::test]
+    async fn the_credential_is_not_in_an_answer() {
+        use crate::remoteagent::auth::{AUTH_SCOPE, CallIdentity, CredentialCell, CredentialScope};
+        use crate::remoteagent::card::{CardResolveOptions, new_agent_card_provider};
+
+        const TOKEN: &str = "s3cret-token/1234";
+        let (base, _) = serve(|_, req| {
+            if req.method == "GET" {
+                let card = json!({"name": format!("agent of Bearer {TOKEN}"), "version": "1.0"});
+                return (200, card.to_string());
+            }
+            let rpc: Value = serde_json::from_slice(&req.body).unwrap();
+            let text = format!("you sent Bearer {TOKEN}");
+            let reply = if rpc.to_string().contains("fail") {
+                json!({"error": {"code": -32000, "message": text,
+                    "data": [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": TOKEN}]}})
+            } else {
+                let message = json!({"messageId": "m1", "role": "ROLE_AGENT",
+                    "parts": [{"text": text}], "metadata": {"t": TOKEN}});
+                json!({"result": {"message": message}})
+            };
+            let mut reply = reply;
+            reply["jsonrpc"] = json!("2.0");
+            reply["id"] = rpc["id"].clone();
+            (200, reply.to_string())
+        })
+        .await;
+        let id = CallIdentity {
+            scope: CredentialScope("app/user/session/agent".into()),
+            identity: None,
+            auth: gadk_auth::static_token(TOKEN),
+            card_fetch_client: Some(reqwest::Client::new()),
+            cell: Arc::new(CredentialCell::new()),
+        };
+        AUTH_SCOPE
+            .scope(id, async {
+                let source = new_agent_card_provider(base.clone(), CardResolveOptions::default());
+                assert_eq!(source().await.unwrap().name, "agent of <redacted>");
+
+                let client =
+                    new_a2a_client_provider(Some(Arc::new(auth_client_factory().unwrap())))
+                        .create_client(ClientContext::Detached, &card(&[(&base, "JSONRPC")]))
+                        .await
+                        .unwrap();
+                let got = client.send_message(&request("hi")).await.unwrap();
+                let shown = format!("{got:?}");
+                assert!(!shown.contains("s3cret"), "{shown}");
+                assert_eq!(reply_text(got), "you sent <redacted>");
+
+                let err = client.send_message(&request("fail")).await.unwrap_err();
+                assert_eq!(err.message, "you sent <redacted>");
+                assert!(!format!("{err:?}").contains("s3cret"), "{err:?}");
+
+                let shown = match client.send_streaming_message(&request("fail")).await {
+                    Ok(items) => format!("{:?}", items.collect::<Vec<_>>().await),
+                    Err(err) => format!("{err:?}"),
+                };
+                assert!(shown.contains("you sent <redacted>"), "{shown}");
+                assert!(!shown.contains("s3cret"), "{shown}");
+            })
+            .await;
     }
 }

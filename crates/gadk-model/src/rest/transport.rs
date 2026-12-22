@@ -28,6 +28,7 @@ use tokio::time::Instant;
 
 use super::error::RestError;
 use super::policy::{RetryAfter, RetryPolicy, should_retry, should_retry_dropped_body};
+use super::redact::redact_error_body;
 use crate::error::ModelError;
 use crate::http::{BodyStream, HttpClient, collect_body};
 
@@ -197,6 +198,7 @@ impl RestTransport {
             Ok(h) => h,
             Err(e) => return Attempt::NoResponse(e),
         };
+        let request_headers = headers.clone();
         let mut req = http::Request::new(body.clone());
         *req.method_mut() = method.clone();
         *req.uri_mut() = uri.clone();
@@ -227,7 +229,9 @@ impl RestTransport {
                 };
                 return match rule(status, &bytes) {
                     Some(RetryAfter::Wait(delay)) => Attempt::Retry(delay, status),
-                    Some(RetryAfter::Stop) => Attempt::Read(parts, bytes),
+                    Some(RetryAfter::Stop) => {
+                        Attempt::Read(parts, redact_error_body(&request_headers, bytes))
+                    }
                     None => Attempt::Retry(self.backoff(retry_count), status),
                 };
             }
@@ -243,6 +247,9 @@ impl RestTransport {
         }
         let (parts, body) = res.into_parts();
         match collect_body(body).await {
+            Ok(bytes) if parts.status.as_u16() >= 400 => {
+                Attempt::Read(parts, redact_error_body(&request_headers, bytes))
+            }
             Ok(bytes) => Attempt::Read(parts, bytes),
             Err(e) => Attempt::DroppedBody(parts, e),
         }
@@ -287,6 +294,8 @@ impl RestTransport {
     /// - A body that fails to read is retried with that response's headers when
     ///   `policy.retry_dropped_body` and [`should_retry_dropped_body`](super::should_retry_dropped_body)
     ///   allow it and attempts remain; otherwise it is [`RestError::DroppedBody`].
+    /// - The credentials in `headers` are taken out of the body of a status ≥ 400
+    ///   ([`redact_error_body`]); other bodies are passed on as they are.
     /// - `timeout`: see [`CallTimeout`].
     /// - Every await is cancelled by dropping the future (no task is spawned).
     pub async fn send_method(
@@ -1377,6 +1386,32 @@ mod tests {
         };
         assert_eq!(parts.status, StatusCode::BAD_REQUEST);
         assert_eq!(body, BOOM.as_bytes());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_error_body_does_not_return_the_api_key() {
+        let echo = r#"{"error":{"message":"bad key sk-secret-key"}}"#;
+        let clean = r#"{"error":{"message":"bad key <redacted>"}}"#;
+        let mut headers = fixed_headers();
+        headers.insert("x-api-key", HeaderValue::from_static("sk-secret-key"));
+        // 400 ends the call; 503 is retried, and the last one is returned.
+        for (status, stream) in [(400, false), (400, true), (503, false), (503, true)] {
+            let t = anthropic(ScriptedClient::always(reply(status, echo)), 1);
+            let got = t
+                .send(
+                    &Uri::from_static(URI),
+                    Bytes::from_static(BODY),
+                    stream,
+                    &headers,
+                    CallTimeout::None,
+                )
+                .await
+                .unwrap();
+            let RestReply::Read(_, body) = got else {
+                panic!("want a read reply");
+            };
+            assert_eq!(body, clean.as_bytes(), "{status}, stream {stream}");
+        }
     }
 
     // ------------------------------------------------------------ cancellation by drop

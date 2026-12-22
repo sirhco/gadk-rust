@@ -24,7 +24,7 @@ pub(crate) mod history;
 pub(crate) mod run_processor;
 
 pub use agent::*;
-pub use auth::{CredentialScope, credential_scope, current_credential_scope};
+pub use auth::{CredentialScope, credential_scope, current_credential_scope, record_sent_headers};
 pub use card::*;
 pub use client::*;
 pub use config::*;

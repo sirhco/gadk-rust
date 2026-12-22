@@ -311,6 +311,10 @@ fn is_valid_challenge_key(key: &str) -> bool {
             .is_ok_and(|d| d.len() == 16)
 }
 
+/// The close reason of a live run that failed. The error is only logged: it can quote what a model
+/// or a remote server answered.
+const LIVE_RUN_FAILED: &str = "live run failed";
+
 /// `reason` cut to [`MAX_CLOSE_REASON`] bytes on a UTF-8 boundary.
 pub(crate) fn truncate_close_reason(reason: &str) -> &str {
     if reason.len() <= MAX_CLOSE_REASON {
@@ -608,7 +612,13 @@ async fn run_live(
         Ok(v) => v,
         Err(e) => {
             tracing::warn!(target: "adk", "live run failed for app {app_name}: {e}");
-            send_close(conn, &mut stream, CLOSE_INTERNAL_SERVER_ERR, &e.to_string()).await;
+            send_close(
+                conn,
+                &mut stream,
+                CLOSE_INTERNAL_SERVER_ERR,
+                LIVE_RUN_FAILED,
+            )
+            .await;
             return;
         }
     };
@@ -647,7 +657,7 @@ async fn run_live(
 }
 
 /// The event loop: each event as a JSON text frame, an iterator error as
-/// a 1011 close frame; the first failure ends it.
+/// a 1011 close frame with the reason [`LIVE_RUN_FAILED`]; the first failure ends it.
 async fn write_events(conn: &Conn, events: &mut EventStream, app_name: &str) {
     while let Some(item) = events.next().await {
         // A peer that accepts nothing for the keepalive timeout has stopped responding too,
@@ -657,9 +667,11 @@ async fn write_events(conn: &Conn, events: &mut EventStream, app_name: &str) {
             Ok(event) => event,
             Err(e) => {
                 tracing::warn!(target: "adk", "live run failed: {e}");
-                let reason = e.to_string();
                 let _ = conn
-                    .write(close_message(CLOSE_INTERNAL_SERVER_ERR, &reason), deadline)
+                    .write(
+                        close_message(CLOSE_INTERNAL_SERVER_ERR, LIVE_RUN_FAILED),
+                        deadline,
+                    )
                     .await;
                 break;
             }
@@ -876,5 +888,27 @@ mod tests {
             "websocket: close 1002 (protocol error): bad"
         );
         assert_eq!(close_error_text(4000, ""), "websocket: close 4000");
+    }
+
+    #[test]
+    fn test_truncate_close_reason() {
+        let long_err = "live session: reconnect budget exhausted: 5 consecutive attempts delivered no content: \
+                        failed to receive message: websocket: close 1006 (abnormal closure): unexpected EOF";
+        for (name, reason) in [
+            ("short reason is untouched", "agent not found".to_owned()),
+            ("exactly at the limit", "a".repeat(MAX_CLOSE_REASON)),
+            ("over the limit", long_err.to_owned()),
+            (
+                "multi-byte rune straddling the cut",
+                "\u{e9}".repeat(MAX_CLOSE_REASON),
+            ),
+        ] {
+            let got = truncate_close_reason(&reason);
+            assert!(got.len() <= MAX_CLOSE_REASON, "{name}: len = {}", got.len());
+            assert!(reason.starts_with(got), "{name}: {got:?} is not a prefix");
+            if reason.len() <= MAX_CLOSE_REASON {
+                assert_eq!(got, reason, "{name}: a reason that fits was altered");
+            }
+        }
     }
 }

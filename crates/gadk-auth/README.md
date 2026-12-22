@@ -44,6 +44,10 @@ tool, `AuthContext::from(&ctx)` takes the identity from the tool's context.
 For callers that build requests themselves, `apply_credential`, `refresh_credential` and
 `is_auth_rejected` are the same steps the transport runs.
 
+A server can repeat the credential it was sent. The transport does not change the response: put a
+`SentCredentials` on the request (`with_extension`), and pass what you return through its
+`redactor()`.
+
 ## Per-user OAuth consent
 
 `OAuth2UserProvider` calls an API as the end user, with the OAuth 2.0 authorization-code flow

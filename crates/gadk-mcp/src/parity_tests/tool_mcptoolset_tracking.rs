@@ -223,6 +223,7 @@ fn test_tracking_transport_merges_caller_headers() {
             inner: reqwest::Client::new(),
             headers: tt.header,
             auth: None,
+            sent: Default::default(),
         };
         let sent = client.tracked_headers(Default::default());
         assert_eq!(

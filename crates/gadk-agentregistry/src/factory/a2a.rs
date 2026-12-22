@@ -28,6 +28,7 @@ use gadk_a2a::a2a_client::jsonrpc::JsonRpcTransportFactory;
 use gadk_a2a::a2a_client::rest::RestTransportFactory;
 use gadk_a2a::remoteagent::{A2AClient, A2AClientProvider, A2AConfig, ClientContext};
 use gadk_agent::Agent as GadkAgent;
+use http::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Map, Value};
 
 use super::{Egress, EgressClient, EgressConfig, add_headers, client_with_headers};
@@ -376,6 +377,13 @@ impl a2a_client::middleware::CallInterceptor for HeaderInterceptor {
         params: &mut a2a_client::ServiceParams,
     ) -> Result<(), a2a::A2AError> {
         for (name, value) in &self.headers {
+            if let (Ok(name), Ok(value)) = (
+                HeaderName::from_bytes(name.as_bytes()),
+                HeaderValue::from_str(value),
+            ) {
+                let sent = HeaderMap::from_iter([(name, value)]);
+                gadk_a2a::remoteagent::record_sent_headers(&sent);
+            }
             // One value, replacing any spelling of the same header name.
             params.retain(|k, _| !k.eq_ignore_ascii_case(name));
             params.insert(name.clone(), vec![value.clone()]);

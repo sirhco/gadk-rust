@@ -23,6 +23,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use gadk_agent::Identity;
+use gadk_platform::redact::Redactor;
 use gadk_platform::time_unix;
 use gadk_session::toolauth::{OAuthFlow, OAuthFlows, Scheme, SchemeType};
 use jiff::Timestamp;
@@ -594,12 +595,24 @@ impl OAuth2UserProvider {
             .await
             .map_err(|err| TokenFailure::other(err.to_string()))?;
         let status = response.status();
+        // The endpoint can repeat what the form holds.
+        let mut redactor = Redactor::new();
+        for (name, value) in form {
+            if matches!(
+                *name,
+                "client_secret" | "refresh_token" | "code" | "code_verifier"
+            ) {
+                redactor.add_secret(value);
+            }
+        }
         let bytes = response
             .bytes()
             .await
             .map_err(|err| TokenFailure::other(err.to_string()))?;
         if !status.is_success() {
+            // The excerpt may end inside a secret.
             let excerpt = excerpt(&bytes);
+            let excerpt = redactor.redact_cut_str(&excerpt);
             let message = if excerpt.is_empty() {
                 format!("HTTP status {status}")
             } else {
@@ -611,6 +624,8 @@ impl OAuth2UserProvider {
             });
         }
         let parsed: TokenResponse = serde_json::from_slice(&bytes).map_err(|err| {
+            let err = err.to_string();
+            let err = redactor.redact_str(&err);
             TokenFailure::other(format!("the token response does not decode: {err}"))
         })?;
         if parsed.access_token.is_empty() {

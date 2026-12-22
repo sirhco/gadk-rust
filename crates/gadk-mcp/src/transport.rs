@@ -18,7 +18,7 @@
 
 use std::sync::Arc;
 
-use gadk_auth::{AuthContext, CredentialProvider};
+use gadk_auth::{AuthContext, CredentialProvider, SentCredentials};
 use rmcp::RoleClient;
 use rmcp::model::ClientConfig;
 use rmcp::service::RunningService;
@@ -137,6 +137,7 @@ impl HttpFactory {
                 inner: target.client.clone(),
                 headers: target.headers.clone(),
                 auth,
+                sent: SentCredentials::new(),
             },
         }
     }

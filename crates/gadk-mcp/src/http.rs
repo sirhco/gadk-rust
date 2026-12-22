@@ -16,20 +16,26 @@
 //! The HTTP client of MCP streamable-HTTP sessions: the ADK tracking headers on every request and,
 //! with auth, the credential's headers with one refresh on an auth rejection.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 
+use futures::StreamExt as _;
 use gadk_auth::{
-    AuthContext, CredentialProvider, apply_credential, find_consent, is_auth_rejected,
+    AuthContext, CredentialProvider, SentCredentials, apply_credential, find_consent,
+    is_auth_rejected, redact_request_error,
 };
+use gadk_platform::redact::Redactor;
 use http::header::{HeaderMap, USER_AGENT};
 use http::{HeaderName, HeaderValue};
-use rmcp::model::ClientJsonRpcMessage;
+use rmcp::model::{ClientJsonRpcMessage, ErrorData, ServerJsonRpcMessage};
 use rmcp::transport::common::client_side_sse::BoxedSseResponse;
 use rmcp::transport::streamable_http_client::{
-    StreamableHttpClient, StreamableHttpError, StreamableHttpPostResponse,
+    AuthRequiredError, InsufficientScopeError, StreamableHttpClient, StreamableHttpError,
+    StreamableHttpPostResponse,
 };
+use serde_json::Value;
 
 /// The header that carries the ADK tracking tokens next to `user-agent`.
 const X_GOOG_API_CLIENT: HeaderName = HeaderName::from_static("x-goog-api-client");
@@ -49,6 +55,10 @@ pub(crate) struct AdkHttpClient {
     pub(crate) headers: http::HeaderMap,
     /// The provider and the identity of the session's creator.
     pub(crate) auth: Option<(Arc<dyn CredentialProvider>, AuthContext)>,
+    /// The credentials this client sent, which are taken out of everything it returns. Shared by
+    /// all requests of the session: a stream that is open can repeat the credential of a later
+    /// request.
+    pub(crate) sent: SentCredentials,
 }
 
 impl AdkHttpClient {
@@ -95,7 +105,28 @@ impl AdkHttpClient {
     /// returned as an apply error. Refresh and
     /// apply run as separate steps, so a provider's refresh error that is itself an
     /// `Error::ApplyCredential` still degrades. Credential errors are [`credential_error`]s.
+    ///
+    /// The credentials the client sent are taken out of the answer ([`Answer`]). The rejection is
+    /// recognized before that.
     async fn send<T, F, Fut>(
+        &self,
+        custom_headers: HashMap<HeaderName, HeaderValue>,
+        call: F,
+    ) -> Result<T, HttpError>
+    where
+        F: Fn(HashMap<HeaderName, HeaderValue>) -> Fut + Send + Sync,
+        Fut: Future<Output = Result<T, HttpError>> + Send,
+        T: Answer + Send,
+    {
+        let answered = self.exchange(custom_headers, call).await;
+        match answered {
+            Ok(answer) => answer.redacted(&self.sent),
+            Err(err) => Err(redact_error(&self.sent.redactor(), err)),
+        }
+    }
+
+    /// [`send`](Self::send) without the last step.
+    async fn exchange<T, F, Fut>(
         &self,
         custom_headers: HashMap<HeaderName, HeaderValue>,
         call: F,
@@ -106,6 +137,7 @@ impl AdkHttpClient {
         T: Send,
     {
         let request = self.request_headers(custom_headers);
+        self.sent.record_headers(&self.headers);
         let Some((provider, cx)) = &self.auth else {
             return call(tracked(&request)).await;
         };
@@ -113,6 +145,7 @@ impl AdkHttpClient {
         let cred = apply_credential(provider.as_ref(), cx, &mut first)
             .await
             .map_err(credential_error)?;
+        self.sent.record_applied(&request, &first);
         let rejection = match call(tracked(&first)).await {
             Err(err) if is_rejection(&err) => err,
             other => return other,
@@ -128,11 +161,12 @@ impl AdkHttpClient {
             Err(_) => return Err(rejection),
         };
         // Applying the fresh credential: its apply error is returned.
-        let mut replay = request;
+        let mut replay = request.clone();
         fresh
             .apply(&mut replay)
             .await
             .map_err(|e| credential_error(gadk_auth::Error::ApplyCredential(Box::new(e))))?;
+        self.sent.record_applied(&request, &replay);
         call(tracked(&replay)).await
     }
 }
@@ -276,6 +310,161 @@ pub(crate) fn is_rejection(err: &HttpError) -> bool {
     }
 }
 
+/// What a request of [`AdkHttpClient`] returns.
+trait Answer: Sized {
+    /// The answer without the credentials `sent` holds. One without a credential is returned as
+    /// it is.
+    fn redacted(self, sent: &SentCredentials) -> Result<Self, HttpError>;
+}
+
+impl Answer for () {
+    fn redacted(self, _sent: &SentCredentials) -> Result<Self, HttpError> {
+        Ok(self)
+    }
+}
+
+impl Answer for StreamableHttpPostResponse {
+    // The session ID is left alone: the protocol needs it as it is, and it is not returned.
+    fn redacted(self, sent: &SentCredentials) -> Result<Self, HttpError> {
+        Ok(match self {
+            Self::Json(message, session) => {
+                Self::Json(redact_message(&sent.redactor(), message)?, session)
+            }
+            Self::Sse(events, session) => Self::Sse(events.redacted(sent)?, session),
+            other => other,
+        })
+    }
+}
+
+impl Answer for BoxedSseResponse {
+    /// Each event is whole here, however the network split it. Its ID is left alone: it only goes
+    /// back to the server.
+    fn redacted(self, sent: &SentCredentials) -> Result<Self, HttpError> {
+        let sent = sent.clone();
+        Ok(self
+            .map(move |event| {
+                let redactor = sent.redactor();
+                event.map(|mut event| {
+                    if let Some(data) = &mut event.data
+                        && let Cow::Owned(clean) = redact_event(&redactor, data)
+                    {
+                        *data = clean;
+                    }
+                    if let Some(name) = &mut event.event
+                        && let Cow::Owned(clean) = redactor.redact_str(name)
+                    {
+                        *name = clean;
+                    }
+                    event
+                })
+            })
+            .boxed())
+    }
+}
+
+/// How rmcp's own JSON-RPC error for a rejected `server/discover` starts; the first bytes of the
+/// HTTP body follow.
+const CUT_BODY: &str = "server/discover rejected with HTTP ";
+
+/// `value`, a JSON-RPC message, without credentials. Its `id` is left alone: it is the number
+/// rmcp gave the request, and without it the answer is lost.
+fn redact_rpc(redactor: &Redactor, value: &mut Value) {
+    let id = value.get("id").cloned();
+    redactor.redact_json(value);
+    if let (Some(id), Some(message)) = (id, value.as_object_mut()) {
+        message.insert("id".to_owned(), id);
+    }
+}
+
+fn redact_message(
+    redactor: &Redactor,
+    mut message: ServerJsonRpcMessage,
+) -> Result<ServerJsonRpcMessage, HttpError> {
+    // rmcp makes this message from a body it cut.
+    if let ServerJsonRpcMessage::Error(e) = &mut message
+        && e.error.message.starts_with(CUT_BODY)
+        && let Cow::Owned(clean) = redactor.redact_cut_str(&e.error.message)
+    {
+        e.error.message = clean.into();
+    }
+    if !redactor.is_in_json_of(&message) {
+        return Ok(message);
+    }
+    serde_json::to_value(&message)
+        .and_then(|mut value| {
+            redact_rpc(redactor, &mut value);
+            serde_json::from_value(value)
+        })
+        // The error could quote the message.
+        .map_err(|_| {
+            StreamableHttpError::UnexpectedServerResponse(
+                "the answer repeats the request's credential".into(),
+            )
+        })
+}
+
+fn redact_event<'a>(redactor: &Redactor, data: &'a str) -> Cow<'a, str> {
+    if !redactor.is_in(data.as_bytes()) {
+        return Cow::Borrowed(data);
+    }
+    match serde_json::from_str::<Value>(data) {
+        Ok(mut value) => {
+            redact_rpc(redactor, &mut value);
+            Cow::Owned(value.to_string())
+        }
+        Err(_) => redactor.redact_str(data),
+    }
+}
+
+/// `err` without the credentials `redactor` knows, wherever it holds what the server sent. rmcp
+/// cuts the body it quotes, so the end of that text may be a part of a credential.
+fn redact_error(redactor: &Redactor, err: HttpError) -> HttpError {
+    let clean = |text: String| match redactor.redact_str(&text) {
+        Cow::Borrowed(_) => text,
+        Cow::Owned(clean) => clean,
+    };
+    match err {
+        StreamableHttpError::UnexpectedServerResponse(text) => {
+            let clean = match redactor.redact_cut_str(&text) {
+                Cow::Borrowed(_) => None,
+                Cow::Owned(clean) => Some(clean),
+            };
+            StreamableHttpError::UnexpectedServerResponse(clean.map_or(text, Cow::Owned))
+        }
+        StreamableHttpError::UnexpectedContentType(kind) => {
+            StreamableHttpError::UnexpectedContentType(kind.map(clean))
+        }
+        StreamableHttpError::AuthRequired(e) => StreamableHttpError::AuthRequired(
+            AuthRequiredError::new(clean(e.www_authenticate_header)),
+        ),
+        StreamableHttpError::InsufficientScope(e) => {
+            StreamableHttpError::InsufficientScope(InsufficientScopeError::new(
+                clean(e.www_authenticate_header),
+                e.required_scope.map(clean),
+            ))
+        }
+        StreamableHttpError::HttpStatus(mut e) => {
+            e.retry_after = e.retry_after.map(clean);
+            StreamableHttpError::HttpStatus(e)
+        }
+        StreamableHttpError::Client(e) => {
+            StreamableHttpError::Client(redact_request_error(redactor, e))
+        }
+        StreamableHttpError::ReinitializationFailed(e) => {
+            let data = e.data.map(|mut data| {
+                redactor.redact_json(&mut data);
+                data
+            });
+            StreamableHttpError::ReinitializationFailed(ErrorData::new(
+                e.code,
+                clean(e.message.into_owned()),
+                data,
+            ))
+        }
+        other => other,
+    }
+}
+
 /// A credential error as the transport reports it: `StreamableHttpError::Io` whose message is
 /// gadk-auth's text (`auth: resolve credential: …`, `auth: apply credential: …`). Consent stays
 /// findable along the `source()` chain.
@@ -332,3 +521,7 @@ fn joined<'a>(values: impl Iterator<Item = &'a HeaderValue>) -> Option<HeaderVal
 #[cfg(test)]
 #[path = "http_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "http_redact_tests.rs"]
+mod redact_tests;

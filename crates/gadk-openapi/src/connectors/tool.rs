@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use gadk_agent::tool::{ConfirmationProvider, RunnableTool, Tool};
 use gadk_agent::{Context, ToolError};
-use gadk_auth::{AuthContext, CredentialProvider};
+use gadk_auth::{AuthContext, CredentialProvider, SentCredentials, redact_request_error};
 use gadk_genai::FunctionDeclaration;
 use serde_json::{Map, Value, json};
 
@@ -254,6 +254,9 @@ impl ConnectorTool {
     /// POSTs `body` to the execute URL and shapes the response.
     async fn send(&self, ctx: &Context, body: &Value) -> Result<Map<String, Value>, Error> {
         let shared = &self.shared;
+        // Taken out of the result and of an error: the server can repeat them.
+        let sent = SentCredentials::new();
+        call::record_headers(&sent, &shared.headers);
         let client = gadk_auth::client(
             shared.client.clone(),
             shared.credentials.clone(),
@@ -261,6 +264,7 @@ impl ConnectorTool {
         );
         let mut request = client
             .post(&shared.execute_url)
+            .with_extension(sent.clone())
             .header("x-goog-user-project", shared.project.as_str());
         for (name, value) in &shared.headers {
             request = request.header(name.as_str(), value.as_str());
@@ -269,7 +273,7 @@ impl ConnectorTool {
             .json(body)
             .send()
             .await
-            .map_err(|err| self.request_error(Box::new(err)))?;
+            .map_err(|err| self.request_error(Box::new(call::redact_error(&sent, err))))?;
         let status = response.status().as_u16();
         let json = response
             .headers()
@@ -278,7 +282,10 @@ impl ConnectorTool {
             .is_some_and(is_json);
         let (bytes, truncated) = call::read_capped(&mut response, shared.max_response_bytes)
             .await
-            .map_err(|err| self.request_error(Box::new(err)))?;
+            .map_err(|err| {
+                self.request_error(Box::new(redact_request_error(&sent.redactor(), err)))
+            })?;
+        let bytes = call::redact_body(&sent.redactor(), &bytes, truncated);
         Ok(shape_result(
             status,
             &bytes,

@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use gadk_model::rest::redact_error_body;
 use gadk_model::{HttpClient, ModelError, ReqwestClient, collect_body, transport_error_detail};
 use http::{HeaderValue, Method, header};
 use serde_json::{Map, Value, json};
@@ -425,11 +426,12 @@ impl BigQueryClient {
             .uri(url)
             .body(bytes)
             .map_err(|e| BigQueryError::Http(format!("request {url}: {e}")))?;
-        *req.headers_mut() = headers;
+        *req.headers_mut() = headers.clone();
         let resp = self.http.send(req).await.map_err(transport)?;
         let status = resp.status();
         let body = collect_body(resp.into_body()).await.map_err(transport)?;
         if !status.is_success() {
+            let body = redact_error_body(&headers, body);
             return Err(api_error(status.as_u16(), &body));
         }
         if body.is_empty() {

@@ -44,6 +44,11 @@
 //! consent through `adk_request_credential`. A call whose credential needs consent again returns
 //! `authorization_required` naming that tool.
 //!
+//! A server can repeat the credential it was sent. Everything a streamable HTTP session returns
+//! (results, errors, notifications) has it replaced by `<redacted>`; see
+//! [`gadk_platform::redact`] for the forms that are found and the rule on credentials shorter
+//! than 8 bytes. rmcp's own log lines are written before that.
+//!
 //! Close a toolset with [`McpToolset::close`] when it is no longer used; dropping it cancels its
 //! sessions without waiting.
 

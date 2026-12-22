@@ -574,7 +574,8 @@ pub(crate) fn build_api_error(
 }
 
 /// Sanitizes an error message: `""` for a blank message; `api request rejected` when the
-/// message holds a URL, a `gs://` URI, an `sk-ant-` key or a bearer token; otherwise the
+/// message holds a URL, a `gs://` URI, an `sk-ant-` key, a bearer token or the mark of a removed
+/// credential; otherwise the
 /// trimmed message cut to at most 256 bytes on a character boundary.
 pub(crate) fn sanitize_error_message(msg: &str) -> String {
     let msg = msg.trim();
@@ -582,9 +583,17 @@ pub(crate) fn sanitize_error_message(msg: &str) -> String {
         return String::new();
     }
     let lower = gadk_platform::go_to_lower(msg);
-    if ["http://", "https://", "gs://", "sk-ant-", "bearer "]
-        .iter()
-        .any(|needle| lower.contains(needle))
+    if [
+        "http://",
+        "https://",
+        "gs://",
+        "sk-ant-",
+        "bearer ",
+        // The transport put it where the key was.
+        gadk_platform::redact::REDACTED,
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
     {
         return "api request rejected".to_string();
     }

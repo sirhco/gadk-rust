@@ -30,7 +30,9 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use futures::FutureExt as _;
-use gadk_auth::{AuthContext, Credential, CredentialProvider, SharedError, TokenSource};
+use gadk_auth::{
+    AuthContext, Credential, CredentialProvider, SentCredentials, SharedError, TokenSource,
+};
 use gadk_platform::{go_query_escape, go_quote, go_url};
 use http::HeaderMap;
 use http::header::{AUTHORIZATION, HeaderValue};
@@ -110,6 +112,20 @@ pub(crate) fn current_card_fetch_client() -> Option<reqwest::Client> {
         .flatten()
 }
 
+tokio::task_local! {
+    /// The credentials sent with the current call of a client of
+    /// [`new_a2a_client_provider`](super::client::new_a2a_client_provider).
+    pub(crate) static SENT: SentCredentials;
+}
+
+/// Records that `headers`, which carry a credential, are sent with the current A2A call. The
+/// client of [`new_a2a_client_provider`](super::client::new_a2a_client_provider) then takes them
+/// out of the answer, which can repeat them. For a `CallInterceptor` that adds a credential, called
+/// in its `before`; outside of a call of such a client it does nothing.
+pub fn record_sent_headers(headers: &HeaderMap) {
+    let _ = SENT.try_with(|sent| sent.record_applied(&HeaderMap::new(), headers));
+}
+
 /// Applies the scope's credential to every A2A call: `before` resolves
 /// the credential of the current [`AUTH_SCOPE`] and writes its headers into the call's
 /// `ServiceParams`, which the a2a-rs transports send as HTTP headers. Outside a scope it does
@@ -125,6 +141,7 @@ impl a2a_client::middleware::CallInterceptor for AuthInterceptor {
     ) -> Result<(), a2a::A2AError> {
         let mut headers = HeaderMap::new();
         apply_credential(&mut headers).await?;
+        record_sent_headers(&headers);
         write_service_params(params, &headers)?;
         Ok(())
     }

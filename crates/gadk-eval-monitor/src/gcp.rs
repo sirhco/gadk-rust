@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use gadk_model::gcp_auth::{AdcError, adc_credentials, credential_headers};
+use gadk_model::rest::redact_error_body;
 use gadk_model::{HttpClient, ReqwestClient, collect_body};
 use gadk_platform::env::{EnvProvider, ProcessEnv};
 use google_cloud_auth::credentials::Credentials;
@@ -165,15 +166,19 @@ impl GcpHttp {
             headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
             *req.body_mut() = bytes;
         }
+        let sent = req.headers().clone();
         let resp = self
             .http
             .send(req)
             .await
             .map_err(|e| format!("{url}: {e}"))?;
         let status = resp.status().as_u16();
-        let body = collect_body(resp.into_body())
+        let mut body = collect_body(resp.into_body())
             .await
             .map_err(|e| format!("{url}: {e}"))?;
+        if status >= 400 {
+            body = redact_error_body(&sent, body);
+        }
         Ok(Reply { status, body })
     }
 

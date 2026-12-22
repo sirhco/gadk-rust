@@ -26,6 +26,11 @@ the public API.
   `lifecycle::Readiness` serves a readiness route.
 - `gadk-server`: `Authorizer::can_write_app_state` decides whether a caller may send `app:` state for
   an app. The default allows it, so existing implementations compile and behave as before.
+- `gadk-platform`: `redact::Redactor` takes a request's credentials out of a text, body or JSON
+  value. `gadk-auth`: `SentCredentials` records what was applied to a request, as an extension that
+  `Transport` fills, and `redact_request_error` cleans a `reqwest::Error`. `gadk-model`:
+  `rest::redact_error_body`. `gadk-a2a`: `remoteagent::record_sent_headers`, for a call interceptor
+  that adds a credential.
 - `gadk-eval`: `Evaluator::plugin_config` applies plugins to every run.
 - `gadk-openai` and `gadk-anthropic`: `should_fail_over`, a failover check for
   `FallbackLlm::with_should_fail_over`. The default check does not know the errors of these crates,
@@ -46,6 +51,24 @@ the public API.
     was edited, gets a 403 if that state has `app:` keys.
   - If your own `Authorizer` wraps `strict()`, pass `can_write_app_state` on to it; otherwise app
     state stays open.
+- A credential that gadk adds to a request is taken out of the answer. Before, a remote server that
+  repeated its `Authorization` header or API key put it into tool results, errors, traces, session
+  events and the model's next prompt. It is replaced by `<redacted>`, also when it is
+  percent-encoded, escaped or in base64, and when a shortened body ends inside it. An answer without
+  the credential is unchanged. This covers:
+  - `gadk-mcp`: every result, error and event of a streamable HTTP server, including the credential
+    from before or after a refresh.
+  - `gadk-openapi`: results and errors of API and connector tools, with a credential from the
+    provider, the query key or a configured header, and the documents the loaders fetch.
+  - `gadk-a2a` with `A2AConfig::auth`, and remote agents from `gadk-agentregistry`: agent cards,
+    messages, tasks, events and errors.
+  - Error answers to model providers, Google Cloud clients, the OTLP exporters and the OAuth 2.0
+    token endpoint. Successful answers of these are passed on as they are.
+  - A credential shorter than 8 bytes could be an ordinary word, so it is only replaced behind its
+    scheme, as in `Bearer test`. Use longer ones.
+- `gadk-server`: when a live run fails, the WebSocket close reason is `live run failed`. Before, it
+  was the error's text, which can quote a model's or remote server's answer. The error is logged, as
+  before. ADK-Go still sends the text.
 
 ### Changed
 

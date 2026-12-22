@@ -33,6 +33,10 @@
 //! through `adk_request_credential`; after the user's answer it completes the consent and
 //! repeats its request once.
 //!
+//! A server can repeat the credential it was sent, so results and errors have it replaced by
+//! `<redacted>`; see [`Redactor`](gadk_auth::sent::Redactor) for the forms that are found and the rule on
+//! credentials shorter than 8 bytes.
+//!
 //! [`ConnectorToolset`] turns a Google Integration Connectors connection's entity operations and
 //! actions into tools ([`ConnectorConfig`]); every call goes through the project's
 //! `ExecuteConnection` Application Integration integration.

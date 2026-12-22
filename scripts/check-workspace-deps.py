@@ -21,6 +21,8 @@
   (never `gadk-engine` or `gadk-tools`), and only the façade (and, from 5c, `gadk-agentregistry`;
   from 6c-2, `gadk-configurable`) depends on it; `gadk-gemini`
   depends on `gadk-platform` for the shared tracking header.
+- redact: `gadk-model` depends on exactly `gadk-genai` and `gadk-platform` (whose `redact` takes the
+  credentials of a request out of an error body).
 - 3a: `gadk-anthropic` depends on exactly `gadk-genai`, `gadk-model` and `gadk-platform` (the
   shared SSE parser lives in `gadk-model`, the injectable environment in `gadk-platform`), and
   only the façade depends on it (feature `anthropic`).
@@ -151,7 +153,7 @@ import pathlib, sys, tomllib
 ALLOWED = {
     "gadk-genai": {"gadk-platform"},  # 6: Go durations (gadk_platform::go_parse_duration)
     "gadk-platform": set(),
-    "gadk-model": {"gadk-genai"},
+    "gadk-model": {"gadk-genai", "gadk-platform"},  # gadk_platform::redact (rest::redact_error_body)
     "gadk-gemini": {"gadk-genai", "gadk-model", "gadk-platform"},
     "gadk-session": {"gadk-genai", "gadk-model", "gadk-platform"},
     "gadk-httprr": {"gadk-model"},

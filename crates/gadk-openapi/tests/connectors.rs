@@ -732,3 +732,41 @@ async fn a_cancelled_invocation_stops_a_connector_call() {
         "{source}"
     );
 }
+
+#[tokio::test]
+async fn the_credential_is_not_in_a_result_or_a_fetch_error() {
+    const TOKEN: &str = "s3cret-token/1234";
+    let echo = |status: u16| {
+        let body = json!({"error": {"message": format!("bad Bearer {TOKEN}")}, "connectorOutputPayload": TOKEN});
+        Reply::status(status, body.to_string()).with_header("Content-Type", "application/json")
+    };
+    for status in [200, 401, 500] {
+        let srv = server(false, echo(status)).await;
+        let set = ConnectorToolset::fetch(
+            connector(&srv)
+                .credentials(gadk_auth::static_token(TOKEN))
+                .entity_operations("Issues", &["LIST"]),
+            OpenApiConfig::new(),
+        )
+        .await
+        .unwrap();
+        let list = tool_named(&set, "list_issues").await;
+        let got = Value::Object(run(&list, ctx(), json!({})).await.unwrap()).to_string();
+        assert!(!got.contains("s3cret"), "{status}: {got}");
+        assert!(got.contains("<redacted>"), "{status}: {got}");
+    }
+
+    // The error quotes the first 512 bytes of the body, here with a part of the token.
+    let body = format!("{}{TOKEN}", "x".repeat(500));
+    let srv = TestServer::replying(Reply::status(403, body)).await;
+    let err = ConnectorToolset::fetch(
+        connector(&srv)
+            .credentials(gadk_auth::static_token(TOKEN))
+            .entity_operations("Issues", &["LIST"]),
+        OpenApiConfig::new(),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(err.ends_with("x<redacted>"), "{err}");
+}

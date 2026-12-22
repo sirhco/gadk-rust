@@ -21,6 +21,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use gadk_model::gcp_auth::credential_headers;
+use gadk_model::rest::redact_error_body;
 use google_cloud_auth::credentials::Credentials;
 use http::{HeaderMap, HeaderName, HeaderValue};
 use opentelemetry_http::{Bytes, HttpClient, HttpError, Request, Response};
@@ -82,14 +83,18 @@ impl RuntimeHttpClient {
         let response = self
             .client
             .request(parts.method, parts.uri.to_string())
-            .headers(headers)
+            .headers(headers.clone())
             .body(body)
             .timeout(EXPORT_TIMEOUT)
             .send()
             .await?;
         let status = response.status();
         let response_headers = response.headers().clone();
-        let body = response.bytes().await?;
+        let mut body = response.bytes().await?;
+        if status.as_u16() >= 400 {
+            // The exporter puts it in its error.
+            body = redact_error_body(&headers, body);
+        }
         let mut out = Response::builder().status(status).body(body)?;
         *out.headers_mut() = response_headers;
         Ok(out)

@@ -22,6 +22,7 @@
 //!   (every status ≥ 400, and a non-streaming 2xx), or a streaming 2xx with its live body.
 //! - Failures are a provider-neutral [`RestError`]; each provider maps it to its own error
 //!   type and text.
+//! - [`redact_error_body`] takes the credentials of a request out of an error body.
 //! - [`googleapi`]: the Google API HTTP error ([`googleapi::ApiError`]) and the response check
 //!   that builds it ([`googleapi::check_response`]) for the Google REST clients.
 //! - Feature `test-util` adds `test_util`: a scripted in-process `HttpClient` and a
@@ -30,6 +31,7 @@
 mod error;
 pub mod googleapi;
 mod policy;
+mod redact;
 #[cfg(feature = "test-util")]
 pub mod test_util;
 mod transport;
@@ -41,6 +43,7 @@ pub use policy::{
     RetryAfter, RetryAfterRule, RetryPolicy, go_parse_float, header_str, parse_retry_after,
     retry_header, should_retry, should_retry_dropped_body,
 };
+pub use redact::redact_error_body;
 pub use transport::{
     BodyRule, CallTimeout, DEFAULT_RESPONSE_HEADER_TIMEOUT, RequestHeaders, RestReply,
     RestTransport,

@@ -15,10 +15,11 @@
 //! [`RestRequester`], the registry's GET transport. The client holds the REST requester
 //! directly; there is no trait seam for a non-REST transport.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use gadk_auth::{AuthContext, CredentialProvider};
+use gadk_auth::{AuthContext, CredentialProvider, SentCredentials, redact_request_error};
 use gadk_platform::go_query_escape;
 use http::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde::de::DeserializeOwned;
@@ -75,11 +76,15 @@ impl RestRequester {
             message,
         };
         let mut headers = HeaderMap::new();
+        // Taken out of the answer, which can repeat it.
+        let sent = SentCredentials::new();
         if let Some(auth) = &self.auth {
             gadk_auth::apply_credential(auth.as_ref(), &AuthContext::anonymous(), &mut headers)
                 .await
                 .map_err(|e| http_err(e.to_string()))?;
+            sent.record_applied(&HeaderMap::new(), &headers);
         }
+        let redactor = sent.redactor();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         if !self.user_project.is_empty() {
             // A value with control characters is rejected when the request is sent.
@@ -97,12 +102,16 @@ impl RestRequester {
             .headers(headers)
             .send()
             .await
-            .map_err(|e| http_err(e.to_string()))?;
+            .map_err(|e| http_err(redact_request_error(&redactor, e).to_string()))?;
         let status = resp.status().as_u16();
         let body = resp
             .bytes()
             .await
-            .map_err(|e| Error::ReadBody(e.to_string()))?;
+            .map_err(|e| Error::ReadBody(redact_request_error(&redactor, e).to_string()))?;
+        let body = match redactor.redact_body(&body) {
+            Cow::Borrowed(_) => body,
+            Cow::Owned(clean) => Bytes::from(clean),
+        };
 
         if !(200..300).contains(&status) {
             return Err(Error::Api(ApiError {

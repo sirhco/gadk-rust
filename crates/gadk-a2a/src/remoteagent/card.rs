@@ -23,6 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
+use gadk_auth::SentCredentials;
 use gadk_platform::{go_quote, go_to_lower, go_url};
 use serde_json::Value;
 
@@ -150,11 +151,16 @@ async fn fetch_card(
         })?;
         headers.append(name, value);
     }
+    // Taken out of the card and of an error: the server can repeat it.
+    let sent = SentCredentials::new();
     if authenticated {
+        let before = headers.clone();
         apply_credential(&mut headers)
             .await
             .map_err(|e| card_request_failed(&req_url, e))?;
+        sent.record_applied(&before, &headers);
     }
+    sent.record_headers(&headers);
     let resp = client
         .get(&req_url)
         .headers(headers)
@@ -173,7 +179,8 @@ async fn fetch_card(
         .bytes()
         .await
         .map_err(|e| Error::wrap("failed to read card response", e.without_url()))?;
-    parse_card(&body).map_err(|e| Error::wrap("card parsing failed", e))
+    parse_card(&sent.redactor().redact_body(&body))
+        .map_err(|e| Error::wrap("card parsing failed", e))
 }
 
 /// A card request failure, displayed as `card request failed: Get "<url>": <err>` (the URL

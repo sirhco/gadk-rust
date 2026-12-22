@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use gadk_model::rest::redact_error_body;
 use gadk_model::{HttpClient, ModelError, ReqwestClient, collect_body, transport_error_detail};
 use gadk_platform::time_text;
 use http::{HeaderValue, Method};
@@ -179,13 +180,14 @@ impl CloudTraceClient {
             .uri(url)
             .body(Bytes::new())
             .map_err(|e| TraceError::Transport(format!("request {url}: {e}")))?;
-        *req.headers_mut() = headers;
+        *req.headers_mut() = headers.clone();
         let resp = self.http.send(req).await.map_err(transport)?;
         let status = resp.status();
         let body = collect_body(resp.into_body()).await.map_err(transport)?;
         if status.is_success() {
             Ok(body)
         } else {
+            let body = redact_error_body(&headers, body);
             Err(TraceError::Http {
                 status: status.as_u16(),
                 reason: error_reason(&body),

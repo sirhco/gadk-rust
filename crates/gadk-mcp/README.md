@@ -53,6 +53,9 @@ toolset.close().await?;
 - `require_confirmation` / `require_confirmation_provider` gate calls behind a
   Human-in-the-Loop confirmation; `metadata_provider` supplies `_meta` for each call.
 - Every HTTP request carries the ADK tracking headers (`user-agent`, `x-goog-api-client`).
+- A server can repeat the credential it was sent. Results, errors and notifications have it replaced
+  by `<redacted>`, also when it is encoded or cut. A credential shorter than 8 bytes is only found
+  behind its scheme (`Bearer test`), so use longer ones.
 - `to_mcp_tool` goes the other way: it turns a gadk tool into an MCP tool definition.
 - Close a toolset with `McpToolset::close` when done; dropping it cancels its sessions without
   waiting.

@@ -39,6 +39,7 @@ use reqwest_middleware::{ClientBuilder, ClientWithMiddleware, Middleware, Next};
 use crate::credential::Credential;
 use crate::error::{ConsentRequiredError, Error, find_consent};
 use crate::provider::{AuthContext, CredentialProvider, RefreshingProvider};
+use crate::sent::SentCredentials;
 
 /// A `reqwest_middleware::Middleware` that applies a provider's credential to every request. Its
 /// [`AuthContext`] is fixed at construction, so a transport for a per-user provider (such as the
@@ -48,6 +49,9 @@ use crate::provider::{AuthContext, CredentialProvider, RefreshingProvider};
 /// `auth: resolve credential: …` when the provider fails, `auth: apply credential: …` when the
 /// credential cannot be applied. A consent error from a refresh is returned as the provider gave
 /// it. Recover a consent error with [`find_consent_in`].
+///
+/// A request that carries a [`SentCredentials`] extension gets every credential applied to it, the
+/// refreshed one included, recorded there. The response is not changed.
 #[derive(Clone)]
 pub struct Transport {
     provider: Arc<dyn CredentialProvider>,
@@ -93,9 +97,14 @@ impl Middleware for Transport {
 
         // On an error return `req` and `replay` are dropped, which closes their bodies, and nothing
         // is sent.
+        let sent = extensions.get::<SentCredentials>().cloned();
+        let before = sent.as_ref().map(|_| req.headers().clone());
         let cred = apply_credential(self.provider.as_ref(), &self.cx, req.headers_mut())
             .await
             .map_err(middleware_error)?;
+        if let (Some(sent), Some(before)) = (&sent, &before) {
+            sent.record_applied(before, req.headers());
+        }
         let resp = next.clone().run(req, &mut *extensions).await?;
 
         // One refresh-and-retry on a downstream auth rejection, when the provider supports
@@ -110,6 +119,9 @@ impl Middleware for Transport {
         // Refresh first: the rejected response stays unread until we know what to do with it.
         match refresh_and_apply(refresher, &self.cx, &cred, replay.headers_mut()).await {
             Ok(_fresh) => {
+                if let (Some(sent), Some(before)) = (&sent, &before) {
+                    sent.record_applied(before, replay.headers());
+                }
                 drain(resp).await;
                 next.run(replay, extensions).await
             }

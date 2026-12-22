@@ -87,6 +87,9 @@ let config = OpenApiConfig::new()
   renew their tokens before they expire.
 - `query_api_key(name, value)` puts an API key in the query string, for APIs that want it there.
 - Both may be set. With neither, requests carry no credential.
+- A server can repeat the credential it was sent. Results and errors have it replaced by
+  `<redacted>`, also when it is encoded or cut. A credential shorter than 8 bytes is only found
+  behind its scheme (`Bearer test`), so use longer ones.
 
 Credentials are not chosen from the document's `securitySchemes` (or a Discovery document's
 `auth`): the toolset uses the provider you set.

@@ -15,11 +15,14 @@
 //! Call plumbing shared by the OpenAPI and connector tools: the confirmation check, the
 //! cancellation and timeout race, and the capped body read.
 
+use std::borrow::Cow;
 use std::future::Future;
 use std::time::Duration;
 
 use gadk_agent::tool::ConfirmationProvider;
 use gadk_agent::{Context, ToolError};
+use gadk_auth::sent::{Redactor, SentCredentials, redact_request_error};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Map, Value};
 
 use crate::config::RequireConfirmation;
@@ -118,6 +121,46 @@ pub(crate) async fn read_capped(
         bytes.extend_from_slice(&chunk);
     }
     Ok((bytes, false))
+}
+
+/// Records the configured `headers` that carry a credential in `sent`.
+pub(crate) fn record_headers(sent: &SentCredentials, headers: &[(String, String)]) {
+    for (name, value) in headers {
+        if let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(value),
+        ) {
+            sent.record_headers(&HeaderMap::from_iter([(name, value)]));
+        }
+    }
+}
+
+/// `body` without the credentials `redactor` knows; JSON stays JSON. A `truncated` one may end
+/// inside a credential, and then the part goes too.
+pub(crate) fn redact_body<'a>(
+    redactor: &Redactor,
+    body: &'a [u8],
+    truncated: bool,
+) -> Cow<'a, [u8]> {
+    if truncated {
+        redactor.redact_cut_bytes(body)
+    } else {
+        redactor.redact_body(body)
+    }
+}
+
+/// `err` without the credentials in `sent`. A middleware error comes from the credential
+/// provider and stays as it is, so that a consent error is still found in it.
+pub(crate) fn redact_error(
+    sent: &SentCredentials,
+    err: reqwest_middleware::Error,
+) -> reqwest_middleware::Error {
+    match err {
+        reqwest_middleware::Error::Reqwest(err) => {
+            reqwest_middleware::Error::Reqwest(redact_request_error(&sent.redactor(), err))
+        }
+        err => err,
+    }
 }
 
 /// `{"status": status, "body": body}`, plus `"truncated": true` when the body was cut. The body

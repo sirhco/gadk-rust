@@ -822,7 +822,7 @@ async fn test_run_live_handler_client_disconnect_stops_live_run() {
     }
 }
 
-// parity: adapted: a raw frame client stands in for gorilla with its close handler disabled
+// parity: adapted: a raw frame client stands in for gorilla with its close handler disabled; the close reason is fixed, where ADK-Go sends the error's text
 #[tokio::test]
 async fn test_run_live_handler_run_live_error_sends_close_frame_and_drains_reply() {
     let mut server = start_run_live_server(
@@ -841,7 +841,7 @@ async fn test_run_live_handler_run_live_error_sends_close_frame_and_drains_reply
         1011,
         "close code"
     );
-    assert_eq!(&payload[2..], b"live agent failed", "close reason");
+    assert_eq!(&payload[2..], b"live run failed", "close reason");
 
     assert!(
         timeout(TEST_CLOSE_DRAIN_GRACE_PERIOD, server.exits.recv())
@@ -881,6 +881,7 @@ async fn test_run_live_handler_pongs_do_not_extend_close_drain() {
 }
 
 // parity: adapted: Go's consumer-panic probe is dropped (a panicking Rust handler task sends no close frame, which the assertions catch)
+// parity: adapted: the close reason is fixed; ADK-Go sends the error's text
 #[tokio::test]
 async fn test_run_live_handler_iterator_error_sends_close_frame() {
     let session = RecordingLiveSession::new();
@@ -924,7 +925,7 @@ async fn test_run_live_handler_iterator_error_sends_close_frame() {
     read_event(&mut conn).await;
     let (code, reason) = read_close_error(&mut conn).await;
     assert_eq!(code, 1011, "close code");
-    assert_eq!(reason, "stream failed", "close reason");
+    assert_eq!(reason, "live run failed", "close reason");
     wait_for_handler_exit(&mut server.exits).await;
     assert!(
         !continued_after_error.is_cancelled(),
@@ -1077,58 +1078,6 @@ async fn test_run_live_handler_logs_write_json_failure() {
         )),
         "logs = {got:?}, want WebSocket write failure with app name"
     );
-}
-
-// parity: adapted: truncate_close_reason is crate-private; each reason travels as an iterator error and the client checks the close frame it receives
-#[tokio::test]
-async fn test_truncate_close_reason() {
-    const MAX_CLOSE_REASON: usize = 123;
-    let long_err = "live session: reconnect budget exhausted: 5 consecutive attempts delivered no content: \
-                    failed to receive message: websocket: close 1006 (abnormal closure): unexpected EOF";
-    let cases = [
-        ("short reason is untouched", "agent not found".to_owned()),
-        ("exactly at the limit", "a".repeat(MAX_CLOSE_REASON)),
-        ("over the limit", long_err.to_owned()),
-        (
-            "multi-byte rune straddling the cut",
-            "é".repeat(MAX_CLOSE_REASON),
-        ),
-    ];
-    for (name, reason) in cases {
-        let r = reason.clone();
-        let (mut conn, _server) = dial_run_live_handler(run_live_fn(move || {
-            let r = r.clone();
-            async move {
-                let sess: Arc<dyn LiveSession> = RecordingLiveSession::new();
-                Ok((
-                    sess,
-                    event_stream(move |y| async move {
-                        y.yield_(Err(AgentError::other(r))).await;
-                    }),
-                ))
-            }
-        }))
-        .await;
-        let (code, got) = read_close_error(&mut conn).await;
-        assert_eq!(code, 1011, "{name}: close code");
-        assert!(
-            got.len() <= MAX_CLOSE_REASON,
-            "{name}: len = {}, want at most {MAX_CLOSE_REASON}",
-            got.len()
-        );
-        assert!(
-            reason.starts_with(&got),
-            "{name}: result {got:?} is not a prefix of the reason"
-        );
-        if reason.len() <= MAX_CLOSE_REASON {
-            assert_eq!(
-                got, reason,
-                "{name}: a reason that already fits was altered"
-            );
-        }
-        // The close frame payload (code + reason) fits a control frame.
-        assert!(2 + got.len() <= 125, "{name}: close frame payload too long");
-    }
 }
 
 #[tokio::test]
@@ -1386,7 +1335,7 @@ async fn test_run_live_handler_iterator_error_after_quiet_spell_sends_close_fram
     // Still reading, so the pings sent while the agent is quiet are answered.
     let (code, reason) = read_close_error(&mut conn).await;
     assert_eq!(code, 1011, "close code");
-    assert_eq!(reason, "stream failed", "close reason");
+    assert_eq!(reason, "live run failed", "close reason");
     wait_for_handler_exit(&mut server.exits).await;
 }
 
@@ -1762,9 +1711,10 @@ impl LiveSession for FailingFlowLiveSession {
     }
 }
 
+// parity: adapted: the close reason is fixed; ADK-Go sends the error's text
 #[tokio::test]
 async fn test_run_live_handler_flow_error_while_client_sends_delivers_close_frame() {
-    const WANT_ERR: &str = "failed to connect live session: websocket: bad handshake";
+    const ERR: &str = "failed to connect live session: websocket: bad handshake";
     let sess = Arc::new(FailingFlowLiveSession::default());
     let s = sess.clone();
     let (mut conn, mut server) = dial_run_live_handler(run_live_fn(move || {
@@ -1778,7 +1728,7 @@ async fn test_run_live_handler_flow_error_while_client_sends_delivers_close_fram
                     flow.send_pending.cancelled().await;
                     flow.done.cancel();
                     sleep(Duration::from_millis(5)).await;
-                    y.yield_(Err(AgentError::other(WANT_ERR))).await;
+                    y.yield_(Err(AgentError::other(ERR))).await;
                 }),
             ))
         }
@@ -1788,7 +1738,7 @@ async fn test_run_live_handler_flow_error_while_client_sends_delivers_close_fram
     conn.send(Message::binary(b"pcm".to_vec())).await.unwrap();
     let (code, reason) = read_close_error(&mut conn).await;
     assert_eq!(code, 1011, "close code");
-    assert_eq!(reason, WANT_ERR, "close reason");
+    assert_eq!(reason, "live run failed", "close reason");
     wait_for_handler_exit(&mut server.exits).await;
 }
 
