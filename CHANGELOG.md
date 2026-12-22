@@ -41,6 +41,9 @@ the public API.
 - `gadk-configurable`: agent files that refer to each other in a cycle, and a
   `LongRunningFunctionTool` whose `func` names itself, are load errors. Before, they overflowed the
   stack and aborted the process.
+- `gadk-openai`: `candidates_token_count` and its details leave out reasoning tokens, which
+  `thoughts_token_count` reports. Before, they were counted in both, so token metrics and costs
+  counted them twice. ADK-Go still reports the whole output as candidates.
 - `gadk-prompts`: `FileStore` skips files and directories whose name starts with `.`. In a Kubernetes
   ConfigMap volume it loaded every prompt three times, also as `..data/<name>` and
   `..<timestamp>/<name>`.

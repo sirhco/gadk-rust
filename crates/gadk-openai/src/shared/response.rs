@@ -33,6 +33,13 @@ pub(crate) fn safe_int32(v: i64) -> i32 {
     }
 }
 
+/// The candidate tokens in `output` tokens of which `reasoning` are reasoning tokens. The APIs count
+/// reasoning inside the output; `candidates_token_count` leaves it out, so that prompt, candidates
+/// and thoughts add up to the total. Never below 0.
+pub(crate) fn candidate_tokens(output: i64, reasoning: i64) -> i64 {
+    output.saturating_sub(reasoning.max(0)).max(0)
+}
+
 /// A response stream that yields `err` (as
 /// [`ModelError::Other`]) and ends.
 pub(crate) fn single_error_sequence(

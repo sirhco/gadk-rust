@@ -27,7 +27,7 @@ use crate::completions::wire::{
 };
 use crate::error::{ErrorKind, OpenAiError};
 use crate::shared::calls::function_call_args;
-use crate::shared::response::safe_int32;
+use crate::shared::response::{candidate_tokens, safe_int32};
 
 /// The genai response for a Chat Completions response (blocking, and
 /// the accumulated snapshot of a stream). `None` is the bare
@@ -144,16 +144,18 @@ pub(crate) fn finish_reason(reason: &str) -> FinishReason {
     }
 }
 
-/// Converts the usage.
+/// Converts the usage; reasoning tokens count as thoughts, not as candidates.
 pub(crate) fn convert_usage(usage: &CompletionUsage) -> GenerateContentResponseUsageMetadata {
+    let reasoning = usage.completion_tokens_details.reasoning_tokens;
+    let candidates = candidate_tokens(usage.completion_tokens, reasoning);
     GenerateContentResponseUsageMetadata {
         prompt_token_count: safe_int32(usage.prompt_tokens),
-        candidates_token_count: safe_int32(usage.completion_tokens),
+        candidates_token_count: safe_int32(candidates),
         total_token_count: safe_int32(usage.total_tokens),
         cached_content_token_count: safe_int32(usage.prompt_tokens_details.cached_tokens),
         prompt_tokens_details: vec![text_tokens(usage.prompt_tokens)],
-        candidates_tokens_details: vec![text_tokens(usage.completion_tokens)],
-        thoughts_token_count: safe_int32(usage.completion_tokens_details.reasoning_tokens),
+        candidates_tokens_details: vec![text_tokens(candidates)],
+        thoughts_token_count: safe_int32(reasoning),
         ..GenerateContentResponseUsageMetadata::default()
     }
 }
@@ -305,11 +307,11 @@ mod tests {
             convert_usage(&usage),
             GenerateContentResponseUsageMetadata {
                 prompt_token_count: 100,
-                candidates_token_count: 20,
+                candidates_token_count: 13,
                 total_token_count: i32::MAX,
                 cached_content_token_count: 40,
                 prompt_tokens_details: vec![text(100)],
-                candidates_tokens_details: vec![text(20)],
+                candidates_tokens_details: vec![text(13)],
                 thoughts_token_count: 7,
                 ..GenerateContentResponseUsageMetadata::default()
             }

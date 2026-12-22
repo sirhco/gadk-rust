@@ -26,7 +26,7 @@ use serde_json::{Map, Value};
 use crate::error::{ErrorKind, OpenAiError};
 use crate::responses::wire::{Response, ResponseOutputItem, ResponseUsage, status};
 use crate::shared::calls::function_call_args;
-use crate::shared::response::safe_int32;
+use crate::shared::response::{candidate_tokens, safe_int32};
 use crate::shared::servertext::clip_server_text;
 
 /// Converts a response: `None` is the bare
@@ -278,11 +278,13 @@ pub(crate) fn finish_message(resp: Option<&Response>, incomplete_event: bool) ->
     String::new()
 }
 
-/// Converts the usage.
+/// Converts the usage; reasoning tokens count as thoughts, not as candidates.
 pub(crate) fn convert_usage(usage: &ResponseUsage) -> GenerateContentResponseUsageMetadata {
+    let reasoning = usage.output_tokens_details.reasoning_tokens;
+    let candidates = candidate_tokens(usage.output_tokens, reasoning);
     GenerateContentResponseUsageMetadata {
         prompt_token_count: safe_int32(usage.input_tokens),
-        candidates_token_count: safe_int32(usage.output_tokens),
+        candidates_token_count: safe_int32(candidates),
         total_token_count: safe_int32(usage.total_tokens),
         cached_content_token_count: safe_int32(usage.input_tokens_details.cached_tokens),
         prompt_tokens_details: vec![ModalityTokenCount {
@@ -291,9 +293,9 @@ pub(crate) fn convert_usage(usage: &ResponseUsage) -> GenerateContentResponseUsa
         }],
         candidates_tokens_details: vec![ModalityTokenCount {
             modality: Some(MediaModality::Text),
-            token_count: safe_int32(usage.output_tokens),
+            token_count: safe_int32(candidates),
         }],
-        thoughts_token_count: safe_int32(usage.output_tokens_details.reasoning_tokens),
+        thoughts_token_count: safe_int32(reasoning),
         ..GenerateContentResponseUsageMetadata::default()
     }
 }

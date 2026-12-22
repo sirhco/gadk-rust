@@ -290,6 +290,7 @@ fn test_finish_reason() {
     }
 }
 
+// parity: adapted: the candidates count leaves out the 7 reasoning tokens (Go: 20, which counts them twice beside ThoughtsTokenCount)
 #[test]
 fn test_convert_usage() {
     let resp = decode_completion(
@@ -305,14 +306,14 @@ fn test_convert_usage() {
     };
     let got = convert_usage(usage);
     // The field names differ from the Responses API's on every count, so this pins the
-    // mapping rather than the arithmetic.
+    // mapping.
     assert_eq!(
         (
             got.prompt_token_count,
             got.candidates_token_count,
             got.total_token_count
         ),
-        (100, 20, 120),
+        (100, 13, 120),
         "totals = {got:?}"
     );
     assert_eq!(got.cached_content_token_count, 40);
