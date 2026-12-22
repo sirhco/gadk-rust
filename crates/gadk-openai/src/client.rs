@@ -107,7 +107,7 @@ impl RequestHeaders for OpenAiClient {
 /// A header value as the HTTP client sends it, or the transport error it fails the call with.
 fn header_value(name: &str, value: &str) -> Result<HeaderValue, OpenAiError> {
     HeaderValue::from_str(value).map_err(|_| {
-        OpenAiError::transport(format!(
+        OpenAiError::setup(format!(
             "net/http: invalid header field value for {}",
             go_quote(name)
         ))
@@ -158,7 +158,7 @@ impl OpenAiClient {
         );
         for (name, value) in &self.resolved.env_headers {
             let header = HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
-                OpenAiError::transport(format!(
+                OpenAiError::setup(format!(
                     "net/http: invalid header field name {}",
                     go_quote(name)
                 ))
@@ -188,10 +188,8 @@ impl OpenAiClient {
             Ok(url) => url
                 .as_str()
                 .parse::<Uri>()
-                .map_err(|e| OpenAiError::transport(e.to_string())),
-            Err(UrlError::NoScheme) => {
-                Err(OpenAiError::transport("unsupported protocol scheme \"\""))
-            }
+                .map_err(|e| OpenAiError::setup(e.to_string())),
+            Err(UrlError::NoScheme) => Err(OpenAiError::setup("unsupported protocol scheme \"\"")),
             Err(UrlError::Parse(e)) => Err(OpenAiError::plain(format!(
                 "requestoption: WithBaseURL failed to parse url {e}"
             ))),
@@ -258,9 +256,10 @@ fn api_error(status: u16, body: Bytes) -> OpenAiError {
             _ => None,
         };
         if let Some(kind) = kind {
-            return OpenAiError::plain(format!(
-                "invalid API error response: `error` must be a JSON object, found {kind}"
-            ));
+            return OpenAiError::unreadable_api(
+                status,
+                format!("invalid API error response: `error` must be a JSON object, found {kind}"),
+            );
         }
     }
     OpenAiError::api(status, body)
@@ -310,7 +309,7 @@ pub(crate) fn decode_body<T: DeserializeOwned>(
         let text = if !e.is_eof() {
             e.to_string()
         } else if body.iter().all(u8::is_ascii_whitespace) {
-            "EOF".to_string()
+            return OpenAiError::empty_body("error parsing response json: EOF");
         } else {
             "unexpected EOF".to_string()
         };

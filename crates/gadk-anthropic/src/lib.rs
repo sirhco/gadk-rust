@@ -36,7 +36,7 @@ mod wire;
 pub use config::{
     Backend, ClientConfig, DEFAULT_MAX_TOKENS, Effort, PromptCacheConfig, PromptCacheTtl,
 };
-pub use error::{AnthropicError, ApiError, ErrorKind, STATUS_OVERLOADED};
+pub use error::{AnthropicError, ApiError, ErrorKind, STATUS_OVERLOADED, should_fail_over};
 pub use gadk_platform::env::{EnvProvider, MapEnv, ProcessEnv};
 pub use model::AnthropicModel;
 pub use response::{CACHE_CREATION_INPUT_TOKENS_METADATA_KEY, STOP_REASON_METADATA_KEY};

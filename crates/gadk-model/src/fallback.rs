@@ -111,6 +111,11 @@ type ShouldFailOver = Arc<dyn Fn(&ModelError) -> bool + Send + Sync>;
 /// The default failover check: `true` for [`ModelError::Api`] with code 408, 429, 500, 502,
 /// 503 or 504, for [`ModelError::Transport`] and for [`ModelError::EmptyResponse`]; `false`
 /// for everything else (a bad request or configuration would fail on every model).
+///
+/// It sees only [`ModelError`]. The OpenAI and Anthropic models return their own error types inside
+/// [`ModelError::Other`], for which it is `false`, also for a 429, a 503 or a refused connection:
+/// use `gadk_openai::should_fail_over` or `gadk_anthropic::should_fail_over`, which include this
+/// check.
 pub fn default_should_fail_over(err: &ModelError) -> bool {
     match err {
         ModelError::Api { code, .. } => matches!(code, 408 | 429 | 500 | 502 | 503 | 504),
@@ -121,6 +126,11 @@ pub fn default_should_fail_over(err: &ModelError) -> bool {
 
 /// An [`Llm`] that tries an ordered list of models, moving on when one fails before it has
 /// produced any output. See the [module docs](self).
+///
+/// With OpenAI or Anthropic models, set their failover check with
+/// [`with_should_fail_over`](Self::with_should_fail_over): `gadk_openai::should_fail_over`,
+/// `gadk_anthropic::should_fail_over`, or both joined with `||`. The default check does not know
+/// their errors and never moves on from them.
 ///
 /// [`name`](Llm::name), [`google_variant`](Llm::google_variant) and
 /// [`connect_live`](Llm::connect_live) come from the primary model, so request processing,
@@ -154,7 +164,8 @@ impl FallbackLlm {
     }
 
     /// Replaces [`default_should_fail_over`] with `f`. Call `default_should_fail_over` inside
-    /// `f` to extend the defaults rather than replace them.
+    /// `f` to extend the defaults rather than replace them. OpenAI and Anthropic models need the
+    /// check of their crate (see [`FallbackLlm`]).
     #[must_use]
     pub fn with_should_fail_over(
         mut self,

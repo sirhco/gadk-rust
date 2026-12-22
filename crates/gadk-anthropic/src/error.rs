@@ -20,8 +20,8 @@
 
 use std::fmt;
 
-use gadk_model::ModelError;
 use gadk_model::rest::RestError;
+use gadk_model::{ModelError, default_should_fail_over};
 use serde_json::{Map, Value};
 
 /// The HTTP status code Anthropic uses when it is overloaded.
@@ -127,8 +127,13 @@ enum Origin {
     DeadlineExceeded,
     /// `anthropicmodel: transport error: …`.
     Transport,
+    /// The request could not be built from the configuration, or no credentials were available.
+    /// Reported as a transport error, but another try cannot help.
+    Setup,
     /// `anthropicmodel: request failed: …`.
     Request,
+    /// A request failure because the response broke off or its body was empty.
+    LostBody,
     /// An error text built without a sentinel.
     Plain,
 }
@@ -183,7 +188,7 @@ impl AnthropicError {
 
     /// True for `anthropicmodel: transport error: …` (no response was received).
     pub fn is_transport(&self) -> bool {
-        self.origin == Origin::Transport
+        matches!(self.origin, Origin::Transport | Origin::Setup)
     }
 
     /// An error `<kind>: <detail>` wrapping one sentinel.
@@ -234,6 +239,38 @@ impl AnthropicError {
             message: format!("anthropicmodel: transport error: {detail}"),
             api: None,
             origin: Origin::Transport,
+        }
+    }
+
+    /// A request that cannot be built from the configuration or the credentials: a transport
+    /// error that [`should_fail_over`] does not accept.
+    pub(crate) fn setup(detail: impl fmt::Display) -> Self {
+        Self {
+            origin: Origin::Setup,
+            ..Self::transport(detail)
+        }
+    }
+
+    /// The [`request_failed`](Self::request_failed) error for a response that broke off or whose
+    /// body is empty.
+    pub(crate) fn lost_body(detail: impl fmt::Display) -> Self {
+        Self {
+            origin: Origin::LostBody,
+            ..Self::request_failed(detail)
+        }
+    }
+
+    /// Whether another model may answer where this error ended the call.
+    fn is_temporary(&self) -> bool {
+        match self.origin {
+            Origin::Transport | Origin::DeadlineExceeded | Origin::LostBody => true,
+            Origin::Api => self.api_error().is_some_and(|e| {
+                matches!(
+                    e.status_code,
+                    408 | 429 | 500 | 502 | 503 | 504 | STATUS_OVERLOADED
+                )
+            }),
+            Origin::Setup | Origin::Request | Origin::Sentinel | Origin::Plain => false,
         }
     }
 
@@ -291,7 +328,9 @@ impl AnthropicError {
                 Ok(e) => return *e,
                 Err(other) => ModelError::Other(other).to_string(),
             },
-            ModelError::Transport(boxed) => transport_detail(boxed),
+            ModelError::Transport(boxed) => {
+                return Self::lost_body(format!("{prefix}{}", transport_detail(boxed)));
+            }
             other => other.to_string(),
         };
         Self::request_failed(format!("{prefix}{detail}"))
@@ -306,6 +345,31 @@ impl From<AnthropicError> for ModelError {
     fn from(err: AnthropicError) -> Self {
         ModelError::Other(Box::new(err))
     }
+}
+
+/// The failover check for Claude models, on the Anthropic API and on Vertex AI, for
+/// [`FallbackLlm::with_should_fail_over`](gadk_model::FallbackLlm::with_should_fail_over):
+/// `FallbackLlm::new(claude).with_fallback(backup).with_should_fail_over(should_fail_over)`.
+///
+/// `true` when [`default_should_fail_over`] is, and for an [`AnthropicError`] that is
+///
+/// - an [`ApiError`] with status 408, 429, 500, 502, 503 or 504, or [`STATUS_OVERLOADED`] (529,
+///   what Anthropic answers instead of 503 when it is overloaded), also when it arrives as the
+///   first event of a stream;
+/// - a transport failure: no response, or a response that broke off;
+/// - a timeout: of the response headers, or the request's `http_options.timeout`;
+/// - an empty body.
+///
+/// `false` for every other error: a bad request, failed authentication (Vertex credentials that
+/// yield no token included) and a request or client configuration that cannot be sent.
+///
+/// The default check cannot see any of these, because `gadk-model` does not know this crate's
+/// error type. In a chain with models of other providers, combine the checks:
+/// `|e| gadk_anthropic::should_fail_over(e) || gadk_openai::should_fail_over(e)`.
+pub fn should_fail_over(err: &ModelError) -> bool {
+    default_should_fail_over(err)
+        || matches!(err, ModelError::Other(e)
+            if e.downcast_ref::<AnthropicError>().is_some_and(AnthropicError::is_temporary))
 }
 
 /// The shared transport's failures and their texts:

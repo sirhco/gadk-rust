@@ -7,7 +7,8 @@ resource name) and a `ClientConfig` and returns the model as an `Arc<dyn Llm>` f
 (`AnthropicModel::new_concrete` returns the concrete type). It supports streaming, function
 tools and tool choice, images, thinking, effort, structured output and prompt caching. Each
 request's config is validated: an option Claude cannot honour is either rejected with an
-`AnthropicError` or ignored.
+`AnthropicError` or ignored. In a `gadk_model::FallbackLlm`, set `should_fail_over` as the failover
+check; the default one does not know `AnthropicError`.
 
 Most applications use this crate through the `gadk` façade (`gadk::anthropic`, feature
 `anthropic`, not on by default).

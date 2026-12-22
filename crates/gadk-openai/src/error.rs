@@ -23,7 +23,7 @@ use std::fmt;
 
 use bytes::Bytes;
 use gadk_model::rest::RestError;
-use gadk_model::{ModelError, error_chain, transport_error_detail};
+use gadk_model::{ModelError, default_should_fail_over, error_chain, transport_error_detail};
 
 /// One sentinel error kind of the OpenAI model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -266,6 +266,13 @@ enum Origin {
     Api,
     /// No response was received.
     Transport,
+    /// The request could not be built from the configuration (a bad header or URL). Reported as
+    /// a transport error, but another try cannot help.
+    Setup,
+    /// An HTTP error status whose body is not the API's error shape.
+    UnreadableApi(u16),
+    /// A body with nothing in it.
+    EmptyBody,
     /// No response headers arrived within the default client's response-header timeout
     /// (`net/http: timeout awaiting response headers`).
     Timeout,
@@ -338,7 +345,10 @@ impl OpenAiError {
 
     /// True when no response was received (a connection, DNS, TLS or request-building error).
     pub fn is_transport(&self) -> bool {
-        matches!(self.origin, Origin::Transport | Origin::Timeout)
+        matches!(
+            self.origin,
+            Origin::Transport | Origin::Setup | Origin::Timeout
+        )
     }
 
     /// True for the default client's response-header timeout.
@@ -390,6 +400,52 @@ impl OpenAiError {
             message: detail.into(),
             api: None,
             origin: Origin::Transport,
+        }
+    }
+
+    /// A request that cannot be built from the configuration: a transport error that
+    /// [`should_fail_over`] does not accept.
+    pub(crate) fn setup(detail: impl Into<String>) -> Self {
+        Self {
+            origin: Origin::Setup,
+            ..Self::transport(detail)
+        }
+    }
+
+    /// The error `message` for a final response with status ≥ 400 whose body is not the API's
+    /// error shape.
+    pub(crate) fn unreadable_api(status: u16, message: impl Into<String>) -> Self {
+        Self {
+            origin: Origin::UnreadableApi(status),
+            ..Self::plain(message)
+        }
+    }
+
+    /// The error `message` for a body with nothing in it.
+    pub(crate) fn empty_body(message: impl Into<String>) -> Self {
+        Self {
+            origin: Origin::EmptyBody,
+            ..Self::plain(message)
+        }
+    }
+
+    /// Whether another model may answer where this error ended the call.
+    fn is_temporary(&self) -> bool {
+        match self.origin {
+            Origin::Transport | Origin::Timeout | Origin::DeadlineExceeded | Origin::EmptyBody => {
+                true
+            }
+            Origin::UnreadableApi(status) => is_temporary_status(status),
+            Origin::Api => self.status().is_some_and(is_temporary_status),
+            Origin::Sentinel => [
+                ErrorKind::EmptyResponse,
+                ErrorKind::NoChoices,
+                ErrorKind::NoOutputItems,
+                ErrorKind::NoTextOrToolContent,
+            ]
+            .into_iter()
+            .any(|kind| self.is(kind)),
+            Origin::Setup | Origin::Plain | Origin::Canceled => false,
         }
     }
 
@@ -472,6 +528,54 @@ impl From<OpenAiError> for ModelError {
     fn from(err: OpenAiError) -> Self {
         ModelError::Other(Box::new(err))
     }
+}
+
+/// The failover check for OpenAI models, for
+/// [`FallbackLlm::with_should_fail_over`](gadk_model::FallbackLlm::with_should_fail_over).
+///
+/// `true` when [`default_should_fail_over`] is, and for an [`OpenAiError`] that is
+///
+/// - an HTTP error with status 408, 429, 500, 502, 503 or 504;
+/// - a transport failure: no response, or a response that broke off;
+/// - a timeout: of the response headers, or the request's `http_options.timeout`;
+/// - an empty response (an empty body, [`ErrorKind::EmptyResponse`], [`ErrorKind::NoChoices`],
+///   [`ErrorKind::NoOutputItems`] or [`ErrorKind::NoTextOrToolContent`]).
+///
+/// `false` for every other error: a bad request, failed authentication, a request or client
+/// configuration that cannot be sent, and a failure the server reports inside a 200 response
+/// ([`ErrorKind::ResponseFailed`]), whose cause it states only as text.
+///
+/// The default check cannot see any of these, because `gadk-model` does not know this crate's
+/// error type.
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use gadk_model::FallbackLlm;
+/// use gadk_openai::{ClientConfig, new_model, should_fail_over};
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let primary = new_model("gpt-4o", ClientConfig::default())?;
+/// let backup = new_model("gpt-4o-mini", ClientConfig::default())?;
+/// let model = FallbackLlm::new(primary)
+///     .with_fallback(backup)
+///     .with_should_fail_over(should_fail_over);
+/// # let _: Arc<dyn gadk_model::Llm> = Arc::new(model);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// In a chain with models of other providers, combine the checks:
+/// `|e| gadk_openai::should_fail_over(e) || gadk_anthropic::should_fail_over(e)`.
+pub fn should_fail_over(err: &ModelError) -> bool {
+    default_should_fail_over(err)
+        || matches!(err, ModelError::Other(e)
+            if e.downcast_ref::<OpenAiError>().is_some_and(OpenAiError::is_temporary))
+}
+
+/// The HTTP statuses that [`default_should_fail_over`] accepts.
+fn is_temporary_status(status: u16) -> bool {
+    matches!(status, 408 | 429 | 500 | 502 | 503 | 504)
 }
 
 /// The shared transport's failures and their texts:

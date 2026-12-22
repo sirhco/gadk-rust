@@ -61,7 +61,7 @@ pub(crate) fn decode_message(content_type: &str, body: &[u8]) -> Result<Message,
         Some(Err(err)) => Err(AnthropicError::request_failed(format!(
             "error parsing response json: {err}"
         ))),
-        None => Err(AnthropicError::request_failed(
+        None => Err(AnthropicError::lost_body(
             "error parsing response json: EOF",
         )),
     }

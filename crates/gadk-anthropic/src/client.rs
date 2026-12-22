@@ -149,7 +149,7 @@ pub(crate) fn request_url(
 /// (a transport error).
 fn sensitive_value(name: &str, value: &str) -> Result<HeaderValue, AnthropicError> {
     let mut v = HeaderValue::from_str(value).map_err(|_| {
-        AnthropicError::transport(format!(
+        AnthropicError::setup(format!(
             "net/http: invalid header field value for {}",
             go_quote(name)
         ))
@@ -217,7 +217,7 @@ impl Transport {
         );
         h.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         let tracking = HeaderValue::from_str(&gadk_platform::tracking_header())
-            .map_err(|e| AnthropicError::transport(e.to_string()))?;
+            .map_err(|e| AnthropicError::setup(e.to_string()))?;
         h.insert(USER_AGENT, tracking.clone());
         let mut user = self.headers.clone();
         for v in user.values_mut() {
@@ -247,7 +247,7 @@ impl Transport {
                 h.extend(
                     credential_headers(credentials)
                         .await
-                        .map_err(AnthropicError::transport)?,
+                        .map_err(AnthropicError::setup)?,
                 );
             }
         }

@@ -62,6 +62,11 @@ let model = FallbackLlm::new(primary)
   transport errors and empty responses. Other errors, such as 400 or 404, would fail on every
   model and are returned. Replace the check with `with_should_fail_over`; call
   `default_should_fail_over` inside it to extend the defaults.
+- **OpenAI and Anthropic models** return their own error types, which the default check does not
+  know, so it never moves on from them. Use `gadk_openai::should_fail_over` or
+  `gadk_anthropic::should_fail_over`, which include the default check:
+  `.with_should_fail_over(gadk_openai::should_fail_over)`. For a chain with both, use
+  `|e| gadk_openai::should_fail_over(e) || gadk_anthropic::should_fail_over(e)`.
 - **First-chunk timeout** (`with_first_chunk_timeout`, off by default) moves on from a model
   that sends nothing in time. With non-streaming calls the first item is the whole response,
   so the limit covers the whole call.

@@ -39,6 +39,6 @@ mod shared;
 mod parity_tests;
 
 pub use config::{Api, ClientConfig, DEFAULT_BASE_URL};
-pub use error::{ApiError, ErrorKind, ErrorKind as OpenAiErrorKind, OpenAiError};
+pub use error::{ApiError, ErrorKind, ErrorKind as OpenAiErrorKind, OpenAiError, should_fail_over};
 pub use gadk_platform::env::{EnvProvider, MapEnv, ProcessEnv};
 pub use model::{FINISH_MESSAGE_KEY, new_model};

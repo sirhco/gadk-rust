@@ -25,6 +25,10 @@ the public API.
 - `gadk-server`: `lifecycle::shutdown_signal()` completes on SIGTERM or SIGINT, and
   `lifecycle::Readiness` serves a readiness route.
 - `gadk-eval`: `Evaluator::plugin_config` applies plugins to every run.
+- `gadk-openai` and `gadk-anthropic`: `should_fail_over`, a failover check for
+  `FallbackLlm::with_should_fail_over`. The default check does not know the errors of these crates,
+  so a `FallbackLlm` over their models never moved to the backup, also not after a 429, a 503 or a
+  refused connection. Set the new check on such a chain; the default check is unchanged.
 
 ### Changed
 
