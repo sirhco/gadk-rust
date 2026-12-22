@@ -75,8 +75,9 @@ fn opt_map(v: Option<&Value>) -> Option<gadk_configurable::GoMap> {
 
 /// A recording of `input.json` / `replay.json` (FORMAT 1 of the probe).
 fn recording_from_json(r: &Value) -> Recording {
-    let llm_recording = r.get("llm_recording").map(|l| LlmRecording {
-        llm_request: l.get("llm_request").map(|q| {
+    let llm_recording = r.get("llm_recording").map(|l| {
+        let mut out = LlmRecording::default();
+        out.llm_request = l.get("llm_request").map(|q| {
             let req = LlmRequest {
                 model: q["model"].as_str().unwrap_or_default().to_owned(),
                 contents: from_json(q.get("contents")),
@@ -86,44 +87,55 @@ fn recording_from_json(r: &Value) -> Recording {
                 ..Default::default()
             };
             LlmRequestView::from(&req)
-        }),
-        llm_responses: from_json(l.get("llm_responses")),
+        });
+        out.llm_responses = from_json(l.get("llm_responses"));
+        out
     });
-    let tool_recording = r.get("tool_recording").map(|t| ToolRecording {
-        tool_call: t.get("tool_call").map(|c| RecordedFunctionCall {
-            id: from_json(c.get("id")),
-            args: opt_map(c.get("args")),
-            name: from_json(c.get("name")),
-            partial_args: from_json(c.get("partialArgs")),
-            will_continue: from_json(c.get("willContinue")),
-        }),
-        tool_response: t.get("tool_response").map(|c| RecordedFunctionResponse {
-            will_continue: from_json(c.get("willContinue")),
-            scheduling: from_json(c.get("scheduling")),
-            parts: from_json(c.get("parts")),
-            id: from_json(c.get("id")),
-            name: from_json(c.get("name")),
-            response: opt_map(c.get("response")),
-        }),
+    let tool_recording = r.get("tool_recording").map(|t| {
+        let mut out = ToolRecording::default();
+        out.tool_call = t.get("tool_call").map(|c| {
+            let mut call = RecordedFunctionCall::default();
+            call.id = from_json(c.get("id"));
+            call.args = opt_map(c.get("args"));
+            call.name = from_json(c.get("name"));
+            call.partial_args = from_json(c.get("partialArgs"));
+            call.will_continue = from_json(c.get("willContinue"));
+            call
+        });
+        out.tool_response = t.get("tool_response").map(|c| {
+            let mut response = RecordedFunctionResponse::default();
+            response.will_continue = from_json(c.get("willContinue"));
+            response.scheduling = from_json(c.get("scheduling"));
+            response.parts = from_json(c.get("parts"));
+            response.id = from_json(c.get("id"));
+            response.name = from_json(c.get("name"));
+            response.response = opt_map(c.get("response"));
+            response
+        });
+        out
     });
-    Recording {
-        user_message_index: r["user_message_index"].as_i64().unwrap(),
-        agent_name: r["agent_name"].as_str().unwrap().to_owned(),
-        llm_recording,
-        tool_recording,
-        index: 0,
-    }
+    let mut out = Recording::default();
+    out.user_message_index = r["user_message_index"].as_i64().unwrap();
+    out.agent_name = r["agent_name"].as_str().unwrap().to_owned();
+    out.llm_recording = llm_recording;
+    out.tool_recording = tool_recording;
+    out
+}
+
+fn recordings(list: Vec<Recording>) -> Recordings {
+    let mut out = Recordings::default();
+    out.recordings = list;
+    out
 }
 
 fn recordings_from_json(v: &Value) -> Recordings {
-    Recordings {
-        recordings: v
-            .as_array()
+    recordings(
+        v.as_array()
             .unwrap()
             .iter()
             .map(recording_from_json)
             .collect(),
-    }
+    )
 }
 
 /// The record file name of a case (`generated-recordings[-sse].yaml`).
@@ -149,10 +161,7 @@ fn record(index: i64, existing: Option<&[u8]>, new: &Recordings) -> Vec<u8> {
         );
     }
     filtered.extend(new.recordings.iter().cloned());
-    let mut doc = to_go_node(&Recordings {
-        recordings: filtered,
-    })
-    .unwrap();
+    let mut doc = to_go_node(&recordings(filtered)).unwrap();
     let root = doc.root();
     clean_yaml_node(&mut doc, root, false);
     gadk_goyaml::marshal_node(&doc, doc.root()).unwrap()

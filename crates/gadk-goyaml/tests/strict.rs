@@ -40,10 +40,9 @@ struct Root {
 }
 
 fn strict() -> Options {
-    Options {
-        strict: true,
-        ..Default::default()
-    }
+    let mut opts = Options::default();
+    opts.strict = true;
+    opts
 }
 
 #[test]
@@ -160,10 +159,8 @@ fn values_without_keys_and_untyped_targets_still_decode() {
 
 #[test]
 fn ignored_keys_are_accepted_in_the_named_struct_only() {
-    let opts = Options {
-        ignored_keys: [("Item", "kind")].into_iter().collect(),
-        ..strict()
-    };
+    let mut opts = strict();
+    opts.ignored_keys.insert(("Item", "kind"));
     let err = unmarshal::<Root>(b"kind: r\none: {name: a, kind: i, other: 1}\n", &opts)
         .unwrap_err()
         .to_string();

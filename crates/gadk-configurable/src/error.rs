@@ -31,10 +31,12 @@ use std::sync::Arc;
 
 /// An error of the configurable-agent loader: `Display` is the text of the whole chain.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum ConfigError {
     /// A leaf error: the complete text.
     Msg(String),
     /// A context around a cause: displays `<context>: <source>`.
+    #[non_exhaustive]
     Wrap {
         /// The text before the cause.
         context: String,
@@ -42,6 +44,7 @@ pub enum ConfigError {
         source: Box<ConfigError>,
     },
     /// A file-system failure (read, stat): displays `<op> <path>: <errno text>`.
+    #[non_exhaustive]
     Path {
         /// The failing operation (`open`, `read`, `stat`).
         op: &'static str,

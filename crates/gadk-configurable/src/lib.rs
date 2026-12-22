@@ -121,6 +121,7 @@ pub type StrNodeFn =
 /// distinguishes (a `session` event is forwarded, a `genai` content becomes the event content,
 /// anything else is the event output; nil = `Value(Value::Null)`, no output).
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum NodeOutput {
     /// A plain output value.
     Value(Value),
@@ -133,6 +134,7 @@ pub enum NodeOutput {
 /// The values of the callback registry, restricted to the two callback types
 /// the resolvers accept.
 #[derive(Clone)]
+#[non_exhaustive]
 pub enum Callback {
     /// A before-agent callback.
     BeforeAgent(BeforeAgentCallback),
@@ -199,8 +201,9 @@ impl CallbackType for AfterAgent {
 pub type SubAgentsCollector = Arc<Mutex<Vec<Arc<dyn Agent>>>>;
 
 /// The values carried while loading configs. Every nested `from_config` / factory call inherits
-/// the caller's `LoadCtx`.
+/// the caller's `LoadCtx`. Outside this crate, build one from `LoadCtx::default()`.
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct LoadCtx {
     /// Set by the tool resolver to the config directory of the
     /// agent whose tools are resolved; `None` = not set

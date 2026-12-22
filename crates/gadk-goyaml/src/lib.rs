@@ -64,7 +64,14 @@ pub use timestamp::YamlTimestamp;
 pub use value::GoValue;
 
 /// How serde names map to YAML keys (yaml.v3 reads struct tags, which serde types do not carry).
+/// Start from the default and set the fields you need:
+///
+/// ```
+/// let mut options = gadk_goyaml::Options::default();
+/// options.strict = true;
+/// ```
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct Options {
     /// Struct names (serde's `name` argument) whose field names are used verbatim (the
     /// equivalent of an explicit yaml tag).

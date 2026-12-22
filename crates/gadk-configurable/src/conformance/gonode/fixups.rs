@@ -38,6 +38,7 @@ pub use super::shapes::{FIXUPS, JSONSCHEMA_FIELDS, ROOTS, SHAPES};
 /// How the fixture classifies a struct field's declared type (`fixups.json`
 /// `shapes[].fields[].category`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Category {
     /// A byte slice or raw JSON: an `!!int` sequence.
     Bytes,
@@ -96,6 +97,7 @@ impl Category {
 
 /// The node of a field's zero value (`fixups.json` `shapes[].fields[].zero`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Zero {
     /// A nil pointer, interface or func: `!!null null`.
     Null,
@@ -146,6 +148,7 @@ impl Zero {
 
 /// One exported struct field, in declaration order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Field {
     /// The YAML key (the lowercased field name).
     pub key: &'static str,
@@ -165,6 +168,7 @@ pub struct Field {
 
 /// The fields of a struct type as yaml.v3 encodes them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Shape {
     /// The declared type name (`Part`).
     pub go_type: &'static str,
@@ -175,6 +179,7 @@ pub struct Shape {
 /// A fixup class (see the design notes on recording types and their reflection-shaped
 /// encoding).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum FixupClass {
     /// A byte slice.
     Bytes,
@@ -206,6 +211,7 @@ impl FixupClass {
 
 /// One type-path fixup (`fixups.json` `fixups[]`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Fixup {
     /// The type path from the root (`LLMResponse.citationmetadata.citations[].publicationdate`).
     pub path: &'static str,
@@ -222,6 +228,7 @@ pub struct Fixup {
 /// One field of the JSON-schema struct (`fixups.json` `jsonschema_fields[]`), in declaration
 /// order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct JsonSchemaField {
     /// The declared field name.
     pub go_name: &'static str,
@@ -1007,9 +1014,9 @@ pub(crate) fn merge_type_errors(
         return None;
     }
     ours.sort_by_key(|(line, _)| *line);
-    Some(gadk_goyaml::TypeError {
-        errors: ours.into_iter().map(|(_, e)| e).collect(),
-    })
+    let mut merged = gadk_goyaml::TypeError::default();
+    merged.errors = ours.into_iter().map(|(_, e)| e).collect();
+    Some(merged)
 }
 
 /// Parses a civil date as the layout `2006-01-02`: `(year, month, day)` or the parse error

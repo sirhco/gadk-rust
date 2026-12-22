@@ -27,7 +27,8 @@
 //! both `None`, distinct from `{}`), and a list of raw YAML nodes is `Vec<Document>`. The
 //! genai `GenerateContentConfig` is not a config struct: it decodes into gadk-genai's type with
 //! default keys ([`gadk_goyaml::Options::key_for`]: the field name lowercased,
-//! `systeminstruction`). `omitempty` only affects encoding and is not represented.
+//! `systeminstruction`). To build a config struct in code, start from its `default()` and set the
+//! fields you need: they are all `#[non_exhaustive]`. `omitempty` only affects encoding and is not represented.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -45,6 +46,7 @@ use crate::{ConfigError, Registry};
 /// A reference to a function or callback by registered name.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, rename = "gadk_configurable::config::CodeConfig")]
+#[non_exhaustive]
 pub struct CodeConfig {
     /// The `name` key: the registered name (`my_pkg.security.Check`).
     pub name: String,
@@ -55,6 +57,7 @@ pub struct CodeConfig {
 /// A reference to a sub-agent.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, rename = "gadk_configurable::config::AgentRefConfig")]
+#[non_exhaustive]
 pub struct AgentRefConfig {
     /// The `config_path` key: another agent's YAML file.
     pub config_path: String,
@@ -65,6 +68,7 @@ pub struct AgentRefConfig {
 /// A tool or toolset reference with its arguments.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, rename = "gadk_configurable::config::ToolConfig")]
+#[non_exhaustive]
 pub struct ToolConfig {
     /// The `name` key.
     pub name: String,
@@ -76,6 +80,7 @@ pub struct ToolConfig {
 /// decodes it first to read `agent_class`.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, rename = "gadk_configurable::config::BaseAgentConfig")]
+#[non_exhaustive]
 pub struct BaseAgentConfig {
     /// The `agent_class` key (empty → `LlmAgent`).
     pub agent_class: String,
@@ -102,6 +107,7 @@ pub struct BaseAgentConfig {
 /// The LLM agent config: the base agent fields plus the LLM agent's own.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, rename = "gadk_configurable::config::LlmAgentYamlConfig")]
+#[non_exhaustive]
 pub struct LlmAgentYamlConfig {
     /// Same as [`BaseAgentConfig::agent_class`].
     pub agent_class: String,
@@ -143,6 +149,7 @@ pub struct LlmAgentYamlConfig {
 /// The loop agent config: the base agent fields plus `max_iterations`.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, rename = "gadk_configurable::config::LoopAgentYamlConfig")]
+#[non_exhaustive]
 pub struct LoopAgentYamlConfig {
     /// Same as [`BaseAgentConfig::agent_class`].
     pub agent_class: String,
@@ -169,6 +176,7 @@ pub struct LoopAgentYamlConfig {
 /// The parallel agent config: the base agent fields only.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, rename = "gadk_configurable::config::ParallelAgentYamlConfig")]
+#[non_exhaustive]
 pub struct ParallelAgentYamlConfig {
     /// Same as [`BaseAgentConfig::agent_class`].
     pub agent_class: String,
@@ -196,6 +204,7 @@ pub struct ParallelAgentYamlConfig {
     default,
     rename = "gadk_configurable::config::SequentialAgentYamlConfig"
 )]
+#[non_exhaustive]
 pub struct SequentialAgentYamlConfig {
     /// Same as [`BaseAgentConfig::agent_class`].
     pub agent_class: String,
@@ -240,6 +249,7 @@ fn null_as_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<St
 /// The workflow agent config: the base agent fields plus `edges` and `max_concurrency`.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, rename = "gadk_configurable::config::WorkflowYamlConfig")]
+#[non_exhaustive]
 pub struct WorkflowYamlConfig {
     /// Same as [`BaseAgentConfig::agent_class`].
     pub agent_class: String,
@@ -268,6 +278,7 @@ pub struct WorkflowYamlConfig {
 /// A function node of a workflow.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, rename = "gadk_configurable::config::FunctionNodeYamlConfig")]
+#[non_exhaustive]
 pub struct FunctionNodeYamlConfig {
     /// The `name` key.
     pub name: String,
@@ -282,6 +293,7 @@ pub struct FunctionNodeYamlConfig {
 /// A join node of a workflow.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, rename = "gadk_configurable::config::JoinNodeYamlConfig")]
+#[non_exhaustive]
 pub struct JoinNodeYamlConfig {
     /// The `name` key.
     pub name: String,
@@ -290,6 +302,7 @@ pub struct JoinNodeYamlConfig {
 /// A tool node of a workflow.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, rename = "gadk_configurable::config::ToolNodeYamlConfig")]
+#[non_exhaustive]
 pub struct ToolNodeYamlConfig {
     /// The `name` key.
     pub name: String,
@@ -304,7 +317,7 @@ pub struct ToolNodeYamlConfig {
 }
 
 /// The serde names of every yaml-tagged config struct (their keys are the field names).
-pub const VERBATIM_STRUCTS: [&str; 12] = [
+pub(crate) const VERBATIM_STRUCTS: [&str; 12] = [
     "gadk_configurable::config::CodeConfig",
     "gadk_configurable::config::AgentRefConfig",
     "gadk_configurable::config::ToolConfig",
@@ -319,27 +332,28 @@ pub const VERBATIM_STRUCTS: [&str; 12] = [
     "gadk_configurable::config::ToolNodeYamlConfig",
 ];
 
-static OPTIONS: LazyLock<Options> = LazyLock::new(|| Options {
-    verbatim_structs: VERBATIM_STRUCTS.into_iter().collect(),
-    ..Default::default()
+static OPTIONS: LazyLock<Options> = LazyLock::new(|| {
+    let mut options = Options::default();
+    options.verbatim_structs.extend(VERBATIM_STRUCTS);
+    options
 });
 
-static STRICT_OPTIONS: LazyLock<Options> = LazyLock::new(|| Options {
-    strict: true,
+static STRICT_OPTIONS: LazyLock<Options> = LazyLock::new(|| {
+    let mut options = OPTIONS.clone();
+    options.strict = true;
     // Node files name their type in a key that their structs do not hold.
-    ignored_keys: [
+    for node in [
         "gadk_configurable::config::FunctionNodeYamlConfig",
         "gadk_configurable::config::JoinNodeYamlConfig",
         "gadk_configurable::config::ToolNodeYamlConfig",
-    ]
-    .into_iter()
-    .map(|node| (node, "agent_class"))
-    .collect(),
-    ..OPTIONS.clone()
+    ] {
+        options.ignored_keys.insert((node, "agent_class"));
+    }
+    options
 });
 
-/// The gadk-goyaml options for the config structs: [`VERBATIM_STRUCTS`] verbatim, everything
-/// else (genai types) with their default keys.
+/// The gadk-goyaml options for the config structs: the structs of this module verbatim,
+/// everything else (genai types) with their default keys.
 pub fn options() -> &'static Options {
     &OPTIONS
 }

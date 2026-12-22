@@ -21,7 +21,9 @@ use std::sync::Arc;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use gadk_agent::{AgentConfig, new_agent};
-use gadk_configurable::{ConfigError, InstructionResolver, ModelResolver, Registry, config};
+use gadk_configurable::{
+    ConfigError, InstructionResolver, LoadCtx, ModelResolver, Registry, config,
+};
 use gadk_engine::llm::InstructionProvider;
 use gadk_engine::testutil::{MockModel, TestAgentRunner, collect_events};
 use gadk_genai::{Content, ROLE_MODEL};
@@ -661,4 +663,30 @@ async fn a_long_running_tool_that_names_itself_is_an_error() {
         e.contains("LongRunningFunctionTool cannot name itself in 'func'"),
         "{e}"
     );
+}
+
+/// The public structs are `#[non_exhaustive]`: a default with its fields set replaces a literal.
+#[test]
+fn callers_can_build_the_public_structs() {
+    let mut tool = config::ToolConfig::default();
+    tool.name = "exit_loop".to_owned();
+    let mut sub = config::AgentRefConfig::default();
+    sub.config_path = "sub.yaml".to_owned();
+    let mut agent = config::LlmAgentYamlConfig::default();
+    agent.name = "a".to_owned();
+    agent.model = "m".to_owned();
+    agent.instruction_prompt = Some("greeting".to_owned());
+    agent.sub_agents.push(sub);
+    agent.tools.push(tool);
+    let text = b"name: a\nmodel: m\ninstruction_prompt: greeting\n\
+                 sub_agents: [{config_path: sub.yaml}]\ntools: [{name: exit_loop}]\n";
+    assert_eq!(
+        config::unmarshal::<config::LlmAgentYamlConfig>(text).unwrap(),
+        agent
+    );
+
+    let mut ctx = LoadCtx::default();
+    ctx.sub_agents = Some(Arc::default());
+    let ctx = ctx.with_parent_path(Path::new("/agents"));
+    assert_eq!(ctx.parent_path.as_deref(), Some(Path::new("/agents")));
 }

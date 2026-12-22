@@ -24,6 +24,7 @@ use std::fmt;
 /// Every error the crate returns. `Display` is yaml.v3's text, with Rust type names (see the
 /// module docs).
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// A `failf` error: the complete text including the `yaml: ` prefix
     /// (`yaml: line 1: did not find expected key`, `yaml: unknown anchor 'a' referenced`).
@@ -90,6 +91,7 @@ impl serde::de::Error for Error {
 /// Returned when one or more fields in the YAML document cannot be
 /// decoded into the requested types.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TypeError {
     /// The individual messages, in document order (`line 3: cannot unmarshal !!str `x` into i64`).
     pub errors: Vec<String>,

@@ -35,6 +35,7 @@ use crate::govalue::GoMap;
 
 /// All recordings in chronological order.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Recordings {
     /// The `recordings` key.
     pub recordings: Vec<Recording>,
@@ -42,6 +43,7 @@ pub struct Recordings {
 
 /// A single interaction recording, ordered by request timestamp.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct Recording {
     /// The `user_message_index` key (0-based).
     pub user_message_index: i64,
@@ -58,6 +60,7 @@ pub struct Recording {
 
 /// A paired LLM request and its responses.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct LlmRecording {
     /// The `llm_request` key.
     pub llm_request: Option<LlmRequestView>,
@@ -67,6 +70,7 @@ pub struct LlmRecording {
 
 /// A paired tool call and response.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct ToolRecording {
     /// The `tool_call` key.
     pub tool_call: Option<RecordedFunctionCall>,
@@ -76,6 +80,7 @@ pub struct ToolRecording {
 
 /// The LLM request as recorded (untagged: keys `model`, `contents`, `config`, `tools`).
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct LlmRequestView {
     /// The model name.
     pub model: String,
@@ -104,6 +109,7 @@ impl From<&LlmRequest> for LlmRequestView {
 
 /// A function call as recorded, every field in declaration order.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct RecordedFunctionCall {
     /// The call id.
     pub id: String,
@@ -119,6 +125,7 @@ pub struct RecordedFunctionCall {
 
 /// A function response as recorded, every field in declaration order.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
 pub struct RecordedFunctionResponse {
     /// Whether the response continues.
     pub will_continue: Option<bool>,
