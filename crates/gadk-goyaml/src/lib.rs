@@ -75,7 +75,12 @@ pub struct Options {
     /// Whether a mapping key that no field of its struct accepts is an error, reported with the
     /// other type errors as `line N: unknown key <path>` (`tools[0].nmae`). Keys an
     /// [`InlineMap`] would collect are unknown too. Free-form values ([`GoValue`], maps,
-    /// [`Document`]) accept every key. yaml.v3 calls this `KnownFields`; off by default.
+    /// [`Document`]) accept every key; a null key of a struct is reported as `null`. yaml.v3 calls
+    /// this `KnownFields`; off by default.
+    ///
+    /// [`unmarshal`] also reports a document after the first as `line N: only one document is
+    /// allowed`, because it would be ignored. An empty one (a trailing `---` or `...`, with or
+    /// without comments) is accepted. [`Decoder::decode`] reads any number of documents.
     pub strict: bool,
     /// (struct name, YAML key) pairs that [`strict`](Self::strict) accepts although the struct has
     /// no such field.
@@ -122,18 +127,45 @@ pub fn marshal_node(doc: &Document, at: NodeId) -> Result<Vec<u8>, Error> {
 /// Decodes the first document of `data` into a serde type by yaml.v3's rules (an empty stream
 /// decodes the zero node, i.e. as null). Type errors are collected and returned together as
 /// [`Error::Type`] (yaml.v3 also returns the partly decoded value; see [`from_node_partial`]).
+/// Later documents are ignored, or an error with [`Options::strict`].
 pub fn unmarshal<T: serde::de::DeserializeOwned>(data: &[u8], opts: &Options) -> Result<T, Error> {
     let mut p = node::new_parser(data);
     let parsed = p.parse();
+    let rest = match &parsed {
+        Ok(Some(_)) if opts.strict => only_empty_documents(&mut p),
+        _ => Ok(()),
+    };
     p.destroy();
-    match parsed? {
+    let value = match parsed? {
         Some(n) => de::from_node(&p.arena, n, opts),
         // An empty stream: serde builds the value from the zero node (null).
         None => {
             let zero = Document::default();
             de::from_node(&zero, zero.root(), opts)
         }
+    }?;
+    rest.map(|()| value)
+}
+
+/// Reads the rest of the stream: an error at the first document that holds anything.
+fn only_empty_documents(p: &mut node::Parser<'_>) -> Result<(), Error> {
+    while let Some(doc) = p.parse()? {
+        let doc = &p.arena[doc];
+        // A `---` with nothing after it is a document holding a plain scalar without text.
+        let empty = doc.content.iter().all(|&n| {
+            let n = &p.arena[n];
+            n.kind == Kind::Scalar
+                && n.value.is_empty()
+                && n.style.is_empty()
+                && n.anchor.is_empty()
+        });
+        if !empty {
+            return Err(Error::Type(TypeError {
+                errors: vec![format!("line {}: only one document is allowed", doc.line)],
+            }));
+        }
     }
+    Ok(())
 }
 
 /// Encodes a serde value as one YAML document.

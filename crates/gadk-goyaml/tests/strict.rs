@@ -172,3 +172,77 @@ fn ignored_keys_are_accepted_in_the_named_struct_only() {
         "yaml: unmarshal errors:\n  line 1: unknown key kind\n  line 2: unknown key one.other"
     );
 }
+
+#[test]
+fn a_null_key_is_unknown_in_a_struct() {
+    for (yaml, path) in [
+        ("~: 1", "null"),
+        ("name: x\n? \n: 1", "null"),
+        ("one: {null: 1}", "one.null"),
+        ("one: {<<: {~: 1}, name: a}", "one.null"),
+        ("one: {<<: {~: 1}, ~: 2}", "one.null"),
+    ] {
+        let err = unmarshal::<Root>(yaml.as_bytes(), &strict()).unwrap_err();
+        let line = if yaml.contains('?') { 2 } else { 1 };
+        assert_eq!(
+            err.to_string(),
+            format!("yaml: unmarshal errors:\n  line {line}: unknown key {path}"),
+            "{yaml}"
+        );
+        unmarshal::<Root>(yaml.as_bytes(), &Options::default()).unwrap();
+    }
+    assert_eq!(
+        shapes_error("empty: {~: 1}"),
+        "yaml: unmarshal errors:\n  line 1: unknown key empty.null"
+    );
+    let free: BTreeMap<Option<String>, i64> = unmarshal(b"~: 1\n", &strict()).unwrap();
+    assert_eq!(free[&None], 1);
+}
+
+#[test]
+fn a_second_document_is_an_error() {
+    for (yaml, line) in [
+        ("name: a\n---\nnmae: b\n", 2),
+        ("name: a\n---\n---\nname: b\n", 3),
+        ("name: a\n...\n---\n[]\n", 3),
+        ("---\n---\nname: a\n", 2),
+        ("name: a\n--- ~\n", 2),
+        ("name: a\n--- ''\n", 2),
+    ] {
+        let err = unmarshal::<Root>(yaml.as_bytes(), &strict()).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("yaml: unmarshal errors:\n  line {line}: only one document is allowed"),
+            "{yaml}"
+        );
+        unmarshal::<Root>(yaml.as_bytes(), &Options::default()).unwrap();
+    }
+    let broken = b"name: a\n---\nname: [\n";
+    let err = unmarshal::<Root>(broken, &strict()).unwrap_err();
+    assert!(err.to_string().starts_with("yaml: line "), "{err}");
+    unmarshal::<Root>(broken, &Options::default()).unwrap();
+}
+
+#[test]
+fn a_trailing_document_marker_is_accepted() {
+    for yaml in [
+        "name: a\n---\n",
+        "name: a\n---",
+        "name: a\n...\n",
+        "---\nname: a\n...\n---\n# end\n",
+        "name: a\n---\n---\n",
+    ] {
+        let root: Root = unmarshal(yaml.as_bytes(), &strict()).unwrap();
+        assert_eq!(root.name, "a", "{yaml}");
+    }
+}
+
+#[test]
+fn a_decoder_reads_every_document_in_strict_mode() {
+    let mut decoder = gadk_goyaml::Decoder::new(&b"name: a\n---\nname: b\n"[..]);
+    let mut names = Vec::new();
+    while let Some(root) = decoder.decode::<Root>(&strict()).unwrap() {
+        names.push(root.name);
+    }
+    assert_eq!(names, ["a", "b"]);
+}

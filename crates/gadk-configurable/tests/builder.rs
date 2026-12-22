@@ -457,3 +457,43 @@ async fn every_strict_error_names_its_file_once() {
         "failed to parse workflow edges: join node 'name' is required"
     );
 }
+
+/// A second document and a null key would be dropped silently; strict mode reports them.
+#[tokio::test]
+async fn strict_mode_reports_a_second_document_and_a_null_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = with_custom_classes(strict());
+    let lenient = with_custom_classes(
+        Registry::builder()
+            .model_resolver(Arc::new(Stub::default()))
+            .build(),
+    );
+    for (text, want) in [
+        (
+            "name: a\nmodel: m\n---\ninstruction: lost\n",
+            "line 3: only one document is allowed",
+        ),
+        (
+            "agent_class: Custom\nname: a\n---\ncolour: lost\n",
+            "line 3: only one document is allowed",
+        ),
+        ("name: a\nmodel: m\n~: 1\n", "line 3: unknown key null"),
+        (
+            "agent_class: Checked\nname: a\n~: 1\n",
+            "line 3: unknown key null",
+        ),
+    ] {
+        let path = write(&dir, "a.yaml", text);
+        let e = load_err(&r, &path).await;
+        assert!(e.contains("a.yaml") && e.contains(want), "{text}: {e}");
+        // A custom class's own keys are its factory's to check.
+        if !text.contains("Checked") {
+            let e = lenient.check_file(&path).unwrap_err().to_string();
+            assert!(e.contains("a.yaml") && e.contains(want), "{text}: {e}");
+        }
+        lenient.from_config(&path).await.unwrap();
+    }
+    let path = write(&dir, "a.yaml", "---\nname: a\nmodel: m\n...\n---\n");
+    r.from_config(&path).await.unwrap();
+    r.check_file(&path).unwrap();
+}

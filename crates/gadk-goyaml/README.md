@@ -5,7 +5,8 @@ A pure-Rust YAML library that reproduces
 writes YAML exactly as ADK does. `gadk-configurable` uses it to load agents. For general use prefer a
 maintained YAML crate: this one follows yaml.v3's rules, not serde's usual ones.
 
-`Options::strict` turns unknown keys into errors that name the key's path.
+`Options::strict` turns unknown keys into errors that name the key's path, and makes `unmarshal`
+reject a second document.
 
 - Module layout: `yamlh.rs` (token, event and parser/emitter types), `api.rs` (parser and emitter
   construction and handlers), `reader.rs`, `scanner.rs`, `parser.rs`, `emitter.rs` and

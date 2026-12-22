@@ -326,7 +326,8 @@ impl RegistryBuilder {
     }
 
     /// Makes an unknown key in any file a load error naming the key's path, and names the file in
-    /// every error of a file.
+    /// every error of a file. A null key and a second YAML document, which are ignored otherwise,
+    /// are errors too; a trailing `---` or `...` with nothing after it is not.
     ///
     /// The loader cannot know the own keys of an agent class added with [`Registry::register`].
     /// In such a file it checks only the keys inside the fields every agent shares

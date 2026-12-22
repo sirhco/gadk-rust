@@ -368,6 +368,8 @@ pub fn unmarshal_strict<T: DeserializeOwned>(
 }
 
 /// Decodes a config struct of this crate strictly.
+///
+/// A null key and a second document in the file are errors too ([`Options::strict`]).
 pub(crate) fn decode_strict<T: DeserializeOwned>(data: &[u8]) -> Result<T, gadk_goyaml::Error> {
     gadk_goyaml::unmarshal(data, &STRICT_OPTIONS)
 }

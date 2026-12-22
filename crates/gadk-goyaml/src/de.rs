@@ -1577,7 +1577,21 @@ impl<'a, 'o> MapWalk<'a, 'o> {
                         self.segment = self.d.opts.strict.then(|| doc[kn].value.clone());
                         return Ok(Some(Yield::Pair(kn, vn)));
                     };
+                    let errors = self.d.terrors.len();
                     let Some(sname) = unmarshal_string(self.d, doc, kn)? else {
+                        // A key that is not a scalar was reported; a null one was not.
+                        if self.d.opts.strict && self.d.terrors.len() == errors {
+                            if let Some(mf) = mf {
+                                if mf.contains(&GoValue::Null) {
+                                    continue;
+                                }
+                                mf.push(GoValue::Null);
+                            }
+                            let path = key_path(&self.d.path, "null");
+                            self.d
+                                .terrors
+                                .push(format!("line {}: unknown key {path}", doc[kn].line));
+                        }
                         continue;
                     };
                     if let Some(mf) = mf {
