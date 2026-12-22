@@ -28,7 +28,8 @@
 //! genai `GenerateContentConfig` is not a config struct: it decodes into gadk-genai's type with
 //! default keys ([`gadk_goyaml::Options::key_for`]: the field name lowercased,
 //! `systeminstruction`). To build a config struct in code, start from its `default()` and set the
-//! fields you need: they are all `#[non_exhaustive]`. `omitempty` only affects encoding and is not represented.
+//! fields you need: they are all `#[non_exhaustive]`. `omitempty` only affects encoding and is not
+//! represented.
 
 use std::collections::BTreeSet;
 use std::fmt;
