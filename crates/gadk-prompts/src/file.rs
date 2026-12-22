@@ -27,6 +27,7 @@ use crate::model::{Label, NewVersion, PromptVersion, VersionMeta, content_hash, 
 use crate::rollout::{Rollout, RolloutSnapshot};
 use crate::snapshot::{PromptEntry, PromptSnapshot};
 use crate::store::{PromptStore, StoreError};
+use crate::yaml_error::describe;
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -60,6 +61,9 @@ impl PromptFile {
 /// serialised per prompt by an exclusive `<file>.lock`; a lock left by a crashed writer must be
 /// removed by hand (the timeout error names it). For many concurrent writers prefer a
 /// transactional store.
+///
+/// A file that does not parse is a [`StoreError::Decode`] with its path, the line and column and,
+/// where known, the field. It never quotes the file, which may hold a secret pasted by mistake.
 ///
 /// Each label's rollout is kept in the prompt's file under `rollouts` (no key when there are
 /// none).
@@ -197,7 +201,7 @@ fn read_file(path: &Path) -> Result<Option<PromptFile>, StoreError> {
     match std::fs::read_to_string(path) {
         Ok(s) => serde_saphyr::from_str(&s)
             .map(Some)
-            .map_err(|e| StoreError::Decode(format!("{}: {e}", path.display()))),
+            .map_err(|e| StoreError::Decode(format!("{}: {}", path.display(), describe(&e, &s)))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(io(path, e)),
     }

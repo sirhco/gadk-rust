@@ -40,3 +40,4 @@ gadk-session = { workspace = true }
 opentelemetry_sdk = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber = { workspace = true }

@@ -38,6 +38,7 @@ mod registry;
 mod rollout;
 mod snapshot;
 mod store;
+mod yaml_error;
 
 pub use file::FileStore;
 pub use model::{

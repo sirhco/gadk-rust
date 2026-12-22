@@ -47,6 +47,9 @@ the public API.
 - `gadk-openai`: a Responses API reply without `usage` has `usage_metadata` `None`, as on the Chat
   Completions API. Before, it was all zeros, which looked like a call that cost nothing. ADK-Go still
   reports zeros.
+- `gadk-prompts`: the error of a prompt file that does not parse, and the registry's refresh
+  warning, no longer quote the file, which may hold a secret pasted by mistake. They name the file,
+  the line and column and, where known, the field.
 - `gadk-prompts`: `FileStore` skips files and directories whose name starts with `.`. In a Kubernetes
   ConfigMap volume it loaded every prompt three times, also as `..data/<name>` and
   `..<timestamp>/<name>`.
