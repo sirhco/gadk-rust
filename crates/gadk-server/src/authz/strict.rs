@@ -26,6 +26,10 @@ struct Strict;
 /// keys is answered with 403. To let some callers write app state, wrap this in an [`Authorizer`]
 /// that passes [`can_act_as_user`](Authorizer::can_act_as_user) on and decides
 /// [`can_write_app_state`](Authorizer::can_write_app_state) itself.
+///
+/// This covers what a request brings along, not all ways to `app:` state: the agent's own tools,
+/// callbacks and `output_key` can still write it on a caller's words, and the Agent Engine server
+/// asks no authorizer.
 pub fn strict() -> Arc<dyn Authorizer> {
     Arc::new(Strict)
 }

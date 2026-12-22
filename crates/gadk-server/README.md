@@ -87,6 +87,18 @@ tools and callbacks write is not checked.
 from the stored value. The Agent Engine server has no authorizer, so its `async_create_session`
 stores the state it gets.
 
+So `strict()` closes the direct ways through the REST API, and is not complete protection of `app:`
+state. What remains:
+
+- A caller talks to the agent. If a tool or callback writes an `app:` key, or an `output_key` is
+  one, the caller can influence the value through the conversation, or through history sent with a
+  create-session request. Check in the tool who may change what.
+- The Agent Engine server, as above.
+- Code of your own that writes to the session service, and other programs on the same database.
+- Values stored before `strict()` refused them. Review the `app:` state of a running app once.
+
+Do not put an `app:` key into an instruction (`{app:policy}`) if any of these can write it.
+
 ## Events in a create-session request
 
 A create-session body can bring `events`, for example to recreate a session from exported history.

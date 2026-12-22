@@ -52,6 +52,9 @@ the public API.
   So does a server without an authorizer or with `authz::noop()`.
   - A client that sends back the whole state it read with a run, as the web UI does after its state
     was edited, gets a 403 if that state has `app:` keys.
+  - This is not complete protection of `app:` state. A caller can still influence what the agent's
+    tools, callbacks and `output_key` write, the Agent Engine server has no authorizer, and values
+    stored earlier stay. See "App state" in the crate's README.
   - If your own `Authorizer` wraps `strict()`, pass `can_write_app_state` on to it; otherwise app
     state stays open.
 - `gadk-server`: the events of a create-session request can no longer make a tool or a workflow node
