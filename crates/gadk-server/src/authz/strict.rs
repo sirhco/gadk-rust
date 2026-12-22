@@ -22,7 +22,10 @@ use crate::authn::Caller;
 
 struct Strict;
 
-/// The caller may act only as itself.
+/// The caller may act only as itself, and may not write app state: a request that brings `app:`
+/// keys is answered with 403. To let some callers write app state, wrap this in an [`Authorizer`]
+/// that passes [`can_act_as_user`](Authorizer::can_act_as_user) on and decides
+/// [`can_write_app_state`](Authorizer::can_write_app_state) itself.
 pub fn strict() -> Arc<dyn Authorizer> {
     Arc::new(Strict)
 }
@@ -38,5 +41,13 @@ impl Authorizer for Strict {
         Err(AuthzError(Some(
             "caller doesn't match the provided userID".into(),
         )))
+    }
+
+    fn can_write_app_state(
+        &self,
+        _caller: Option<&Caller>,
+        _app_name: &str,
+    ) -> Result<(), AuthzError> {
+        Err(AuthzError(Some("caller may not write app state".into())))
     }
 }

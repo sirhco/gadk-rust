@@ -12,8 +12,9 @@ Inbound requests can be authenticated and authorized:
   403 for a refused principal). Built-ins: `noop`, `header` (user ID from a header),
   `identity_aware_proxy` (Cloud IAP headers), `google_oidc` (Google-signed ID tokens from
   allowed service accounts) and `custom` (a closure).
-- `authz`: an `Authorizer` decides whether the caller may act as the user a request names.
-  Built-ins: `noop` (allow all) and `strict` (only as itself).
+- `authz`: an `Authorizer` decides whether the caller may act as the user a request names, and
+  whether it may send app state. Built-ins: `noop` (allow all) and `strict` (only as itself, no app
+  state).
 
 The `agentengine` module (feature `agentengine`, off by default) is the Vertex AI Agent Engine
 server: the `/reasoning_engine` and `/stream_reasoning_engine` handler an Agent Engine
@@ -71,6 +72,20 @@ Paths are relative to where the router is mounted; the launcher's `api` sublaunc
 not in this table: the launcher mounts them at `POST /apps/{app_name}/trigger/pubsub` and
 `…/trigger/eventarc`, also under `/api` by default (each trigger sublauncher has its own
 `-path_prefix`).
+
+## App state
+
+State keys that start with `app:` are shared by every user of an app. A request that brings one, in
+the `state` or an event (`actions.stateDelta`) of a create-session body or in the `stateDelta` of
+`/run` or `/run_sse`, needs the authorizer's `can_write_app_state`. Without it the answer is `403`
+with a text that names the keys, and nothing is stored or run. `authz::strict()` refuses every
+caller; without an authorizer, and with `authz::noop()`, every caller may. A custom `Authorizer`
+allows it unless it implements the method, also when it wraps `strict()`. State that the agent's own
+tools and callbacks write is not checked.
+
+`PATCH` of a session never writes `app:`, `user:` or `temp:` keys: it answers `400` when one differs
+from the stored value. The Agent Engine server has no authorizer, so its `async_create_session`
+stores the state it gets.
 
 ## Session rewind
 

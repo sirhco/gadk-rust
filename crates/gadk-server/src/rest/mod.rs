@@ -126,7 +126,8 @@ pub struct ServerConfig {
     ///
     /// [`authn::noop`]: crate::authn::noop
     pub authenticator: Option<Arc<dyn Authenticator>>,
-    /// Decides whether the caller may act as the path's user; `None` is [`authz::noop`].
+    /// Decides whether the caller may act as the path's user and may send app state (`app:` keys);
+    /// `None` is [`authz::noop`].
     ///
     /// [`authz::noop`]: crate::authz::noop
     pub authorizer: Option<Arc<dyn Authorizer>>,

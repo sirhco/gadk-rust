@@ -35,7 +35,7 @@ use http::{HeaderValue, Method, StatusCode};
 use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
-use super::handlers::{forbid_unless_can_act_as, session_error_text};
+use super::handlers::{forbid_app_state, forbid_unless_can_act_as, session_error_text};
 use crate::authz::{self, Authorizer};
 use crate::mux::WriteDeadline;
 use crate::rest::Timeout;
@@ -192,6 +192,14 @@ impl RuntimeApiController {
         ) {
             return Ok(resp);
         }
+        if let Some(resp) = forbid_app_state(
+            &*self.authorizer,
+            &parts.extensions,
+            &run_agent_request.app_name,
+            &run_agent_request.state_delta,
+        ) {
+            return Ok(resp);
+        }
         let session_events = self.run_agent(run_agent_request).await?;
         // An empty list, not `null`, for a run that produced no events: clients expect a list.
         let events: Vec<Event> = session_events
@@ -253,6 +261,14 @@ impl RuntimeApiController {
             &*self.authorizer,
             &parts.extensions,
             &run_agent_request.user_id,
+        ) {
+            return resp;
+        }
+        if let Some(resp) = forbid_app_state(
+            &*self.authorizer,
+            &parts.extensions,
+            &run_agent_request.app_name,
+            &run_agent_request.state_delta,
         ) {
             return resp;
         }

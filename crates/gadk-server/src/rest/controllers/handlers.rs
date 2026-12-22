@@ -17,15 +17,19 @@
 //! platform, the authorization check, decoding an optional JSON body and answering with an empty
 //! JSON response. JSON responses and status errors live in the crate-private `rest::http_error`.
 
+use std::collections::BTreeSet;
+
 use axum::body::Body;
 use gadk_platform::{Platform, go_quote};
-use gadk_session::SessionError;
+use gadk_session::{KEY_PREFIX_APP, SessionError};
 use http::header::CONTENT_TYPE;
 use http::{HeaderValue, StatusCode};
 use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
 
 use crate::authn::Caller;
 use crate::authz::{Authorizer, write_http_status_for_auth_error};
+use crate::rest::http_error::http_error;
 use crate::rest::routing::{PathVars, Request, Response};
 
 /// The matched route's path variables (empty when the request carries none).
@@ -57,6 +61,41 @@ pub(crate) fn forbid_unless_can_act_as(
         .can_act_as_user(caller, user_id)
         .err()
         .map(|e| write_http_status_for_auth_error(Some(&e)))
+}
+
+/// `Some(403 response)` when one of `states`, which the request brings, has an `app:` key and the
+/// [`Caller`] among the request's `extensions` may not write the app state of `app_name`. The body
+/// names the keys, never their values. Every handler that stores or runs with state from a request
+/// must call this first.
+///
+/// The prefix is matched exactly, as `gadk_session::extract_state_deltas` does when a session
+/// service stores a delta: `App:x` is a key of the session.
+pub(crate) fn forbid_app_state<'a>(
+    authorizer: &dyn Authorizer,
+    extensions: &http::Extensions,
+    app_name: &str,
+    states: impl IntoIterator<Item = &'a Map<String, Value>>,
+) -> Option<Response> {
+    let keys: BTreeSet<&str> = states
+        .into_iter()
+        .flat_map(Map::keys)
+        .map(String::as_str)
+        .filter(|k| k.starts_with(KEY_PREFIX_APP))
+        .collect();
+    if keys.is_empty() {
+        return None;
+    }
+    let err = authorizer
+        .can_write_app_state(extensions.get::<Caller>(), app_name)
+        .err()?;
+    let keys: Vec<String> = keys.into_iter().map(go_quote).collect();
+    Some(http_error(
+        StatusCode::FORBIDDEN,
+        &format!(
+            "forbidden: {err}; remove the state keys [{}]",
+            keys.join(" ")
+        ),
+    ))
 }
 
 /// Decodes an optional JSON request body: an empty (or all-whitespace) body and a JSON `null` leave

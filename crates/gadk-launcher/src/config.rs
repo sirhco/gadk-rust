@@ -99,8 +99,8 @@ pub struct Config {
     /// origin and DNS-rebinding checks off). The web launcher's `-allow_origins` flag appends to
     /// it, and a sub-launcher appends the origins it serves in `setup_subrouters`.
     pub allowed_origins: Vec<String>,
-    /// Checks that the calling user and the user in the payload match. `None`
-    /// uses `authz::noop()`.
+    /// Checks that the calling user and the user in the payload match, and that the caller may send
+    /// app state (`app:` keys). `None` uses `authz::noop()`.
     #[cfg(feature = "web")]
     pub authorizer: Option<Arc<dyn gadk_server::authz::Authorizer>>,
     /// Context compaction for every session the launcher's runners drive

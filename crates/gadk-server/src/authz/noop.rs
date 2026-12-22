@@ -22,7 +22,7 @@ use crate::authn::Caller;
 
 struct Noop;
 
-/// Any caller may act as any user.
+/// Any caller may act as any user and write app state.
 pub fn noop() -> Arc<dyn Authorizer> {
     Arc::new(Noop)
 }

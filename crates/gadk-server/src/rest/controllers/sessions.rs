@@ -30,8 +30,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::handlers::{
-    decode_optional_json_body, encode_nil_json_response, forbid_unless_can_act_as, path_vars,
-    request_platform, session_error_text,
+    decode_optional_json_body, encode_nil_json_response, forbid_app_state,
+    forbid_unless_can_act_as, path_vars, request_platform, session_error_text,
 };
 use crate::authz::{self, Authorizer};
 use crate::rest::http_error::{encode_json_response, http_error};
@@ -73,7 +73,8 @@ impl SessionsApiController {
     }
 
     /// Creates the session (with the path's session ID, or one the
-    /// service assigns), appends the request's events and answers the session.
+    /// service assigns), appends the request's events and answers the session. App state in the
+    /// request, in `state` or in an event, needs [`Authorizer::can_write_app_state`].
     pub async fn create_session_handler(&self, req: Request) -> Response {
         let sid = match session_id_from_http_parameters(&path_vars(&req)) {
             Ok(sid) => sid,
@@ -84,10 +85,24 @@ impl SessionsApiController {
         {
             return resp;
         }
-        let create: CreateSessionRequest = match decode_optional_json_body(req.into_body()).await {
+        let (parts, body) = req.into_parts();
+        let create: CreateSessionRequest = match decode_optional_json_body(body).await {
             Ok(c) => c,
             Err(e) => return http_error(StatusCode::BAD_REQUEST, &e),
         };
+        let event_states = create
+            .events
+            .iter()
+            .flatten()
+            .filter_map(|e| e.actions.state_delta.as_ref());
+        if let Some(resp) = forbid_app_state(
+            &*self.authorizer,
+            &parts.extensions,
+            &sid.app_name,
+            create.state.iter().chain(event_states),
+        ) {
+            return resp;
+        }
         // Convert every event before creating anything, so an event the request cannot carry
         // is a 400 with no session left behind, rather than a 500 after the session is stored.
         let mut events = Vec::new();

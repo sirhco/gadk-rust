@@ -24,6 +24,8 @@ the public API.
   `#[non_exhaustive]`. Build the structs from their `default()`.
 - `gadk-server`: `lifecycle::shutdown_signal()` completes on SIGTERM or SIGINT, and
   `lifecycle::Readiness` serves a readiness route.
+- `gadk-server`: `Authorizer::can_write_app_state` decides whether a caller may send `app:` state for
+  an app. The default allows it, so existing implementations compile and behave as before.
 - `gadk-eval`: `Evaluator::plugin_config` applies plugins to every run.
 - `gadk-openai` and `gadk-anthropic`: `should_fail_over`, a failover check for
   `FallbackLlm::with_should_fail_over`. The default check does not know the errors of these crates,
@@ -31,6 +33,19 @@ the public API.
   refused connection. Set the new check on such a chain; the default check is unchanged. For OpenAI
   models it also moves on from a reply without text or a tool call, for example after a content
   filter.
+
+### Security
+
+- `gadk-server`: `authz::strict()` now refuses app state from requests. With it, a create-session
+  request with an `app:` key in `state` or in an event, and a `/run` or `/run_sse` request with one
+  in `stateDelta`, is answered with 403, and nothing is stored or run. Before, any user could change
+  what the agent told every other user, where an instruction uses such a key (`{app:policy}`).
+  `user:` and session keys, and state that the agent's own tools and callbacks write, work as before.
+  So does a server without an authorizer or with `authz::noop()`.
+  - A client that sends back the whole state it read with a run, as the web UI does after its state
+    was edited, gets a 403 if that state has `app:` keys.
+  - If your own `Authorizer` wraps `strict()`, pass `can_write_app_state` on to it; otherwise app
+    state stays open.
 
 ### Changed
 

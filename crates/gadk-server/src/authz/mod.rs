@@ -14,7 +14,7 @@
 // limitations under the License.
 
 //! Authorization for the ADK REST API: whether the authenticated [`Caller`] may act as the user
-//! a request names.
+//! a request names, and whether it may write the state that all users of an app share.
 
 use http::StatusCode;
 
@@ -33,11 +33,32 @@ pub use strict::strict;
 #[error("authz: unauthorized{}", .0.as_ref().map(|c| format!(": {c}")).unwrap_or_default())]
 pub struct AuthzError(pub Option<String>);
 
-/// Decides whether the authenticated caller may act as the user a request names.
+/// Decides whether the authenticated caller may act as the user a request names, and whether it
+/// may write app state.
 pub trait Authorizer: Send + Sync {
     /// `Ok` iff `caller` (the request's authenticated [`Caller`] extension, `None` when the
     /// request carries none) may act as `user_id`.
     fn can_act_as_user(&self, caller: Option<&Caller>, user_id: &str) -> Result<(), AuthzError>;
+
+    /// `Ok` iff `caller` may write the app state of `app_name`: the `app:` keys, which every user
+    /// of the app shares and which its instructions can contain (`{app:policy}`).
+    ///
+    /// The REST API asks this, after [`can_act_as_user`](Self::can_act_as_user), when the `state`
+    /// or an event of a create-session request, or the `stateDelta` of `/run` or `/run_sse`, has
+    /// an `app:` key, whatever its value. An error is answered with 403, and nothing is stored or
+    /// run. State that the agent's own tools and callbacks write is not asked about.
+    ///
+    /// By default every caller may, as before this method existed. An authorizer that wraps
+    /// another one, such as [`strict`], must pass this call on too; otherwise it allows what the
+    /// inner one refuses.
+    fn can_write_app_state(
+        &self,
+        caller: Option<&Caller>,
+        app_name: &str,
+    ) -> Result<(), AuthzError> {
+        let _ = (caller, app_name);
+        Ok(())
+    }
 }
 
 /// A 403 response with the body `forbidden` or `forbidden: <err>`, framed like
@@ -75,5 +96,13 @@ mod tests {
         );
         assert!(strict().can_act_as_user(Some(&caller), "a").is_ok());
         assert!(noop().can_act_as_user(None, "anyone").is_ok());
+        assert_eq!(
+            strict()
+                .can_write_app_state(Some(&caller), "app")
+                .unwrap_err()
+                .to_string(),
+            "authz: unauthorized: caller may not write app state"
+        );
+        assert!(noop().can_write_app_state(None, "app").is_ok());
     }
 }
