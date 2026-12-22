@@ -19,8 +19,9 @@ use std::collections::BTreeMap;
 
 use gadk_goyaml::{GoValue, InlineMap, Options, unmarshal};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
 struct Item {
     name: String,
@@ -78,4 +79,96 @@ fn unknown_keys_are_ignored_or_collected_without_strict() {
     let root: Root = unmarshal(b"other: 1\none: {bad: 2}\n", &Options::default()).unwrap();
     assert_eq!(root.rest.get("other"), Some(&GoValue::Int(1)));
     assert!(root.one.is_some_and(|o| o.name.is_empty()));
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+struct Empty;
+
+#[derive(Debug, Deserialize, PartialEq)]
+enum Choice {
+    New(Item),
+    Pair(Item, Item),
+    St { x: i64 },
+    Unit,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Shapes {
+    choice: Option<Choice>,
+    choices: Vec<Choice>,
+    empty: Option<Empty>,
+    unit: Option<()>,
+    skipped: Option<IgnoredAny>,
+}
+
+fn shapes_error(yaml: &str) -> String {
+    unmarshal::<Shapes>(yaml.as_bytes(), &strict())
+        .unwrap_err()
+        .to_string()
+}
+
+#[test]
+fn paths_name_the_enum_variant() {
+    for (yaml, path) in [
+        ("choice: {New: {bad: 1}}", "choice.New.bad"),
+        ("choice: {St: {x: 1, bad: 1}}", "choice.St.bad"),
+        (
+            "choice: {Pair: [{name: a}, {bad: 1}]}",
+            "choice.Pair[1].bad",
+        ),
+        ("choices: [Unit, {New: {bad: 1}}]", "choices[1].New.bad"),
+    ] {
+        assert_eq!(
+            shapes_error(yaml),
+            format!("yaml: unmarshal errors:\n  line 1: unknown key {path}"),
+        );
+    }
+}
+
+#[test]
+fn unit_types_accept_no_key() {
+    for (yaml, path) in [
+        ("empty: {bad: 1}", "empty.bad"),
+        ("choice: {Unit: {bad: 1}}", "choice.Unit.bad"),
+        ("choice: {Unit: {<<: {bad: 1}}}", "choice.Unit.bad"),
+    ] {
+        assert_eq!(
+            shapes_error(yaml),
+            format!("yaml: unmarshal errors:\n  line 1: unknown key {path}"),
+        );
+        assert!(unmarshal::<Shapes>(yaml.as_bytes(), &Options::default()).is_ok());
+    }
+    let aliased = shapes_error("skipped: &a {bad: 1}\nchoice: {Unit: *a}\n");
+    assert!(aliased.contains("unknown key choice.Unit.bad"), "{aliased}");
+}
+
+#[test]
+fn values_without_keys_and_untyped_targets_still_decode() {
+    let yaml = b"choice: {Unit: {}}\nchoices: [Unit, {Unit: null}, {St: {x: 1}}]\nempty: {}\n\
+        unit: {any: 1}\nskipped: {any: 1}\n";
+    let shapes: Shapes = unmarshal(yaml, &strict()).unwrap();
+    assert!(matches!(shapes.choice, Some(Choice::Unit)));
+    assert!(matches!(
+        shapes.choices[..],
+        [Choice::Unit, Choice::Unit, Choice::St { x: 1 }]
+    ));
+    assert_eq!(shapes.empty, Some(Empty));
+    assert_eq!(shapes.unit, Some(()));
+    assert!(shapes.skipped.is_some());
+}
+
+#[test]
+fn ignored_keys_are_accepted_in_the_named_struct_only() {
+    let opts = Options {
+        ignored_keys: [("Item", "kind")].into_iter().collect(),
+        ..strict()
+    };
+    let err = unmarshal::<Root>(b"kind: r\none: {name: a, kind: i, other: 1}\n", &opts)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(
+        err,
+        "yaml: unmarshal errors:\n  line 1: unknown key kind\n  line 2: unknown key one.other"
+    );
 }

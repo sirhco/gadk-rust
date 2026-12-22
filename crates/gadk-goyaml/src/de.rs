@@ -957,6 +957,16 @@ impl<'a, 'o> NodeDe<'a, 'o> {
         visitor.visit_unit()
     }
 
+    /// Reports every key of mapping `n` as unknown ([`Options::strict`]), `name` being the unit
+    /// type it is decoded into: the walk of a struct without fields.
+    fn unknown_keys(&mut self, n: NodeId, name: &'static str) -> Result<(), Error> {
+        let mode = Mode::Struct { name, fields: &[] };
+        let mut walk = MapWalk::new(&mut *self.d, self.doc, n, mode);
+        while walk.next_yield()?.is_some() {}
+        self.d.good = true;
+        Ok(())
+    }
+
     /// An enum: a scalar names a unit variant, a one-pair mapping `{variant: value}` any
     /// variant; anything else is a type error, returned at once since serde
     /// has no zero enum value.
@@ -1133,7 +1143,18 @@ impl<'de> Deserializer<'de> for NodeDe<'_, '_> {
         name: &'static str,
         visitor: V,
     ) -> Result<V::Value, Error> {
-        self.run(|c, n| c.unit(n, name, visitor))
+        self.run(|c, n| {
+            let v = c.unit(n, name, visitor)?;
+            // Only a mapping with unique keys is good. `()` (`deserialize_unit`) is untyped, so
+            // it accepts every key.
+            if c.d.opts.strict
+                && c.d.good
+                && let Some(n) = n
+            {
+                c.unknown_keys(n, name)?;
+            }
+            Ok(v)
+        })
     }
 
     /// Newtypes are transparent, except the private markers: a [`Document`] field receives the
@@ -1840,12 +1861,16 @@ impl<'de, 'a, 'o> EnumAccess<'de> for MapVariant<'a, 'o> {
         self,
         seed: V,
     ) -> Result<(V::Value, VariantDe<'a, 'o>), Error> {
+        let segment = self.d.opts.strict.then(|| self.variant.clone());
         let variant: StringDeserializer<Error> = self.variant.into_deserializer();
         let v = seed.deserialize(variant)?;
         Ok((
             v,
             VariantDe {
-                value: NodeDe::new(self.d, self.doc, self.value),
+                d: self.d,
+                doc: self.doc,
+                value: self.value,
+                segment,
                 struct_name: self.struct_name,
             },
         ))
@@ -1854,25 +1879,50 @@ impl<'de, 'a, 'o> EnumAccess<'de> for MapVariant<'a, 'o> {
 
 /// The value of a `{variant: value}` enum.
 struct VariantDe<'a, 'o> {
-    value: NodeDe<'a, 'o>,
+    d: &'a mut DecodeState<'o>,
+    doc: &'a Document,
+    value: NodeId,
+    /// The path segment of the value (the variant as written), when the path is tracked.
+    segment: Option<String>,
     /// The variant's name: a struct variant's fields are keyed under it
     /// ([`Options::key_for`]), as `serialize_struct_variant` keys them.
     struct_name: &'static str,
 }
 
+impl<'o> VariantDe<'_, 'o> {
+    /// Decodes the value with the variant on the path.
+    fn decode<R>(self, f: impl FnOnce(NodeDe<'_, 'o>) -> Result<R, Error>) -> Result<R, Error> {
+        let (doc, value) = (self.doc, self.value);
+        self.d
+            .nested(self.segment, |d| f(NodeDe::new(d, doc, value)))
+    }
+}
+
 impl<'de> VariantAccess<'de> for VariantDe<'_, '_> {
     type Error = Error;
 
+    /// The value of a unit variant is not decoded; strict mode checks that it has no keys.
     fn unit_variant(self) -> Result<(), Error> {
-        Ok(())
+        if !self.d.opts.strict {
+            return Ok(());
+        }
+        let name = self.struct_name;
+        self.decode(|value| {
+            value.run(|c, n| match n {
+                Some(n) if c.doc[n].kind == Kind::Mapping && check_unique_keys(c.d, c.doc, n) => {
+                    c.unknown_keys(n, name)
+                }
+                _ => Ok(()),
+            })
+        })
     }
 
     fn newtype_variant_seed<T: DeserializeSeed<'de>>(self, seed: T) -> Result<T::Value, Error> {
-        seed.deserialize(self.value)
+        self.decode(|value| seed.deserialize(value))
     }
 
     fn tuple_variant<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value, Error> {
-        self.value.deserialize_tuple(len, visitor)
+        self.decode(|value| value.deserialize_tuple(len, visitor))
     }
 
     fn struct_variant<V: Visitor<'de>>(
@@ -1880,8 +1930,8 @@ impl<'de> VariantAccess<'de> for VariantDe<'_, '_> {
         fields: &'static [&'static str],
         visitor: V,
     ) -> Result<V::Value, Error> {
-        self.value
-            .deserialize_struct(self.struct_name, fields, visitor)
+        let name = self.struct_name;
+        self.decode(|value| value.deserialize_struct(name, fields, visitor))
     }
 }
 
