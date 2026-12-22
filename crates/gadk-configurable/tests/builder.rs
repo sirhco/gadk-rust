@@ -525,3 +525,140 @@ async fn an_empty_instruction_prompt_is_an_error() {
         }
     }
 }
+
+/// Whether `e` names the cycle `files`, in order.
+fn names_cycle(e: &str, dir: &tempfile::TempDir, files: &[&str]) -> bool {
+    let base = dir.path().canonicalize().unwrap();
+    let files: Vec<String> = files
+        .iter()
+        .map(|f| base.join(f).display().to_string())
+        .collect();
+    e.ends_with(&format!("agent files form a cycle: {}", files.join(" -> ")))
+}
+
+#[tokio::test]
+async fn a_reference_cycle_is_an_error_naming_its_files() {
+    let agent = |config_path: &str| {
+        format!("name: a\nmodel: m\nsub_agents: [{{config_path: {config_path}}}]\n")
+    };
+    let tool = |config_path: &str| {
+        format!(
+            "name: a\nmodel: m\ntools: [{{name: AgentTool, args: {{agent: {{config_path: {config_path}}}}}}}]\n"
+        )
+    };
+    let workflow = |edges: &str| format!("agent_class: Workflow\nname: w\nedges: [{edges}]\n");
+    for (files, cycle) in [
+        (vec![("a.yaml", agent("a.yaml"))], vec!["a.yaml", "a.yaml"]),
+        (
+            vec![
+                ("root.yaml", agent("a.yaml")),
+                ("a.yaml", agent("b.yaml")),
+                ("b.yaml", agent("./a.yaml")),
+            ],
+            vec!["a.yaml", "b.yaml", "a.yaml"],
+        ),
+        (vec![("a.yaml", tool("a.yaml"))], vec!["a.yaml", "a.yaml"]),
+        (
+            vec![("a.yaml", tool("b.yaml")), ("b.yaml", agent("a.yaml"))],
+            vec!["a.yaml", "b.yaml", "a.yaml"],
+        ),
+        (
+            vec![("w.yaml", workflow("[START, w.yaml]"))],
+            vec!["w.yaml", "w.yaml"],
+        ),
+        (
+            vec![
+                ("w.yaml", workflow("[START, {x: a.yaml}]")),
+                ("a.yaml", agent("w.yaml")),
+            ],
+            vec!["w.yaml", "a.yaml", "w.yaml"],
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, text) in &files {
+            write(&dir, name, text);
+        }
+        let root = dir.path().join(files[0].0);
+        for strict in [false, true] {
+            let r = Registry::builder()
+                .model_resolver(Arc::new(Stub::default()))
+                .strict(strict)
+                .build();
+            let e = load_err(&r, &root).await;
+            assert!(names_cycle(&e, &dir, &cycle), "{cycle:?}: {e}");
+        }
+    }
+}
+
+/// A factory that loads other files through its registry's public methods has no loading context
+/// to pass on; its cycles are found all the same.
+#[tokio::test]
+async fn a_cycle_through_a_custom_class_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = Registry::new();
+    r.register(
+        "Loads",
+        Arc::new(|registry: Registry, _ctx, _data, dir: PathBuf| {
+            async move { registry.from_config(&dir.join("seq.yaml")).await }.boxed()
+        }),
+    )
+    .unwrap();
+    let custom = write(&dir, "custom.yaml", "agent_class: Loads\nname: c\n");
+    write(
+        &dir,
+        "seq.yaml",
+        "agent_class: SequentialAgent\nname: s\nsub_agents: [{config_path: custom.yaml}]\n",
+    );
+    let e = load_err(&r, &custom).await;
+    assert!(
+        names_cycle(&e, &dir, &["custom.yaml", "seq.yaml", "custom.yaml"]),
+        "{e}"
+    );
+}
+
+#[tokio::test]
+async fn a_file_used_twice_without_a_cycle_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir, "shared.yaml", "name: shared\nmodel: m\n");
+    for name in ["b", "c"] {
+        write(
+            &dir,
+            &format!("{name}.yaml"),
+            &format!(
+                "name: {name}\nmodel: m\ntools: [{{name: AgentTool, args: {{agent: {{config_path: shared.yaml}}}}}}]\n"
+            ),
+        );
+    }
+    let root = write(
+        &dir,
+        "root.yaml",
+        "agent_class: SequentialAgent\nname: r\n\
+         sub_agents: [{config_path: b.yaml}, {config_path: c.yaml}, {config_path: shared.yaml}]\n",
+    );
+    let r = Registry::builder()
+        .model_resolver(Arc::new(Stub::default()))
+        .build();
+    // The top-level file is loaded again each time, also at once.
+    let (a, b) = tokio::join!(r.from_config(&root), r.from_config(&root));
+    assert_eq!(a.unwrap().sub_agents().len(), 3);
+    assert_eq!(b.unwrap().sub_agents().len(), 3);
+}
+
+#[tokio::test]
+async fn a_long_running_tool_that_names_itself_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        &dir,
+        "a.yaml",
+        "name: a\nmodel: m\ntools:\n  - name: LongRunningFunctionTool\n    \
+         args: {func: LongRunningFunctionTool}\n",
+    );
+    let r = Registry::builder()
+        .model_resolver(Arc::new(Stub::default()))
+        .build();
+    let e = load_err(&r, &path).await;
+    assert!(
+        e.contains("LongRunningFunctionTool cannot name itself in 'func'"),
+        "{e}"
+    );
+}

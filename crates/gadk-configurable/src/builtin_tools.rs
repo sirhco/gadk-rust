@@ -166,7 +166,8 @@ fn skip_summarization(a: &[(String, GoValue)]) -> bool {
 }
 
 /// The `LongRunningFunctionTool` factory. Errors: `args is missing`, `func not found in args`;
-/// resolves `func` with the same args, `tool '{name}' not found` when it names a toolset.
+/// resolves `func` with the same args, `tool '{name}' not found` when it names a toolset. A
+/// `func` naming this tool is an error, because the same args would resolve it without end.
 pub(crate) async fn long_running_function_tool(
     registry: Registry,
     ctx: ToolCtx,
@@ -178,6 +179,11 @@ pub(crate) async fn long_running_function_tool(
     let Some(func_name) = go_string(map.get("func")) else {
         return Err(ConfigError::msg("func not found in args"));
     };
+    if func_name == "LongRunningFunctionTool" {
+        return Err(ConfigError::msg(
+            "LongRunningFunctionTool cannot name itself in 'func'",
+        ));
+    }
     let (tool, _) = registry
         .resolve_tool_reference(&ctx, &func_name, args.as_ref())
         .await?;

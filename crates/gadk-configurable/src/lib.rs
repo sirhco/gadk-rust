@@ -228,6 +228,13 @@ impl LoadCtx {
     }
 }
 
+tokio::task_local! {
+    /// The files whose agents are being built around the current load, outermost first, each with
+    /// its registry's address. Not in [`LoadCtx`]: a custom factory that loads other files through
+    /// [`Registry::from_config`] has no context to pass on, but runs inside the outer load.
+    static LOADING: Vec<(usize, PathBuf)>;
+}
+
 /// The context a tool or toolset factory receives (the same loading context).
 pub type ToolCtx = LoadCtx;
 
@@ -516,6 +523,9 @@ impl Registry {
 
     /// The top-level entry point: loads an agent from a config file (an empty
     /// [`LoadCtx`]).
+    ///
+    /// Files that refer to each other in a cycle, through `sub_agents`, an `AgentTool` or workflow
+    /// edges, are an error naming the cycle's files.
     pub async fn from_config(&self, config_path: &Path) -> Result<Arc<dyn Agent>, ConfigError> {
         self.from_config_with_ctx(&LoadCtx::default(), config_path)
             .await
@@ -523,7 +533,8 @@ impl Registry {
 
     /// Loads an agent from a config file with a loading context: makes the path absolute, reads
     /// the file, peeks `agent_class` (default `LlmAgent`), calls the factory with the file's
-    /// bytes and absolute path. Boxed: the factories recurse into it.
+    /// bytes and absolute path. A file that is already being loaded around this call is an error.
+    /// Boxed: the factories recurse into it.
     #[allow(clippy::wrong_self_convention)] // a `from_*` name; `self` is the registry.
     pub(crate) fn from_config_with_ctx<'a>(
         &'a self,
@@ -546,11 +557,34 @@ impl Registry {
                 Err(e) => return Err(e),
             };
 
-            self.from_data(ctx, &abs_path, data)
+            let loading = self.enter_load(&abs_path)?;
+            LOADING
+                .scope(loading, self.from_data(ctx, &abs_path, data))
                 .await
                 .map_err(|e| self.name_file_if_strict(&abs_path, e))
         }
         .boxed()
+    }
+
+    /// The files being loaded, with the one at `abs_path` added: an error if it is one of them.
+    fn enter_load(&self, abs_path: &Path) -> Result<Vec<(usize, PathBuf)>, ConfigError> {
+        // References are resolved to real paths; a top-level path may go through links.
+        let path = std::fs::canonicalize(abs_path).unwrap_or_else(|_| abs_path.to_path_buf());
+        let entry = (Arc::as_ptr(&self.inner) as usize, path);
+        let mut loading = LOADING.try_with(Clone::clone).unwrap_or_default();
+        let start = loading.iter().position(|l| *l == entry);
+        loading.push(entry);
+        let Some(start) = start else {
+            return Ok(loading);
+        };
+        let cycle: Vec<_> = loading[start..]
+            .iter()
+            .map(|(_, path)| path.to_string_lossy())
+            .collect();
+        Err(ConfigError::msg(format!(
+            "agent files form a cycle: {}",
+            cycle.join(" -> ")
+        )))
     }
 
     /// Builds the agent of the file at `abs_path`, whose bytes are `data`.
