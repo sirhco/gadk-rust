@@ -26,10 +26,12 @@
 
 #![forbid(unsafe_code)]
 
+mod check;
 pub mod config;
 pub mod conformance;
 pub mod error;
 pub mod govalue;
+mod resolve;
 
 pub(crate) mod agents;
 pub(crate) mod builtin_tools;
@@ -39,7 +41,7 @@ pub(crate) mod workflow;
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod parity_tests;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -63,6 +65,7 @@ use crate::config::BaseAgentConfig;
 pub use error::ConfigError;
 pub use gadk_goyaml::{GoValue, YamlTimestamp};
 pub use govalue::GoMap;
+pub use resolve::{InstructionResolver, ModelResolver};
 
 /// Builds an agent from a config file's bytes and the absolute path of its directory. The
 /// [`Registry`] (a cheap handle) and the [`LoadCtx`] stand for the shared registries and the
@@ -251,6 +254,14 @@ pub(crate) struct Registries {
     /// The environment source for the `LlmAgent` factory (`GOOGLE_API_KEY`) and the Gemini
     /// client it builds: the process environment ([`ProcessEnv`]) unless a test swaps it.
     pub(crate) env: Arc<dyn EnvProvider>,
+    /// See [`RegistryBuilder::model_resolver`].
+    pub(crate) model_resolver: Option<Arc<dyn ModelResolver>>,
+    /// See [`RegistryBuilder::instruction_resolver`].
+    pub(crate) instruction_resolver: Option<Arc<dyn InstructionResolver>>,
+    /// See [`RegistryBuilder::allowed_tools`]; `None` allows every tool.
+    pub(crate) allowed_tools: Option<BTreeSet<String>>,
+    /// See [`RegistryBuilder::strict`].
+    pub(crate) strict: bool,
 }
 
 impl Default for Registries {
@@ -263,7 +274,61 @@ impl Default for Registries {
             node_functions: HashMap::new(),
             nodes: HashMap::new(),
             env: Arc::new(ProcessEnv),
+            model_resolver: None,
+            instruction_resolver: None,
+            allowed_tools: None,
+            strict: false,
         }
+    }
+}
+
+/// Builds a [`Registry`] with the built-ins and the settings given.
+#[derive(Default)]
+pub struct RegistryBuilder {
+    model_resolver: Option<Arc<dyn ModelResolver>>,
+    instruction_resolver: Option<Arc<dyn InstructionResolver>>,
+    allowed_tools: Option<BTreeSet<String>>,
+    strict: bool,
+}
+
+impl RegistryBuilder {
+    /// Resolves every `LlmAgent`'s `model` through `resolver` instead of building a Gemini model
+    /// with `GOOGLE_API_KEY`.
+    pub fn model_resolver(mut self, resolver: Arc<dyn ModelResolver>) -> Self {
+        self.model_resolver = Some(resolver);
+        self
+    }
+
+    /// Resolves `instruction_prompt` keys through `resolver`; without one the key is an error.
+    pub fn instruction_resolver(mut self, resolver: Arc<dyn InstructionResolver>) -> Self {
+        self.instruction_resolver = Some(resolver);
+        self
+    }
+
+    /// Allows only the tools and toolsets named: any other name in an agent's `tools` or a
+    /// workflow node's `tool_code` is a load error.
+    pub fn allowed_tools(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.allowed_tools = Some(names.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Makes an unknown key in any file a load error naming the file and the key's path.
+    pub fn strict(mut self, strict: bool) -> Self {
+        self.strict = strict;
+        self
+    }
+
+    /// The registry.
+    pub fn build(self) -> Registry {
+        let registry = Registry::new();
+        {
+            let mut g = registry.inner.write();
+            g.model_resolver = self.model_resolver;
+            g.instruction_resolver = self.instruction_resolver;
+            g.allowed_tools = self.allowed_tools;
+            g.strict = self.strict;
+        }
+        registry
     }
 }
 
@@ -301,6 +366,22 @@ impl Registry {
             }
         }
         registry
+    }
+
+    /// A builder for a registry that resolves models and prompts through the caller, limits the
+    /// tools or rejects unknown keys.
+    pub fn builder() -> RegistryBuilder {
+        RegistryBuilder::default()
+    }
+
+    /// `tool '{name}' is not allowed` unless [`RegistryBuilder::allowed_tools`] permits it.
+    pub(crate) fn check_tool_allowed(&self, name: &str) -> Result<(), ConfigError> {
+        match &self.inner.read().allowed_tools {
+            Some(allowed) if !allowed.contains(name) => {
+                Err(ConfigError::msg(format!("tool '{name}' is not allowed")))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The agent-class half of [`Registry::new`] (`LlmAgent` … in registration
@@ -432,6 +513,14 @@ impl Registry {
             let base_config: BaseAgentConfig = config::unmarshal(&data)
                 .map_err(|e| ConfigError::wrap("invalid YAML content", e))?;
 
+            // A strict registry names the file in every error, and so does the new
+            // `instruction_prompt` key; other errors keep ADK's text.
+            let name_file = self.inner.read().strict
+                || base_config
+                    .additional_properties
+                    .get("instruction_prompt")
+                    .is_some();
+
             // Default fallback similar to Python's handling
             let agent_class = if base_config.agent_class.is_empty() {
                 "LlmAgent".to_owned()
@@ -449,7 +538,15 @@ impl Registry {
 
             let agent_dir = PathBuf::from(go_path_dir(&abs_path.to_string_lossy()));
             // 4. Delegate creation to the specific factory.
-            factory(self.clone(), ctx.clone(), data, agent_dir).await
+            factory(self.clone(), ctx.clone(), data, agent_dir)
+                .await
+                .map_err(|e| {
+                    if name_file {
+                        ConfigError::wrap(abs_path.to_string_lossy(), e)
+                    } else {
+                        e
+                    }
+                })
         }
         .boxed()
     }
@@ -467,6 +564,7 @@ impl Registry {
         if tool_name.is_empty() {
             return Err(ConfigError::msg("tool name cannot be empty"));
         }
+        self.check_tool_allowed(tool_name)?;
         let entry = self.inner.read().tools.get(tool_name).cloned();
         match entry {
             Some(ToolEntry::Tool(factory)) => {

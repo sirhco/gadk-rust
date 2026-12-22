@@ -27,7 +27,7 @@ use gadk_engine::agents::sequential_agent::{self, SequentialAgentConfig};
 use gadk_engine::llm::LlmAgentConfig;
 use gadk_engine::llm_agent;
 use gadk_gemini::{ClientConfig, GeminiModel};
-use gadk_model::is_gemini_model;
+use gadk_model::{Llm, is_gemini_model};
 
 use crate::config::{
     self, AgentRefConfig, CodeConfig, LlmAgentYamlConfig, LoopAgentYamlConfig,
@@ -35,14 +35,17 @@ use crate::config::{
 };
 use crate::{AfterAgent, BeforeAgent, CallbackType, ConfigError, LoadCtx, Registry};
 
-/// Builds the engine config for an LLM agent: `model {name} is not supported` for a non-Gemini
-/// model, a [`GeminiModel`] using `GOOGLE_API_KEY` (`failed to create model: {cause}`), then
-/// sub-agents, tools/toolsets and callbacks.
-pub(crate) async fn to_llm_agent_config(
+/// The model of an LLM agent: the registry's resolver's, else a [`GeminiModel`] using
+/// `GOOGLE_API_KEY`.
+async fn resolve_model(
     c: &LlmAgentYamlConfig,
     registry: &Registry,
-    ctx: &LoadCtx,
-) -> Result<LlmAgentConfig, ConfigError> {
+) -> Result<Arc<dyn Llm>, ConfigError> {
+    let resolver = registry.inner.read().model_resolver.clone();
+    if let Some(resolver) = resolver {
+        return resolver.resolve(&c.model, &c.name).await;
+    }
+
     if !is_gemini_model(&c.model) {
         return Err(ConfigError::msg(format!(
             "model {} is not supported",
@@ -63,6 +66,31 @@ pub(crate) async fn to_llm_agent_config(
     )
     .await
     .map_err(|e| ConfigError::wrap("failed to create model", ConfigError::other(e)))?;
+    Ok(model)
+}
+
+/// Builds the engine config for an LLM agent: `model {name} is not supported` for a non-Gemini
+/// model, a [`GeminiModel`] using `GOOGLE_API_KEY` (`failed to create model: {cause}`), then
+/// sub-agents, tools/toolsets and callbacks.
+pub(crate) async fn to_llm_agent_config(
+    c: &LlmAgentYamlConfig,
+    registry: &Registry,
+    ctx: &LoadCtx,
+) -> Result<LlmAgentConfig, ConfigError> {
+    let model = resolve_model(c, registry).await?;
+
+    c.check_instruction()?;
+    let instruction_provider = if c.instruction_prompt.is_empty() {
+        None
+    } else {
+        let resolver = registry.inner.read().instruction_resolver.clone();
+        let Some(resolver) = resolver else {
+            return Err(ConfigError::msg(
+                "'instruction_prompt' needs an instruction resolver",
+            ));
+        };
+        Some(resolver.resolve(&c.instruction_prompt)?)
+    };
 
     let sub_agents = resolve_sub_agents(registry, ctx, &c.config_path, &c.sub_agents).await?;
 
@@ -78,6 +106,7 @@ pub(crate) async fn to_llm_agent_config(
         sub_agents,
         model: Some(model),
         instruction: c.instruction.clone(),
+        instruction_provider,
         disallow_transfer_to_peers: c.disallow_transfer_to_peers,
         disallow_transfer_to_parent: c.disallow_transfer_to_parent,
         tools,
@@ -249,7 +278,7 @@ pub(crate) async fn new_llm_agent(
     data: Vec<u8>,
     config_dir: PathBuf,
 ) -> Result<Arc<dyn Agent>, ConfigError> {
-    let mut cfg: LlmAgentYamlConfig = config::unmarshal(&data)
+    let mut cfg: LlmAgentYamlConfig = config::decode(&registry, &data)
         .map_err(|e| ConfigError::wrap("failed to parse LLM agent config", e))?;
 
     if cfg.name.is_empty() {
@@ -276,7 +305,7 @@ pub(crate) async fn new_loop_agent(
     data: Vec<u8>,
     config_dir: PathBuf,
 ) -> Result<Arc<dyn Agent>, ConfigError> {
-    let mut cfg: LoopAgentYamlConfig = config::unmarshal(&data)
+    let mut cfg: LoopAgentYamlConfig = config::decode(&registry, &data)
         .map_err(|e| ConfigError::wrap("failed to parse Loop agent config", e))?;
 
     if cfg.name.is_empty() {
@@ -301,7 +330,7 @@ pub(crate) async fn new_parallel_agent(
     data: Vec<u8>,
     config_dir: PathBuf,
 ) -> Result<Arc<dyn Agent>, ConfigError> {
-    let mut cfg: ParallelAgentYamlConfig = config::unmarshal(&data)
+    let mut cfg: ParallelAgentYamlConfig = config::decode(&registry, &data)
         .map_err(|e| ConfigError::wrap("failed to parse Parallel agent config", e))?;
 
     if cfg.name.is_empty() {
@@ -326,7 +355,7 @@ pub(crate) async fn new_sequential_agent(
     data: Vec<u8>,
     config_dir: PathBuf,
 ) -> Result<Arc<dyn Agent>, ConfigError> {
-    let mut cfg: SequentialAgentYamlConfig = config::unmarshal(&data)
+    let mut cfg: SequentialAgentYamlConfig = config::decode(&registry, &data)
         .map_err(|e| ConfigError::wrap("failed to parse Sequential agent config", e))?;
 
     if cfg.name.is_empty() {

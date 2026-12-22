@@ -38,6 +38,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use crate::govalue::GoMap;
+use crate::{ConfigError, Registry};
 
 /// A reference to a function or callback by registered name.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -119,6 +120,9 @@ pub struct LlmAgentYamlConfig {
     pub model: String,
     /// The `instruction` key.
     pub instruction: String,
+    /// The `instruction_prompt` key: the name of a prompt that the registry's
+    /// [`InstructionResolver`](crate::InstructionResolver) turns into the instruction.
+    pub instruction_prompt: String,
     /// The `tools` key.
     pub tools: Vec<ToolConfig>,
     /// The `disallow_transfer_to_peers` key.
@@ -209,6 +213,18 @@ pub struct SequentialAgentYamlConfig {
     pub additional_properties: InlineMap,
 }
 
+impl LlmAgentYamlConfig {
+    /// `instruction` and `instruction_prompt` exclude each other.
+    pub(crate) fn check_instruction(&self) -> Result<(), ConfigError> {
+        if !self.instruction.is_empty() && !self.instruction_prompt.is_empty() {
+            return Err(ConfigError::msg(
+                "'instruction' and 'instruction_prompt' cannot both be set",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// The workflow agent config: the base agent fields plus `edges` and `max_concurrency`.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, rename = "gadk_configurable::config::WorkflowYamlConfig")]
@@ -296,6 +312,20 @@ static OPTIONS: LazyLock<Options> = LazyLock::new(|| Options {
     ..Default::default()
 });
 
+static STRICT_OPTIONS: LazyLock<Options> = LazyLock::new(|| Options {
+    strict: true,
+    // Node files name their type in a key that their structs do not hold.
+    ignored_keys: [
+        "gadk_configurable::config::FunctionNodeYamlConfig",
+        "gadk_configurable::config::JoinNodeYamlConfig",
+        "gadk_configurable::config::ToolNodeYamlConfig",
+    ]
+    .into_iter()
+    .map(|node| (node, "agent_class"))
+    .collect(),
+    ..OPTIONS.clone()
+});
+
 /// The gadk-goyaml options for the config structs: [`VERBATIM_STRUCTS`] verbatim, everything
 /// else (genai types) with their default keys.
 pub fn options() -> &'static Options {
@@ -305,6 +335,23 @@ pub fn options() -> &'static Options {
 /// Decodes YAML into a config struct with yaml.v3's rules ([`options`]).
 pub fn unmarshal<T: DeserializeOwned>(data: &[u8]) -> Result<T, gadk_goyaml::Error> {
     gadk_goyaml::unmarshal(data, options())
+}
+
+/// Decodes a config file's bytes, strictly when `registry` is strict.
+pub(crate) fn decode<T: DeserializeOwned>(
+    registry: &Registry,
+    data: &[u8],
+) -> Result<T, gadk_goyaml::Error> {
+    if registry.inner.read().strict {
+        unmarshal_strict(data)
+    } else {
+        unmarshal(data)
+    }
+}
+
+/// Like [`unmarshal`], but a key no field accepts is an error naming its path.
+pub(crate) fn unmarshal_strict<T: DeserializeOwned>(data: &[u8]) -> Result<T, gadk_goyaml::Error> {
+    gadk_goyaml::unmarshal(data, &STRICT_OPTIONS)
 }
 
 #[cfg(test)]

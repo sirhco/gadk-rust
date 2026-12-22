@@ -66,7 +66,7 @@ pub(crate) async fn new_workflow_agent(
     data: Vec<u8>,
     config_dir: PathBuf,
 ) -> Result<Arc<dyn Agent>, ConfigError> {
-    let cfg: WorkflowYamlConfig = config::unmarshal(&data)
+    let cfg: WorkflowYamlConfig = config::decode(&registry, &data)
         .map_err(|e| ConfigError::wrap("failed to unmarshal Workflow config", e))?;
 
     if cfg.name.is_empty() {
@@ -259,7 +259,7 @@ pub(crate) async fn resolve_node_from_yaml(
         .map_err(|e| ConfigError::wrap(format!("failed to parse config {quoted_path}"), e))?;
 
     if base_config.agent_class == "FunctionNode" {
-        let cfg: FunctionNodeYamlConfig = config::unmarshal(&data).map_err(|e| {
+        let cfg: FunctionNodeYamlConfig = config::decode(registry, &data).map_err(|e| {
             ConfigError::wrap(
                 format!("failed to parse FunctionNode config {quoted_path}"),
                 e,
@@ -296,7 +296,7 @@ pub(crate) async fn resolve_node_from_yaml(
     }
 
     if base_config.agent_class == "JoinNode" {
-        let cfg: JoinNodeYamlConfig = config::unmarshal(&data).map_err(|e| {
+        let cfg: JoinNodeYamlConfig = config::decode(registry, &data).map_err(|e| {
             ConfigError::wrap(format!("failed to parse JoinNode config {quoted_path}"), e)
         })?;
 
@@ -308,7 +308,7 @@ pub(crate) async fn resolve_node_from_yaml(
     }
 
     if base_config.agent_class == "ToolNode" {
-        let cfg: ToolNodeYamlConfig = config::unmarshal(&data).map_err(|e| {
+        let cfg: ToolNodeYamlConfig = config::decode(registry, &data).map_err(|e| {
             ConfigError::wrap(format!("failed to parse ToolNode config {quoted_path}"), e)
         })?;
 
