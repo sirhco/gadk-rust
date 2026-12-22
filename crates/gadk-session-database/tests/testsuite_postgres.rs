@@ -209,6 +209,39 @@ async fn concurrent_first_starts_ignore_the_default_isolation_level() {
     }
 }
 
+/// Only a migration waits for the lock: a service on an up-to-date database starts while another
+/// process holds it, also with a `lock_timeout`, and one with a column to add does not.
+#[tokio::test]
+async fn an_up_to_date_database_needs_no_migration_lock() {
+    let Some(url) = url() else { return };
+    // The lock covers the database: the other tests' services wait for it, without a timeout.
+    let schema = common::pg_schema(&url).await;
+    let svc = common::pg_service_in(&url, &schema, "SET lock_timeout TO '300ms'").await;
+    let holder = common::pg_service_in(&url, &schema, "").await;
+    holder.auto_migrate().await.unwrap();
+    let mut held = holder.pg_pool().unwrap().begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(7449345671307817843)")
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let up_to_date = svc.auto_migrate().await;
+    sqlx::query("ALTER TABLE events DROP COLUMN isolation_scope")
+        .execute(svc.pg_pool().unwrap())
+        .await
+        .unwrap();
+    let outdated = svc.auto_migrate().await;
+    held.rollback().await.unwrap();
+    let after_release = holder.auto_migrate().await;
+    for svc in [&svc, &holder] {
+        svc.pg_pool().unwrap().close().await;
+    }
+    common::drop_pg_schema(&url, &schema).await;
+    up_to_date.expect("nothing to migrate, so nothing to wait for");
+    let error = outdated.expect_err("a migration waits for the lock");
+    assert!(error.to_string().contains("lock timeout"), "{error}");
+    after_release.unwrap();
+}
+
 #[tokio::test]
 async fn append_event_locks_app_then_user_rows() {
     let Some(url) = url() else { return };

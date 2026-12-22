@@ -119,7 +119,8 @@ the public API.
 - `gadk-session-database`: processes that call `auto_migrate` at once on one PostgreSQL database wait
   for each other, with an advisory lock that only `auto_migrate` takes. Before, all but one could
   fail, for example with `duplicate key value violates unique constraint "pg_type_typname_nsp_index"`
-  on an empty database. A process with an older gadk does not take the lock.
+  on an empty database. A database that is up to date is only read, without the lock. A process with
+  an older gadk does not take the lock.
 - `gadk-prompts`: `FileStore` skips files and directories whose name starts with `.`. In a Kubernetes
   ConfigMap volume it loaded every prompt three times, also as `..data/<name>` and
   `..<timestamp>/<name>`.

@@ -29,7 +29,8 @@ pub(crate) struct TableDef {
 
 /// For each table of `backend.tables()` in order: create it when it has no columns, else add
 /// each missing column. One transaction for the whole migration, which waits for the migration of
-/// any other service on the database before it reads the columns.
+/// any other service on the database before it reads the columns. A PostgreSQL database that lacks
+/// nothing is only read, without that wait.
 pub(crate) async fn auto_migrate(backend: &Backend) -> Result<(), SessionError> {
     run(backend)
         .await
@@ -37,6 +38,11 @@ pub(crate) async fn auto_migrate(backend: &Backend) -> Result<(), SessionError> 
 }
 
 async fn run(backend: &Backend) -> sqlx::Result<()> {
+    // Tables and columns are only ever added, so what is there now stays; what is missing may be
+    // there by the time the migration has its turn, so it reads again.
+    if backend.migration_waits() && is_up_to_date(backend).await? {
+        return Ok(());
+    }
     let mut tx = backend.begin_migration().await?;
     for table in backend.tables() {
         let have = tx.existing_columns(table.name).await?;
@@ -52,4 +58,21 @@ async fn run(backend: &Backend) -> sqlx::Result<()> {
         }
     }
     tx.commit().await
+}
+
+/// Whether every table has all its columns.
+async fn is_up_to_date(backend: &Backend) -> sqlx::Result<bool> {
+    let mut tx = backend.begin_read(None).await?;
+    for table in backend.tables() {
+        let have = tx.existing_columns(table.name).await?;
+        if !table
+            .columns
+            .iter()
+            .all(|(column, _)| have.iter().any(|h| h == column))
+        {
+            return Ok(false);
+        }
+    }
+    tx.commit().await?;
+    Ok(true)
 }

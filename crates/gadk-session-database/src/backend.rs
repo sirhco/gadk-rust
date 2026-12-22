@@ -95,6 +95,17 @@ impl Backend {
         Ok(Tx { inner, log })
     }
 
+    /// Whether [`Self::begin_migration`] takes a lock of its own, which a database that needs no
+    /// migration can do without. Sqlite's needs only the write lock that every write takes.
+    pub(crate) fn migration_waits(&self) -> bool {
+        match self {
+            #[cfg(feature = "sqlite")]
+            Backend::Sqlite(_) => false,
+            #[cfg(feature = "postgres")]
+            Backend::Postgres(_) => true,
+        }
+    }
+
     /// The transaction of `auto_migrate`, which only one service at a time holds, so what it reads
     /// about the tables stays true until it commits. Sqlite's write transaction already is one;
     /// Postgres takes [`crate::postgres::MIGRATION_LOCK_KEY`].

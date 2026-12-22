@@ -118,7 +118,8 @@ impl DatabaseSessionService {
     /// Several processes may call it at once on one database: one migrates, the others wait for
     /// it and then find nothing to do. On PostgreSQL they wait for the transaction-level advisory
     /// lock with the key `7449345671307817843` (the ASCII bytes `gadksess`), which only this
-    /// method takes; do not use that key for other locks in the same database.
+    /// method takes; do not use that key for other locks in the same database. A PostgreSQL
+    /// database that is up to date is only read, without the lock.
     pub async fn auto_migrate(&self) -> Result<(), SessionError> {
         migrate::auto_migrate(&self.backend).await
     }
