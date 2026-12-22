@@ -7,6 +7,27 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-configurable` and `gadk-goyaml` are now published, and the façade re-exports the YAML agent
+  loader as `gadk::configurable` (feature `configurable`). Conformance support and `adkcli` need the
+  new `conformance` feature.
+- `gadk-configurable`: `Registry::builder()` takes a `ModelResolver`, an `InstructionResolver` for the
+  new `instruction_prompt` key of an `LlmAgent`, the set of allowed tools, and a strict mode in which
+  an unknown key is an error naming the file and the key's path. For a custom agent class, strict
+  mode checks only the shared fields; its factory can check its own with `Registry::is_strict` and
+  `config::unmarshal_strict`. `Registry::check_file` checks one file without loading what it refers
+  to.
+- `gadk-goyaml`: `Options::strict` and `Options::ignored_keys`.
+- `gadk-server`: `lifecycle::shutdown_signal()` completes on SIGTERM or SIGINT, and
+  `lifecycle::Readiness` serves a readiness route.
+- `gadk-eval`: `Evaluator::plugin_config` applies plugins to every run.
+
+### Changed
+
+- `gadk-launcher`: the web launcher drains on SIGTERM and SIGINT, as it does when its token is
+  cancelled. Before, either signal stopped the process at once.
+
 ### Fixed
 
 - `gadk-prompts`: `FileStore` skips files and directories whose name starts with `.`. In a Kubernetes
