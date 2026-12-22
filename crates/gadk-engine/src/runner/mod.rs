@@ -46,12 +46,6 @@ use run_node::is_llm_agent;
 /// The `custom_metadata` key that marks an event as a before-run reply.
 pub const BEFORE_RUN_REPLY_KEY: &str = "adk:before_run_reply";
 
-/// The `custom_metadata` key a server sets to `true` on an event that a caller handed in, rather
-/// than one a run wrote. The caller chose everything in such an event, so a run never continues
-/// its invocation: a pause in it is not resumed and an output in it is not taken for a node's
-/// result. The event is history for the model like any other.
-pub const IMPORTED_EVENT_KEY: &str = "gadk:imported_event";
-
 /// Configuration for a [`Runner`].
 #[derive(Clone)]
 pub struct RunnerConfig {
@@ -420,7 +414,7 @@ impl RunnerInner {
         stored: &dyn Session,
         msg: Option<&Content>,
     ) -> (Arc<dyn Agent>, String, bool) {
-        let events = gadk_session::rewind::visible(&stored.events());
+        let events = gadk_session::history::deciding(&stored.events());
         if let Some(ev) = find_agent::handle_user_function_call_response(&events, msg)
             && let Some(sub) = self.root_agent.find_agent(&ev.author)
             && !self.is_in_graph_workflow(&sub)

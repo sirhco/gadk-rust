@@ -69,7 +69,7 @@ pub(crate) fn auth_preprocessor<'a>(
         if reveal(&*agent).is_none() {
             return Ok(Vec::new());
         }
-        // `collect_auth_batches` leaves out the events a rewind hides.
+        // `collect_auth_batches` leaves out the events that may not decide what runs.
         let events = ctx.session().events();
         let batches = collect_auth_batches(agent.name(), &events);
         if batches.is_empty() {
@@ -119,9 +119,9 @@ pub(crate) fn auth_preprocessor<'a>(
 /// The credential answers in the newest user event, each with the calls it completes. Answers
 /// with no matching `adk_request_credential` call by `agent_name`, answers that do not decode,
 /// and answers whose calls were all answered after the user's response are skipped. Only the first
-/// answer for a state key is kept. Events a rewind hides are skipped.
+/// answer for a state key is kept. Only [`gadk_session::history::deciding`] events count.
 pub(crate) fn collect_auth_batches(agent_name: &str, events: &[Event]) -> Vec<AuthBatch> {
-    let visible = gadk_session::rewind::visible(events);
+    let visible = gadk_session::history::deciding(events);
     let events = visible.as_slice();
     let Some(k) = events.iter().rposition(|e| e.author == "user") else {
         return Vec::new();

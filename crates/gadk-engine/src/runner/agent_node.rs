@@ -155,7 +155,7 @@ pub(crate) fn answered_interrupts(
     if responses.is_empty() {
         return None;
     }
-    let long_running: HashSet<String> = gadk_session::rewind::visible(&sess.events())
+    let long_running: HashSet<String> = gadk_session::history::deciding(&sess.events())
         .into_iter()
         .flat_map(|e| e.long_running_tool_ids)
         .collect();

@@ -52,8 +52,9 @@ pub(crate) fn graph_resume_indexes(ctx: &InvocationContext) -> Option<Vec<usize>
     if responses.is_empty() {
         return None;
     }
-    // A function response naming a call from a rewound turn is not matched to it.
-    let events = gadk_session::rewind::visible(&ctx.session().events());
+    // A function response naming a call from a rewound turn or an imported history is not
+    // matched to it.
+    let events = gadk_session::history::deciding(&ctx.session().events());
     let agent = ctx.agent();
     let mut selected = BTreeSet::new();
     let mut in_graph = false;

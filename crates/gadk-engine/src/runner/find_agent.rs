@@ -36,8 +36,8 @@ pub(crate) fn find_active_task_isolation_scope(sess: Option<&dyn Session>) -> St
     let Some(sess) = sess else {
         return String::new();
     };
-    // A scope opened in a rewound turn is not active.
-    let events = gadk_session::rewind::visible(&sess.events());
+    // A scope opened in a rewound turn or an imported history is not active.
+    let events = gadk_session::history::deciding(&sess.events());
     let mut finished: HashSet<String> = HashSet::new();
     for ev in events.iter().rev() {
         if ev.isolation_scope.is_empty() {
@@ -113,8 +113,8 @@ impl RunnerInner {
         session: &dyn Session,
         msg: Option<&Content>,
     ) -> Result<Arc<dyn Agent>, AgentError> {
-        // A rewound turn neither chooses the agent nor answers a function response.
-        let events = gadk_session::rewind::visible(&session.events());
+        // A rewound turn or an imported history neither chooses the agent nor answers a function response.
+        let events = gadk_session::history::deciding(&session.events());
         if let Some(event) = handle_user_function_call_response(&events, msg) {
             if let Some(sub) = self.root_agent.find_agent(&event.author) {
                 return Ok(sub);

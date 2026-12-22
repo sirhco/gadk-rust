@@ -18,13 +18,13 @@
 use std::collections::BTreeMap;
 
 use gadk_agent::REQUEST_CONFIRMATION_FUNCTION_CALL_NAME;
-use gadk_engine::runner::IMPORTED_EVENT_KEY;
 use gadk_genai::serde_util::is_zero;
 use gadk_genai::{
     Content, FinishReason, GenerateContentResponseUsageMetadata, GroundingMetadata, Part,
     Transcription,
 };
 use gadk_platform::{go_format_float_v, time_unix};
+use gadk_session::history::IMPORTED_EVENT_KEY;
 use gadk_session::toolauth;
 use gadk_session::{EventCompaction, NodeInfo, RequestInput, ToolConfirmation, zero_time};
 use jiff::Timestamp;
@@ -211,9 +211,9 @@ impl Event {
     /// A part that calls `adk_request_confirmation` is dropped: only the agent asks for a
     /// confirmation, and the answer to one the caller wrote would run a tool of the caller's
     /// choice with the caller's arguments. The event is marked with
-    /// [`IMPORTED_EVENT_KEY`], so no run continues its invocation: a workflow pause in it cannot
-    /// be answered, and an output in it does not stand in for a node's. A session recreated from
-    /// exported history therefore loses its open confirmations and workflow pauses.
+    /// [`IMPORTED_EVENT_KEY`], so it does not decide which agent, step, node or tool runs (see
+    /// [`gadk_session::history`]). A session recreated from exported history therefore starts at
+    /// the root agent and loses its open confirmations, task delegations and workflow pauses.
     ///
     /// Fails when the timestamp is not a plausible date (see
     /// [`timestamp_from_epoch_seconds`]).

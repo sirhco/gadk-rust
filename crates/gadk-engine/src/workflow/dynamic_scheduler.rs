@@ -245,8 +245,7 @@ impl DynSubScheduler {
     fn rehydrate_cache(&self) {
         let invocation_id = self.parent_ctx.invocation_id().to_string();
         let prefix = format!("{}/", self.parent_path);
-        // Every event: the scan is scoped to the current invocation, which a rewind never hides.
-        let events = self.parent_ctx.session().events();
+        let events = gadk_session::history::deciding(&self.parent_ctx.session().events());
         let mut st = self.inner.lock();
         for ev in &events {
             let Some(info) = ev.node_info.as_ref() else {

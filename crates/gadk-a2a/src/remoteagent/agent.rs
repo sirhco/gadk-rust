@@ -668,9 +668,11 @@ pub(crate) async fn new_message(
     let events = gadk_session::rewind::visible(&ctx.session().events());
     let agent = ctx.agent();
     let scope = ctx.isolation_scope();
-    let last = isize::try_from(events.len()).map_or(-1, |n| n - 1);
-    // Resume path: do not rewrite function responses to text.
-    if let Some(call) = get_user_function_call_at(&events, last, agent.name(), &scope) {
+    // Resume path: do not rewrite function responses to text. A call in an imported history was not
+    // made by this peer, so there is nothing to resume.
+    let deciding = gadk_session::history::deciding(&ctx.session().events());
+    let last = isize::try_from(deciding.len()).map_or(-1, |n| n - 1);
+    if let Some(call) = get_user_function_call_at(&deciding, last, agent.name(), &scope) {
         let parts = convert_parts(cfg, &call.response, None)
             .await
             .map_err(|e| Error::wrap("event part conversion failed", e))?;

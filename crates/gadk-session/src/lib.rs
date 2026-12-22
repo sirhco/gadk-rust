@@ -18,6 +18,7 @@
 pub mod compaction;
 mod error;
 mod event;
+pub mod history;
 mod inmemory;
 mod legacy;
 mod requested_auth;

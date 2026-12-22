@@ -31,9 +31,9 @@ the public API.
   `Transport` fills, and `redact_request_error` cleans a `reqwest::Error`. `gadk-model`:
   `rest::redact_error_body`. `gadk-a2a`: `remoteagent::record_sent_headers`, for a call interceptor
   that adds a credential.
-- `gadk-engine`: `runner::IMPORTED_EVENT_KEY` marks an event that a caller handed in. The runner does
-  not continue the invocation of a marked event. Set it if your own server stores events from
-  requests.
+- `gadk-session`: `history::IMPORTED_EVENT_KEY` marks an event that a caller handed in, and
+  `history::deciding` gives the events that may decide what runs, without the marked ones. Set the key
+  if your own server stores events from requests.
 - `gadk-eval`: `Evaluator::plugin_config` applies plugins to every run.
 - `gadk-openai` and `gadk-anthropic`: `should_fail_over`, a failover check for
   `FallbackLlm::with_should_fail_over`. The default check does not know the errors of these crates,
@@ -57,15 +57,21 @@ the public API.
     stored earlier stay. See "App state" in the crate's README.
   - If your own `Authorizer` wraps `strict()`, pass `can_write_app_state` on to it; otherwise app
     state stays open.
-- `gadk-server`: the events of a create-session request can no longer make a tool or a workflow node
-  run. This holds with every authorizer, and without one.
+- `gadk-server`: the events of a create-session request no longer decide which agent, step, workflow
+  node or tool of gadk's own agents runs, resumes or is skipped. The model still reads them, so they
+  can mislead it into a call. This holds with every authorizer, and without one.
   - Function calls named `adk_request_confirmation` are dropped. Before, a caller could write one in
     the agent's name, answer it with `/run` or `/run_sse`, and so run any tool of the agent or of a
     sub-agent with arguments of their choice, also a tool that needs no confirmation.
   - A run never continues the invocation of such an event. Before, a caller could write a workflow
     pause and answer it: the nodes before the pause, also one that asks a person for approval, were
     skipped, and the next ones ran with the caller's value or with outputs the caller had written.
-  - A client that recreates a session from exported history loses the confirmations and workflow
+  - A run starts at the root agent, as in a session without the events. Before, an event by a later step
+    of a sequential or loop agent, or by one part of a parallel agent, started or limited the run there,
+    so that a step before it, also one that asks a person for approval, was skipped. The call of a task
+    agent in the root's name ran that agent with the caller's arguments.
+  - A client that recreates a session from exported history starts at the root agent again, also where
+    a sub-agent had the conversation, and loses the confirmations, open task delegations and workflow
     pauses that are still open in it. The rest of the history stays, and the answer to an open
     long-running call still reaches the model, in a new invocation.
   - Sessions stored before this release are not cleaned: forged events in them still count.

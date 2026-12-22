@@ -104,9 +104,12 @@ Do not put an `app:` key into an instruction (`{app:policy}`) if any of these ca
 A create-session body can bring `events`, for example to recreate a session from exported history.
 The caller can write anything in them, also in the agent's name, so they are history for the model
 and nothing more. Compaction records, rewind markers, credential requests and calls of
-`adk_request_confirmation` are dropped, and no run continues the invocation of such an event. Tool
-confirmations and workflow pauses that were still open in the history therefore cannot be answered;
-ask again in the new session. The model does read the events and can be misled by them.
+`adk_request_confirmation` are dropped, and the other events do not decide which agent, step, node
+or tool runs. A run therefore starts at the root agent, also where a sub-agent had the conversation,
+and tool confirmations, task delegations and workflow pauses that were still open in the history
+cannot be answered; ask again in the new session. The model does read the events and can be misled by
+them, and so can your own tools, callbacks and agents if they read `Session::events`: use
+`gadk_session::history::deciding` where they decide what to do.
 
 ## Session rewind
 

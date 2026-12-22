@@ -63,7 +63,7 @@ pub(crate) fn request_confirmation_processor<'a>(
         if reveal(&*agent).is_none() {
             return Ok(Vec::new());
         }
-        // `collect_resume_batches` leaves out the events a rewind hides.
+        // `collect_resume_batches` leaves out the events that may not decide what runs.
         let events = ctx.session().events();
         let batches = collect_resume_batches(agent.name(), &events)?;
         dispatch_resume_batches(ctx, f, batches).await
@@ -107,13 +107,14 @@ async fn dispatch_resume_batches(
 
 /// Collects the batches of confirmed calls to resume, without dispatching them. The scan reads
 /// only the `events` snapshot, so collecting the batches first and dispatching them in order
-/// afterwards is equivalent to dispatching each batch as it is found. Events a rewind hides are
-/// skipped, so a rewound turn's requests and answers are not acted on.
+/// afterwards is equivalent to dispatching each batch as it is found. Only
+/// [`gadk_session::history::deciding`] events count, so the requests and answers of a rewound turn
+/// or an imported history are not acted on.
 pub(crate) fn collect_resume_batches(
     agent_name: &str,
     events: &[Event],
 ) -> Result<Vec<ResumeBatch>, AgentError> {
-    let visible = gadk_session::rewind::visible(events);
+    let visible = gadk_session::history::deciding(events);
     let events = visible.as_slice();
     let Some(confirmation_responses) = confirmation_responses(events)? else {
         return Ok(Vec::new());
