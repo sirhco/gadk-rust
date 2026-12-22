@@ -282,6 +282,16 @@ impl Default for Registries {
     }
 }
 
+/// The agent classes of [`Registry::with_agent_classes`], whose factories check every key of a
+/// file when the registry is strict.
+const BUILT_IN_CLASSES: [&str; 5] = [
+    "LlmAgent",
+    "LoopAgent",
+    "ParallelAgent",
+    "SequentialAgent",
+    "Workflow",
+];
+
 /// Builds a [`Registry`] with the built-ins and the settings given.
 #[derive(Default)]
 pub struct RegistryBuilder {
@@ -312,7 +322,13 @@ impl RegistryBuilder {
         self
     }
 
-    /// Makes an unknown key in any file a load error naming the file and the key's path.
+    /// Makes an unknown key in any file a load error naming the key's path, and names the file in
+    /// every error of a file.
+    ///
+    /// The loader cannot know the own keys of an agent class added with [`Registry::register`].
+    /// In such a file it checks only the keys inside the fields every agent shares
+    /// ([`BaseAgentConfig`]) and leaves the other top-level keys to the class's factory, which can
+    /// check them with [`Registry::is_strict`] and [`config::unmarshal_strict`].
     pub fn strict(mut self, strict: bool) -> Self {
         self.strict = strict;
         self
@@ -372,6 +388,23 @@ impl Registry {
     /// tools or rejects unknown keys.
     pub fn builder() -> RegistryBuilder {
         RegistryBuilder::default()
+    }
+
+    /// Whether this registry rejects unknown keys ([`RegistryBuilder::strict`]). The factory of a
+    /// custom agent class checks it to decode its own config with [`config::unmarshal_strict`].
+    pub fn is_strict(&self) -> bool {
+        self.inner.read().strict
+    }
+
+    /// Puts the file's path in front of an error of a strict registry, unless the error already
+    /// holds it, plain or quoted.
+    pub(crate) fn name_file_if_strict(&self, path: &Path, e: ConfigError) -> ConfigError {
+        let path = path.to_string_lossy();
+        let text = e.to_string();
+        if !self.is_strict() || text.contains(&*path) || text.contains(&go_quote(&path)) {
+            return e;
+        }
+        ConfigError::wrap(path, e)
     }
 
     /// `tool '{name}' is not allowed` unless [`RegistryBuilder::allowed_tools`] permits it.
@@ -509,14 +542,30 @@ impl Registry {
                 Err(e) => return Err(e),
             };
 
+            self.from_data(ctx, &abs_path, data)
+                .await
+                .map_err(|e| self.name_file_if_strict(&abs_path, e))
+        }
+        .boxed()
+    }
+
+    /// Builds the agent of the file at `abs_path`, whose bytes are `data`.
+    #[allow(clippy::wrong_self_convention)] // a `from_*` name; `self` is the registry.
+    fn from_data<'a>(
+        &'a self,
+        ctx: &'a LoadCtx,
+        abs_path: &'a Path,
+        data: Vec<u8>,
+    ) -> BoxFuture<'a, Result<Arc<dyn Agent>, ConfigError>> {
+        async move {
             // 2. Peek at the "agent_class" field to know which factory to use.
             let base_config: BaseAgentConfig = config::unmarshal(&data)
                 .map_err(|e| ConfigError::wrap("invalid YAML content", e))?;
 
-            // A strict registry names the file in every error, and so does the new
-            // `instruction_prompt` key; other errors keep ADK's text.
-            let name_file = self.inner.read().strict
-                || base_config
+            // A strict registry names the file in every error (the caller adds it), and so does
+            // the new `instruction_prompt` key; other errors keep ADK's text.
+            let name_file = !self.is_strict()
+                && base_config
                     .additional_properties
                     .get("instruction_prompt")
                     .is_some();
@@ -535,6 +584,10 @@ impl Registry {
                     "invalid agent class '{agent_class}': not registered. Ensure the package is imported"
                 )));
             };
+
+            if self.is_strict() && !BUILT_IN_CLASSES.contains(&agent_class.as_str()) {
+                config::check_shared_fields(&data)?;
+            }
 
             let agent_dir = PathBuf::from(go_path_dir(&abs_path.to_string_lossy()));
             // 4. Delegate creation to the specific factory.

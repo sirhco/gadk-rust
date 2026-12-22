@@ -237,7 +237,9 @@ pub(crate) async fn resolve_node_like(
         return Ok(n);
     }
 
-    let n = resolve_node_from_yaml(registry, ctx, config_dir, node_ref, &abs_path).await?;
+    let n = resolve_node_from_yaml(registry, ctx, config_dir, node_ref, &abs_path)
+        .await
+        .map_err(|e| registry.name_file_if_strict(&abs_path, e))?;
 
     registry.inner.write().nodes.insert(cache_key, n.clone());
     Ok(n)

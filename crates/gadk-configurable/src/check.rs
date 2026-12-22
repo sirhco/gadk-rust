@@ -27,8 +27,11 @@ use crate::{ConfigError, Registry, config, go_abs, read_file};
 
 impl Registry {
     /// Checks one agent or workflow-node file on its own: every key is known, required keys are
-    /// present, tools are allowed and edges are well formed. Always strict. Sub-agents, models,
-    /// prompts and tools are not loaded, so nothing is contacted. The error names the file.
+    /// present, tools are allowed and edges are well formed. Always strict, with the limit
+    /// [`RegistryBuilder::strict`](crate::RegistryBuilder::strict) has for custom agent classes:
+    /// their own top-level keys are not checked here, because their factory does not run.
+    /// Sub-agents, models, prompts and tools are not loaded, so nothing is contacted. The error
+    /// names the file.
     pub fn check_file(&self, path: &Path) -> Result<(), ConfigError> {
         let abs_path = go_abs(path)?;
         let data = read_file(&abs_path)?;
@@ -40,7 +43,7 @@ impl Registry {
         let base: BaseAgentConfig = config::unmarshal(data).map_err(ConfigError::from)?;
         let name = match base.agent_class.as_str() {
             "" | "LlmAgent" => {
-                let c: LlmAgentYamlConfig = config::unmarshal_strict(data)?;
+                let c: LlmAgentYamlConfig = config::decode_strict(data)?;
                 if c.model.is_empty() {
                     return Err(ConfigError::msg("'model' is required for LlmAgent"));
                 }
@@ -50,26 +53,26 @@ impl Registry {
                 }
                 c.name
             }
-            "LoopAgent" => config::unmarshal_strict::<LoopAgentYamlConfig>(data)?.name,
-            "ParallelAgent" => config::unmarshal_strict::<ParallelAgentYamlConfig>(data)?.name,
-            "SequentialAgent" => config::unmarshal_strict::<SequentialAgentYamlConfig>(data)?.name,
+            "LoopAgent" => config::decode_strict::<LoopAgentYamlConfig>(data)?.name,
+            "ParallelAgent" => config::decode_strict::<ParallelAgentYamlConfig>(data)?.name,
+            "SequentialAgent" => config::decode_strict::<SequentialAgentYamlConfig>(data)?.name,
             "Workflow" => {
-                let c: WorkflowYamlConfig = config::unmarshal_strict(data)?;
+                let c: WorkflowYamlConfig = config::decode_strict(data)?;
                 for (i, edge) in c.edges.iter().enumerate() {
                     check_edge(edge).map_err(|e| ConfigError::wrap(format!("edges[{i}]"), e))?;
                 }
                 c.name
             }
             "FunctionNode" => {
-                let c: FunctionNodeYamlConfig = config::unmarshal_strict(data)?;
+                let c: FunctionNodeYamlConfig = config::decode_strict(data)?;
                 if c.func_code.is_empty() {
                     return Err(ConfigError::msg("'func_code' is required"));
                 }
                 c.name
             }
-            "JoinNode" => config::unmarshal_strict::<JoinNodeYamlConfig>(data)?.name,
+            "JoinNode" => config::decode_strict::<JoinNodeYamlConfig>(data)?.name,
             "ToolNode" => {
-                let c: ToolNodeYamlConfig = config::unmarshal_strict(data)?;
+                let c: ToolNodeYamlConfig = config::decode_strict(data)?;
                 if c.tool_code.is_empty() {
                     return Err(ConfigError::msg("'tool_code' is required"));
                 }
@@ -80,6 +83,7 @@ impl Registry {
                 if !self.inner.read().agent_classes.contains_key(other) {
                     return Err(ConfigError::msg(format!("invalid agent class '{other}'")));
                 }
+                config::check_shared_fields(data)?;
                 base.name
             }
         };

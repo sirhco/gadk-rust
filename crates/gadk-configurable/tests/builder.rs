@@ -20,11 +20,14 @@ use std::sync::Arc;
 
 use futures::FutureExt;
 use futures::future::BoxFuture;
-use gadk_configurable::{ConfigError, InstructionResolver, ModelResolver, Registry};
+use gadk_agent::{AgentConfig, new_agent};
+use gadk_configurable::{ConfigError, InstructionResolver, ModelResolver, Registry, config};
 use gadk_engine::llm::InstructionProvider;
-use gadk_engine::testutil::MockModel;
+use gadk_engine::testutil::{MockModel, TestAgentRunner, collect_events};
+use gadk_genai::{Content, ROLE_MODEL};
 use gadk_model::Llm;
 use parking_lot::Mutex;
+use serde::Deserialize;
 
 #[derive(Default)]
 struct Stub(Mutex<Vec<(String, String)>>);
@@ -45,6 +48,19 @@ impl ModelResolver for Stub {
             Ok(MockModel::new(vec![]) as Arc<dyn Llm>)
         }
         .boxed()
+    }
+}
+
+/// Resolves every model to the one given.
+struct Fixed(Arc<MockModel>);
+
+impl ModelResolver for Fixed {
+    fn resolve<'a>(
+        &'a self,
+        _model: &'a str,
+        _agent_name: &'a str,
+    ) -> BoxFuture<'a, Result<Arc<dyn Llm>, ConfigError>> {
+        async move { Ok(self.0.clone() as Arc<dyn Llm>) }.boxed()
     }
 }
 
@@ -103,7 +119,28 @@ async fn instruction_prompt_goes_through_the_resolver() {
         "a.yaml",
         "name: a\nmodel: m\ninstruction_prompt: greeting\n",
     );
-    strict().from_config(&ok).await.unwrap();
+    let model = MockModel::from_contents(vec![Content::from_text("Hello.", ROLE_MODEL)]);
+    let r = Registry::builder()
+        .model_resolver(Arc::new(Fixed(model.clone())))
+        .instruction_resolver(Arc::new(Prompts))
+        .build();
+    let runner = TestAgentRunner::new(r.from_config(&ok).await.unwrap()).await;
+    collect_events(runner.run("hi")).await.unwrap();
+    let requests = model.requests();
+    assert_eq!(requests.len(), 1);
+    let sent = format!("{:?}", requests[0].config);
+    assert!(sent.contains("Say hello."), "{sent}");
+
+    let unknown = write(
+        &dir,
+        "unknown.yaml",
+        "name: a\nmodel: m\ninstruction_prompt: farewell\n",
+    );
+    let e = load_err(&r, &unknown).await;
+    assert!(
+        e.contains("unknown.yaml") && e.contains("no such prompt farewell"),
+        "{e}"
+    );
 
     let both = write(
         &dir,
@@ -245,4 +282,178 @@ fn check_file_checks_one_file_without_loading_others() {
             .to_string();
         assert!(e.contains("bad.yaml") && e.contains(want), "{text}: {e}");
     }
+}
+
+/// The own keys of the `Custom` class.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CustomConfig {
+    #[serde(rename = "agent_class")]
+    _agent_class: String,
+    name: String,
+    #[serde(rename = "colour")]
+    _colour: String,
+}
+
+/// `r` with a class `Custom`, whose factory ignores its unknown keys, and a class `Checked`,
+/// whose factory rejects them when the registry is strict.
+fn with_custom_classes(r: Registry) -> Registry {
+    for checked in [false, true] {
+        let class = if checked { "Checked" } else { "Custom" };
+        r.register(
+            class,
+            Arc::new(move |registry: Registry, _ctx, data: Vec<u8>, _dir| {
+                async move {
+                    let c: CustomConfig = if checked && registry.is_strict() {
+                        config::unmarshal_strict(&data, &["CustomConfig"])?
+                    } else {
+                        config::unmarshal(&data)?
+                    };
+                    new_agent(AgentConfig {
+                        name: c.name,
+                        ..Default::default()
+                    })
+                    .map_err(ConfigError::other)
+                }
+                .boxed()
+            }),
+        )
+        .unwrap();
+    }
+    r
+}
+
+#[tokio::test]
+async fn strict_mode_checks_the_shared_fields_of_a_custom_class() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = with_custom_classes(strict());
+    let lenient = with_custom_classes(Registry::new());
+    assert!(r.is_strict() && !lenient.is_strict());
+    for (text, want) in [
+        ("sub_agents: [{config_pth: y}]", "sub_agents[0].config_pth"),
+        (
+            "before_agent_callbacks: [{name: a}, {nmae: b}]",
+            "before_agent_callbacks[1].nmae",
+        ),
+        (
+            "after_agent_callbacks: [{nmae: b}]",
+            "after_agent_callbacks[0].nmae",
+        ),
+        (
+            "base: &b {sub_agents: [{config_pth: y}]}\n<<: *b",
+            "sub_agents[0].config_pth",
+        ),
+    ] {
+        let path = write(
+            &dir,
+            "custom.yaml",
+            &format!("agent_class: Custom\nname: c\n{text}\n"),
+        );
+        for e in [
+            load_err(&r, &path).await,
+            r.check_file(&path).unwrap_err().to_string(),
+        ] {
+            assert!(
+                e.contains("custom.yaml") && e.contains(&format!("unknown key {want}")),
+                "{text}: {e}"
+            );
+        }
+        lenient.from_config(&path).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn strict_mode_leaves_the_other_keys_of_a_custom_class_to_its_factory() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = with_custom_classes(strict());
+    let ok = "name: c\ncolour: red\nshape: {any: [{thing: 1}]}\ndescription:\nsub_agents:\n\
+              before_agent_callbacks: [{name: x, params: {any: 1}}]\n";
+    // The file's own `sub_agents` replaces the merged one, so that one is not checked.
+    let shadowed = "name: c\nbase: &b {sub_agents: [{config_pth: y}]}\n<<: *b\nsub_agents: []\n";
+    for text in [ok, shadowed] {
+        let path = write(&dir, "c.yaml", &format!("agent_class: Custom\n{text}"));
+        r.from_config(&path).await.unwrap();
+        r.check_file(&path).unwrap();
+    }
+
+    let good = write(
+        &dir,
+        "good.yaml",
+        "agent_class: Checked\nname: c\ncolour: red\n",
+    );
+    r.from_config(&good).await.unwrap();
+    let checked = write(
+        &dir,
+        "checked.yaml",
+        "agent_class: Checked\nname: c\ncolor: red\n",
+    );
+    let e = load_err(&r, &checked).await;
+    assert!(
+        e.ends_with("checked.yaml: yaml: unmarshal errors:\n  line 3: unknown key color"),
+        "{e}"
+    );
+    with_custom_classes(Registry::new())
+        .from_config(&checked)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn every_strict_error_names_its_file_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = with_custom_classes(strict());
+    let lenient = with_custom_classes(Registry::new());
+    for (text, want) in [
+        (
+            "name: [\n",
+            "invalid YAML content: yaml: line 1: did not find expected node content",
+        ),
+        (
+            "name: {a: 1}\n",
+            "invalid YAML content: yaml: unmarshal errors:\n  \
+             line 1: cannot unmarshal !!map into String",
+        ),
+        (
+            "agent_class: Nope\nname: x\n",
+            "invalid agent class 'Nope': not registered. Ensure the package is imported",
+        ),
+        ("agent_class: LoopAgent\n", "'name' is required"),
+    ] {
+        let path = write(&dir, "bad.yaml", text);
+        assert_eq!(load_err(&lenient, &path).await, want);
+        assert_eq!(
+            load_err(&r, &path).await,
+            format!("{}: {want}", path.display())
+        );
+    }
+    let gone = dir.path().join("gone.yaml");
+    let want = format!("config file not found: {}", gone.display());
+    assert_eq!(load_err(&lenient, &gone).await, want);
+    assert_eq!(load_err(&r, &gone).await, want);
+
+    // Workflow node files, some of whose errors already name the file.
+    let wf = write(
+        &dir,
+        "wf.yaml",
+        "agent_class: Workflow\nname: w\nedges:\n  - [START, node.yaml]\n",
+    );
+    for text in [
+        "name: [\n",
+        "agent_class: JoinNode\n",
+        "agent_class: JoinNode\nname: j\nx: 1\n",
+        "agent_class: FunctionNode\nname: f\nfunc_code: gone\n",
+        "agent_class: ToolNode\nname: t\ntool_code: AgentTool\n",
+        "agent_class: Nope\nname: x\n",
+        "agent_class: Custom\nname: x\nsub_agents: [{config_pth: y}]\n",
+    ] {
+        write(&dir, "node.yaml", text);
+        let e = load_err(&r, &wf).await;
+        assert_eq!(e.matches("node.yaml").count(), 1, "{text}: {e}");
+        assert_eq!(e.matches("wf.yaml").count(), 1, "{text}: {e}");
+    }
+    write(&dir, "node.yaml", "agent_class: JoinNode\n");
+    assert_eq!(
+        load_err(&lenient, &wf).await,
+        "failed to parse workflow edges: join node 'name' is required"
+    );
 }

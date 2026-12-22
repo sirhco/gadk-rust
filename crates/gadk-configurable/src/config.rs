@@ -29,13 +29,15 @@
 //! default keys ([`gadk_goyaml::Options::key_for`]: the field name lowercased,
 //! `systeminstruction`). `omitempty` only affects encoding and is not represented.
 
+use std::collections::BTreeSet;
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::LazyLock;
 
 use gadk_genai::GenerateContentConfig;
 use gadk_goyaml::{Document, InlineMap, Options};
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 
 use crate::govalue::GoMap;
 use crate::{ConfigError, Registry};
@@ -342,16 +344,80 @@ pub(crate) fn decode<T: DeserializeOwned>(
     registry: &Registry,
     data: &[u8],
 ) -> Result<T, gadk_goyaml::Error> {
-    if registry.inner.read().strict {
-        unmarshal_strict(data)
+    if registry.is_strict() {
+        decode_strict(data)
     } else {
         unmarshal(data)
     }
 }
 
-/// Like [`unmarshal`], but a key no field accepts is an error naming its path.
-pub(crate) fn unmarshal_strict<T: DeserializeOwned>(data: &[u8]) -> Result<T, gadk_goyaml::Error> {
+/// Decodes the config of a custom agent class like [`unmarshal`], but a key that no named field
+/// of its struct accepts is an error naming its path, also when the struct has an [`InlineMap`].
+/// A class's factory uses it when [`Registry::is_strict`].
+///
+/// `verbatim_structs` holds the serde names of the caller's structs whose field names are the
+/// YAML keys as written; without it a field `agent_class` stands for the key `agentclass`
+/// ([`Options::key_for`]). `T` needs a field for every key of the file, `agent_class` included.
+pub fn unmarshal_strict<T: DeserializeOwned>(
+    data: &[u8],
+    verbatim_structs: &[&'static str],
+) -> Result<T, gadk_goyaml::Error> {
+    let mut options = STRICT_OPTIONS.clone();
+    options.verbatim_structs.extend(verbatim_structs);
+    gadk_goyaml::unmarshal(data, &options)
+}
+
+/// Decodes a config struct of this crate strictly.
+pub(crate) fn decode_strict<T: DeserializeOwned>(data: &[u8]) -> Result<T, gadk_goyaml::Error> {
     gadk_goyaml::unmarshal(data, &STRICT_OPTIONS)
+}
+
+/// Checks the file of a custom agent class strictly as far as the loader knows it: an unknown
+/// key inside a field of [`BaseAgentConfig`] is an error, any other top-level key is not.
+pub(crate) fn check_shared_fields(data: &[u8]) -> Result<(), gadk_goyaml::Error> {
+    decode_strict::<SharedFields>(data).map(|_| ())
+}
+
+/// Decodes the fields of [`BaseAgentConfig`] that hold structs and discards them. It reads a map,
+/// not a struct, because strict mode rejects every top-level key a struct does not name.
+struct SharedFields;
+
+impl<'de> Deserialize<'de> for SharedFields {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Fields;
+
+        impl<'de> Visitor<'de> for Fields {
+            type Value = SharedFields;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an agent config")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<SharedFields, A::Error> {
+                // A key comes again when a `<<` merge holds it too; the first one counts.
+                let mut seen = BTreeSet::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "sub_agents" if !seen.contains(&key) => {
+                            map.next_value::<Option<Vec<AgentRefConfig>>>()?;
+                        }
+                        "before_agent_callbacks" | "after_agent_callbacks"
+                            if !seen.contains(&key) =>
+                        {
+                            map.next_value::<Option<Vec<CodeConfig>>>()?;
+                        }
+                        _ => {
+                            map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                    seen.insert(key);
+                }
+                Ok(SharedFields)
+            }
+        }
+
+        deserializer.deserialize_map(Fields)
+    }
 }
 
 #[cfg(test)]
