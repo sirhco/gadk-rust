@@ -122,6 +122,93 @@ async fn auto_migrate_is_idempotent_on_postgres() {
     assert_eq!(cols.last().map(String::as_str), Some("interrupted"));
 }
 
+/// How many services migrate at once in the concurrent tests, each with its own pool, as separate
+/// processes have.
+const STARTERS: usize = 12;
+
+/// Rounds of the concurrent tests: a race can also go well by chance.
+const ROUNDS: usize = 5;
+
+/// Runs `auto_migrate` on [`STARTERS`] services at once in one schema that `prepare` has set up,
+/// for [`ROUNDS`] fresh schemas. Every call must succeed, and each table must have all its columns.
+async fn migrate_at_once(url: &str, connection_setup: &str, prepare: &[&str]) {
+    for round in 0..ROUNDS {
+        let schema = common::pg_schema(url).await;
+        let mut services = Vec::new();
+        for _ in 0..STARTERS {
+            let svc = common::pg_service_in(url, &schema, connection_setup).await;
+            services.push(Arc::new(svc));
+        }
+        if !prepare.is_empty() {
+            services[0].auto_migrate().await.unwrap();
+        }
+        for sql in prepare {
+            sqlx::query(sqlx::AssertSqlSafe((*sql).to_string()))
+                .execute(services[0].pg_pool().unwrap())
+                .await
+                .unwrap();
+        }
+        let mut running = tokio::task::JoinSet::new();
+        for svc in services.clone() {
+            running.spawn(async move { svc.auto_migrate().await });
+        }
+        let results = running.join_all().await;
+        let columns: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT table_name::text, count(*) FROM information_schema.columns WHERE table_schema = current_schema() GROUP BY table_name ORDER BY table_name",
+        )
+        .fetch_all(services[0].pg_pool().unwrap())
+        .await
+        .unwrap();
+        for svc in &services {
+            svc.pg_pool().unwrap().close().await;
+        }
+        common::drop_pg_schema(url, &schema).await;
+        let errors: Vec<String> = results
+            .iter()
+            .filter_map(|r| r.as_ref().err().map(ToString::to_string))
+            .collect();
+        assert!(errors.is_empty(), "round {round}: {errors:#?}");
+        let columns: Vec<(&str, i64)> = columns.iter().map(|(t, n)| (t.as_str(), *n)).collect();
+        assert_eq!(
+            columns,
+            [
+                ("app_states", 3),
+                ("events", 27),
+                ("sessions", 6),
+                ("user_states", 4)
+            ],
+            "round {round}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_first_starts_create_the_tables_once() {
+    let Some(url) = url() else { return };
+    migrate_at_once(&url, "", &[]).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_starts_add_a_missing_column_once() {
+    let Some(url) = url() else { return };
+    let drops = [
+        "ALTER TABLE events DROP COLUMN isolation_scope",
+        "ALTER TABLE sessions DROP COLUMN update_time",
+    ];
+    migrate_at_once(&url, "", &drops).await;
+}
+
+/// A database can default to an isolation level whose snapshot is older than the wait for the
+/// migration lock, which would hide the tables the lock's last holder made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_first_starts_ignore_the_default_isolation_level() {
+    let Some(url) = url() else { return };
+    for level in ["repeatable read", "serializable"] {
+        let setup = format!("SET default_transaction_isolation TO '{level}'");
+        migrate_at_once(&url, &setup, &[]).await;
+    }
+}
+
 #[tokio::test]
 async fn append_event_locks_app_then_user_rows() {
     let Some(url) = url() else { return };

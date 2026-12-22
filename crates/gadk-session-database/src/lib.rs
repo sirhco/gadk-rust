@@ -114,6 +114,11 @@ impl DatabaseSessionService {
     /// Creates any missing table and adds any missing column (additions only:
     /// existing columns are never altered or dropped). Idempotent; meant to run on
     /// every startup. Errors are `auto migrate failed: <cause>`.
+    ///
+    /// Several processes may call it at once on one database: one migrates, the others wait for
+    /// it and then find nothing to do. On PostgreSQL they wait for the transaction-level advisory
+    /// lock with the key `7449345671307817843` (the ASCII bytes `gadksess`), which only this
+    /// method takes; do not use that key for other locks in the same database.
     pub async fn auto_migrate(&self) -> Result<(), SessionError> {
         migrate::auto_migrate(&self.backend).await
     }

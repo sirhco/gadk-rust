@@ -60,6 +60,10 @@ the public API.
 - `gadk-prompts`: the error of a prompt file that does not parse, and the registry's refresh
   warning, no longer quote the file, which may hold a secret pasted by mistake. They name the file,
   the line and column and, where known, the field.
+- `gadk-session-database`: processes that call `auto_migrate` at once on one PostgreSQL database wait
+  for each other, with an advisory lock that only `auto_migrate` takes. Before, all but one could
+  fail, for example with `duplicate key value violates unique constraint "pg_type_typname_nsp_index"`
+  on an empty database. A process with an older gadk does not take the lock.
 - `gadk-prompts`: `FileStore` skips files and directories whose name starts with `.`. In a Kubernetes
   ConfigMap volume it loaded every prompt three times, also as `..data/<name>` and
   `..<timestamp>/<name>`.

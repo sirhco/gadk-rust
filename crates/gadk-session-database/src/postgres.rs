@@ -371,6 +371,29 @@ pub(crate) async fn select_events(
     q.fetch_all(&mut *c).await?.iter().map(event_row).collect()
 }
 
+/// The key of the advisory lock that `auto_migrate` holds until its transaction ends: the ASCII
+/// bytes `gadksess` as a big-endian `bigint`, 7449345671307817843. Never change it: releases with
+/// different keys do not wait for each other. The lock covers one database, whatever the schema;
+/// only migrations take it.
+pub(crate) const MIGRATION_LOCK_KEY: i64 = i64::from_be_bytes(*b"gadksess");
+
+/// Begins a transaction and waits for [`MIGRATION_LOCK_KEY`], which its end releases. At
+/// `READ COMMITTED`, whatever the database's default, each later statement sees what was committed
+/// before it. A stricter level would keep the snapshot taken before the wait and miss the tables
+/// that the lock's last holder made.
+pub(crate) async fn begin_migration(
+    pool: &PgPool,
+) -> sqlx::Result<sqlx::Transaction<'static, sqlx::Postgres>> {
+    let mut tx = pool
+        .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+        .await?;
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(MIGRATION_LOCK_KEY)
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
 pub(crate) async fn existing_columns(c: &mut Conn, table: &str) -> sqlx::Result<Vec<String>> {
     sqlx::query_scalar::<_, String>("SELECT column_name::text FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = $1 ORDER BY ordinal_position")
         .bind(table).fetch_all(&mut *c).await
@@ -403,6 +426,12 @@ mod tests {
         }
         let names: Vec<&str> = TABLES.iter().map(|t| t.name).collect();
         assert_eq!(names, ["sessions", "events", "app_states", "user_states"]);
+    }
+
+    /// The key is documented, and releases with different keys do not wait for each other.
+    #[test]
+    fn the_migration_lock_key_is_fixed() {
+        assert_eq!(MIGRATION_LOCK_KEY, 7_449_345_671_307_817_843);
     }
 
     #[test]

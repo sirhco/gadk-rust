@@ -28,7 +28,8 @@ pub(crate) struct TableDef {
 }
 
 /// For each table of `backend.tables()` in order: create it when it has no columns, else add
-/// each missing column. One write transaction for the whole migration.
+/// each missing column. One transaction for the whole migration, which waits for the migration of
+/// any other service on the database before it reads the columns.
 pub(crate) async fn auto_migrate(backend: &Backend) -> Result<(), SessionError> {
     run(backend)
         .await
@@ -36,7 +37,7 @@ pub(crate) async fn auto_migrate(backend: &Backend) -> Result<(), SessionError> 
 }
 
 async fn run(backend: &Backend) -> sqlx::Result<()> {
-    let mut tx = backend.begin_write(None).await?;
+    let mut tx = backend.begin_migration().await?;
     for table in backend.tables() {
         let have = tx.existing_columns(table.name).await?;
         if have.is_empty() {

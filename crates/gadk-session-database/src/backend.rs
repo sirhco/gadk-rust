@@ -95,6 +95,21 @@ impl Backend {
         Ok(Tx { inner, log })
     }
 
+    /// The transaction of `auto_migrate`, which only one service at a time holds, so what it reads
+    /// about the tables stays true until it commits. Sqlite's write transaction already is one;
+    /// Postgres takes [`crate::postgres::MIGRATION_LOCK_KEY`].
+    pub(crate) async fn begin_migration(&self) -> sqlx::Result<Tx> {
+        match self {
+            #[cfg(feature = "sqlite")]
+            Backend::Sqlite(_) => self.begin_write(None).await,
+            #[cfg(feature = "postgres")]
+            Backend::Postgres(p) => Ok(Tx {
+                inner: TxInner::Postgres(crate::postgres::begin_migration(p).await?),
+                log: None,
+            }),
+        }
+    }
+
     /// The four tables in migration order (sessions, events, app_states, user_states).
     pub(crate) fn tables(&self) -> &'static [TableDef] {
         match self {

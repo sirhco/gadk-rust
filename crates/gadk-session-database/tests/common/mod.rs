@@ -112,6 +112,15 @@ pub async fn load_rows(pool: &SqlitePool, dump: &str) {
 /// connection's `search_path` is that schema.
 #[cfg(feature = "postgres")]
 pub async fn pg_service(url: &str) -> (DatabaseSessionService, String) {
+    let schema = pg_schema(url).await;
+    let svc = pg_service_in(url, &schema, "").await;
+    svc.auto_migrate().await.unwrap();
+    (svc, schema)
+}
+
+/// Creates an empty PostgreSQL schema `gadk_test_<uuid>`.
+#[cfg(feature = "postgres")]
+pub async fn pg_schema(url: &str) -> String {
     let schema = format!(
         "gadk_test_{}",
         gadk_platform::Platform::default()
@@ -124,12 +133,19 @@ pub async fn pg_service(url: &str) -> (DatabaseSessionService, String) {
         .await
         .unwrap();
     admin.close().await;
-    let path = schema.clone();
+    schema
+}
+
+/// A service with its own pool on `schema`, not migrated. Each connection runs `setup` (unless
+/// empty) when it opens.
+#[cfg(feature = "postgres")]
+pub async fn pg_service_in(url: &str, schema: &str, setup: &str) -> DatabaseSessionService {
+    let sql = format!("SET search_path TO {schema}; {setup}");
     let pool = sqlx::postgres::PgPoolOptions::new()
         .after_connect(move |conn, _| {
-            let sql = format!("SET search_path TO {path}");
+            let sql = sql.clone();
             Box::pin(async move {
-                sqlx::query(sqlx::AssertSqlSafe(sql))
+                sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
                     .execute(&mut *conn)
                     .await?;
                 Ok(())
@@ -138,12 +154,10 @@ pub async fn pg_service(url: &str) -> (DatabaseSessionService, String) {
         .connect(url)
         .await
         .unwrap();
-    let svc = DatabaseSessionService::from_pg_pool(pool);
-    svc.auto_migrate().await.unwrap();
-    (svc, schema)
+    DatabaseSessionService::from_pg_pool(pool)
 }
 
-/// Drops a schema made by [`pg_service`].
+/// Drops a schema made by [`pg_service`] or [`pg_schema`].
 #[cfg(feature = "postgres")]
 pub async fn drop_pg_schema(url: &str, schema: &str) {
     let admin = sqlx::PgPool::connect(url).await.unwrap();
