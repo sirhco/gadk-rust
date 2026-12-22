@@ -123,8 +123,10 @@ pub struct LlmAgentYamlConfig {
     /// The `instruction` key.
     pub instruction: String,
     /// The `instruction_prompt` key: the name of a prompt that the registry's
-    /// [`InstructionResolver`](crate::InstructionResolver) turns into the instruction.
-    pub instruction_prompt: String,
+    /// [`InstructionResolver`](crate::InstructionResolver) turns into the instruction. `None` when
+    /// the key is absent; a null value is `Some("")`, which the loader rejects like `''`.
+    #[serde(deserialize_with = "null_as_empty")]
+    pub instruction_prompt: Option<String>,
     /// The `tools` key.
     pub tools: Vec<ToolConfig>,
     /// The `disallow_transfer_to_peers` key.
@@ -216,15 +218,23 @@ pub struct SequentialAgentYamlConfig {
 }
 
 impl LlmAgentYamlConfig {
-    /// `instruction` and `instruction_prompt` exclude each other.
+    /// `instruction_prompt` has a value when present, and excludes `instruction`.
     pub(crate) fn check_instruction(&self) -> Result<(), ConfigError> {
-        if !self.instruction.is_empty() && !self.instruction_prompt.is_empty() {
-            return Err(ConfigError::msg(
+        match &self.instruction_prompt {
+            Some(prompt) if prompt.is_empty() => {
+                Err(ConfigError::msg("'instruction_prompt' cannot be empty"))
+            }
+            Some(_) if !self.instruction.is_empty() => Err(ConfigError::msg(
                 "'instruction' and 'instruction_prompt' cannot both be set",
-            ));
+            )),
+            _ => Ok(()),
         }
-        Ok(())
     }
+}
+
+/// Decodes a key that is present, so that a null value differs from an absent key.
+fn null_as_empty<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(|value| Some(value.unwrap_or_default()))
 }
 
 /// The workflow agent config: the base agent fields plus `edges` and `max_concurrency`.
@@ -358,6 +368,8 @@ pub(crate) fn decode<T: DeserializeOwned>(
 /// `verbatim_structs` holds the serde names of the caller's structs whose field names are the
 /// YAML keys as written; without it a field `agent_class` stands for the key `agentclass`
 /// ([`Options::key_for`]). `T` needs a field for every key of the file, `agent_class` included.
+///
+/// A null key and a second document in the file are errors too ([`Options::strict`]).
 pub fn unmarshal_strict<T: DeserializeOwned>(
     data: &[u8],
     verbatim_structs: &[&'static str],
@@ -368,8 +380,6 @@ pub fn unmarshal_strict<T: DeserializeOwned>(
 }
 
 /// Decodes a config struct of this crate strictly.
-///
-/// A null key and a second document in the file are errors too ([`Options::strict`]).
 pub(crate) fn decode_strict<T: DeserializeOwned>(data: &[u8]) -> Result<T, gadk_goyaml::Error> {
     gadk_goyaml::unmarshal(data, &STRICT_OPTIONS)
 }

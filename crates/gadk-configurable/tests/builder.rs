@@ -497,3 +497,31 @@ async fn strict_mode_reports_a_second_document_and_a_null_key() {
     r.from_config(&path).await.unwrap();
     r.check_file(&path).unwrap();
 }
+
+#[tokio::test]
+async fn an_empty_instruction_prompt_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let lenient = Registry::builder()
+        .model_resolver(Arc::new(Stub::default()))
+        .instruction_resolver(Arc::new(Prompts))
+        .build();
+    for value in ["''", "", "~"] {
+        for more in ["", "instruction: x\n"] {
+            let path = write(
+                &dir,
+                "a.yaml",
+                &format!("name: a\nmodel: m\n{more}instruction_prompt: {value}\n"),
+            );
+            for e in [
+                load_err(&lenient, &path).await,
+                load_err(&strict(), &path).await,
+                lenient.check_file(&path).unwrap_err().to_string(),
+            ] {
+                assert!(
+                    e.contains("a.yaml") && e.contains("'instruction_prompt' cannot be empty"),
+                    "{value:?}: {e}"
+                );
+            }
+        }
+    }
+}

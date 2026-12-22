@@ -80,16 +80,17 @@ pub(crate) async fn to_llm_agent_config(
     let model = resolve_model(c, registry).await?;
 
     c.check_instruction()?;
-    let instruction_provider = if c.instruction_prompt.is_empty() {
-        None
-    } else {
-        let resolver = registry.inner.read().instruction_resolver.clone();
-        let Some(resolver) = resolver else {
-            return Err(ConfigError::msg(
-                "'instruction_prompt' needs an instruction resolver",
-            ));
-        };
-        Some(resolver.resolve(&c.instruction_prompt)?)
+    let instruction_provider = match &c.instruction_prompt {
+        None => None,
+        Some(prompt) => {
+            let resolver = registry.inner.read().instruction_resolver.clone();
+            let Some(resolver) = resolver else {
+                return Err(ConfigError::msg(
+                    "'instruction_prompt' needs an instruction resolver",
+                ));
+            };
+            Some(resolver.resolve(prompt)?)
+        }
     };
 
     let sub_agents = resolve_sub_agents(registry, ctx, &c.config_path, &c.sub_agents).await?;
