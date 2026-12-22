@@ -330,6 +330,13 @@ impl RegistryBuilder {
 
     /// Allows only the tools and toolsets named: any other name in an agent's `tools` or a
     /// workflow node's `tool_code` is a load error.
+    ///
+    /// A `generate_content_config` could bring tools past this list: tools that the model's
+    /// provider runs (code execution, search, retrieval, MCP servers) in its `tools`, and the tools
+    /// stored with a cache in its `cachedcontent`. With a list, even an empty one, a value in either
+    /// is a load error naming the file and the field. This holds for every agent file, those of
+    /// sub-agents, `AgentTool`s, workflow nodes and custom agent classes included. An own key
+    /// through which a custom class or a tool factory adds tools is up to its code.
     pub fn allowed_tools(mut self, names: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.allowed_tools = Some(names.into_iter().map(Into::into).collect());
         self
@@ -429,6 +436,26 @@ impl Registry {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Refuses tools set directly in an agent file's `generate_content_config`, which
+    /// [`Registry::check_tool_allowed`] never sees, when there is a list of allowed tools.
+    pub(crate) fn check_request_config(&self, data: &[u8]) -> Result<(), ConfigError> {
+        if self.inner.read().allowed_tools.is_none() {
+            return Ok(());
+        }
+        let file: config::RequestConfig = config::unmarshal(data)?;
+        let request = file.generate_content_config.unwrap_or_default();
+        let (field, why) = if !request.tools.is_empty() {
+            ("tools", "")
+        } else if !request.cached_content.is_empty() {
+            ("cachedcontent", " because a cache can hold tools")
+        } else {
+            return Ok(());
+        };
+        Err(ConfigError::msg(format!(
+            "'generate_content_config.{field}' is not allowed{why}: tools belong under 'tools:'"
+        )))
     }
 
     /// The agent-class half of [`Registry::new`] (`LlmAgent` … in registration
@@ -629,6 +656,9 @@ impl Registry {
             if self.is_strict() && !BUILT_IN_CLASSES.contains(&agent_class.as_str()) {
                 config::check_shared_fields(&data)?;
             }
+
+            self.check_request_config(&data)
+                .map_err(|e| ConfigError::wrap(abs_path.to_string_lossy(), e))?;
 
             let agent_dir = PathBuf::from(go_path_dir(&abs_path.to_string_lossy()));
             // 4. Delegate creation to the specific factory.

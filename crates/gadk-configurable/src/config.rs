@@ -147,6 +147,13 @@ pub struct LlmAgentYamlConfig {
     pub additional_properties: InlineMap,
 }
 
+/// The one key of an agent file that sets the model request itself, whatever the agent's class.
+#[derive(Default, Deserialize)]
+#[serde(default, rename = "gadk_configurable::config::RequestConfig")]
+pub(crate) struct RequestConfig {
+    pub(crate) generate_content_config: Option<GenerateContentConfig>,
+}
+
 /// The loop agent config: the base agent fields plus `max_iterations`.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default, rename = "gadk_configurable::config::LoopAgentYamlConfig")]
@@ -318,7 +325,7 @@ pub struct ToolNodeYamlConfig {
 }
 
 /// The serde names of every yaml-tagged config struct (their keys are the field names).
-pub(crate) const VERBATIM_STRUCTS: [&str; 12] = [
+pub(crate) const VERBATIM_STRUCTS: [&str; 13] = [
     "gadk_configurable::config::CodeConfig",
     "gadk_configurable::config::AgentRefConfig",
     "gadk_configurable::config::ToolConfig",
@@ -331,6 +338,7 @@ pub(crate) const VERBATIM_STRUCTS: [&str; 12] = [
     "gadk_configurable::config::FunctionNodeYamlConfig",
     "gadk_configurable::config::JoinNodeYamlConfig",
     "gadk_configurable::config::ToolNodeYamlConfig",
+    "gadk_configurable::config::RequestConfig",
 ];
 
 static OPTIONS: LazyLock<Options> = LazyLock::new(|| {

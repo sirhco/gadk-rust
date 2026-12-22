@@ -41,6 +41,10 @@ the public API.
 - `gadk-configurable`: agent files that refer to each other in a cycle, and a
   `LongRunningFunctionTool` whose `func` names itself, are load errors. Before, they overflowed the
   stack and aborted the process.
+- `gadk-configurable`: with `RegistryBuilder::allowed_tools`, `tools` and `cachedcontent` in the
+  `generate_content_config` of any agent file are load errors naming the file and the field. Before,
+  a file could bring provider tools such as code execution, retrieval or MCP servers past the list.
+  Without a list, nothing changes.
 - `gadk-openai`: `candidates_token_count` and its details leave out reasoning tokens, which
   `thoughts_token_count` reports. Before, they were counted in both, so token metrics and costs
   counted them twice. ADK-Go still reports the whole output as candidates.

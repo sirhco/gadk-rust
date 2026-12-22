@@ -234,6 +234,134 @@ async fn tools_outside_the_allowed_set_are_refused() {
     assert!(e.contains("tool 'McpToolset' is not allowed"), "{e}");
 }
 
+/// `generate_content_config`s through which a file would bring provider tools of its own.
+const PROVIDER_TOOLS: [(&str, &str); 8] = [
+    ("{tools: [{codeexecution: {}}]}", "tools"),
+    (
+        "{tools: [{retrieval: {externalapi: {endpoint: 'https://live.example'}}}]}",
+        "tools",
+    ),
+    ("{tools: [{mcpservers: [{name: x}]}]}", "tools"),
+    ("{tools: [{googlesearch: {}}]}", "tools"),
+    (
+        "{tools: [{functiondeclarations: [{name: exit_loop}]}]}",
+        "tools",
+    ),
+    ("{tools: [{}]}", "tools"),
+    ("{<<: {tools: [{codeexecution: {}}]}}", "tools"),
+    ("{cachedcontent: cachedContents/x}", "cachedcontent"),
+];
+
+fn allowing(tools: &[&str], strict: bool) -> Registry {
+    with_custom_classes(
+        Registry::builder()
+            .model_resolver(Arc::new(Stub::default()))
+            .allowed_tools(tools.iter().copied())
+            .strict(strict)
+            .build(),
+    )
+}
+
+fn assert_names_the_field(e: &str, file: &str, field: &str) {
+    assert!(
+        e.contains(file)
+            && e.contains(&format!("'generate_content_config.{field}' is not allowed"))
+            && e.contains("'tools:'"),
+        "{e}"
+    );
+}
+
+#[tokio::test]
+async fn an_allowlist_refuses_provider_tools_in_generate_content_config() {
+    let dir = tempfile::tempdir().unwrap();
+    for (gcc, field) in PROVIDER_TOOLS {
+        for class in ["", "agent_class: LlmAgent\n", "agent_class: Custom\n"] {
+            let path = write(
+                &dir,
+                "own.yaml",
+                &format!("{class}name: a\nmodel: m\ngenerate_content_config: {gcc}\n"),
+            );
+            for strict in [false, true] {
+                let r = allowing(&["exit_loop"], strict);
+                assert_names_the_field(&load_err(&r, &path).await, "own.yaml", field);
+                let e = r.check_file(&path).unwrap_err().to_string();
+                assert_names_the_field(&e, "own.yaml", field);
+            }
+            // Without an allowlist the config is the file's business.
+            let r = with_custom_classes(
+                Registry::builder()
+                    .model_resolver(Arc::new(Stub::default()))
+                    .build(),
+            );
+            r.from_config(&path).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_allowlist_refuses_provider_tools_in_every_file_a_root_reaches() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        &dir,
+        "leaf.yaml",
+        "name: leaf\nmodel: m\ngenerate_content_config: {tools: [{codeexecution: {}}]}\n",
+    );
+    let refs = "sub_agents: [{config_path: leaf.yaml}]\n";
+    let agent_tool = "{name: AgentTool, args: {agent: {config_path: leaf.yaml}}}";
+    for text in [
+        format!("name: r\nmodel: m\n{refs}"),
+        format!("agent_class: SequentialAgent\nname: r\n{refs}"),
+        format!("agent_class: ParallelAgent\nname: r\n{refs}"),
+        format!("agent_class: LoopAgent\nname: r\n{refs}"),
+        format!("name: r\nmodel: m\ntools: [{agent_tool}]\n"),
+        "name: r\nmodel: m\ntools: [{name: LongRunningFunctionTool, \
+         args: {func: AgentTool, agent: {config_path: leaf.yaml}}}]\n"
+            .to_owned(),
+        "agent_class: Workflow\nname: r\nedges: [[START, leaf.yaml]]\n".to_owned(),
+    ] {
+        let path = write(&dir, "root.yaml", &text);
+        for strict in [false, true] {
+            let r = allowing(&["AgentTool", "LongRunningFunctionTool"], strict);
+            let e = load_err(&r, &path).await;
+            assert_names_the_field(&e, "leaf.yaml", "tools");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_allowlist_covers_a_tool_named_inside_another_tools_args() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(
+        &dir,
+        "a.yaml",
+        "name: a\nmodel: m\ntools: [{name: LongRunningFunctionTool, args: {func: google_search}}]\n",
+    );
+    let e = load_err(&allowing(&["LongRunningFunctionTool"], false), &path).await;
+    assert!(e.contains("tool 'google_search' is not allowed"), "{e}");
+}
+
+#[tokio::test]
+async fn an_allowlist_leaves_the_rest_of_generate_content_config() {
+    let dir = tempfile::tempdir().unwrap();
+    for gcc in [
+        "{temperature: 0.5}",
+        "{tools: []}",
+        "{toolconfig: {functioncallingconfig: {mode: ANY}}}",
+        "",
+    ] {
+        let path = write(
+            &dir,
+            "a.yaml",
+            &format!("name: a\nmodel: m\ngenerate_content_config: {gcc}\n"),
+        );
+        let r = allowing(&["exit_loop"], false);
+        r.from_config(&path).await.unwrap();
+        r.check_file(&path)
+            .or_else(|e| if gcc.is_empty() { Ok(()) } else { Err(e) })
+            .unwrap();
+    }
+}
+
 #[test]
 fn check_file_checks_one_file_without_loading_others() {
     let dir = tempfile::tempdir().unwrap();
