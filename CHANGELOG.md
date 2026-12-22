@@ -7,6 +7,8 @@ the public API.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-22
+
 ### Added
 
 - `gadk-configurable` and `gadk-goyaml` are now published, and the fa√ßade re-exports the YAML agent
@@ -2019,7 +2021,8 @@ deliberately differs from ADK-Go, the source is marked `// Divergence (ledger ‚Ä
 - Some `gadk-goyaml` type-name error texts differ from yaml.v3.
 - The live GCS artifact test has not been run against a real bucket.
 
-[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/sirhco/gadk-rust/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/sirhco/gadk-rust/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/sirhco/gadk-rust/compare/v0.5.61...v0.6.0
 [0.5.61]: https://github.com/sirhco/gadk-rust/compare/v0.5.60...v0.5.61
 [0.5.60]: https://github.com/sirhco/gadk-rust/compare/v0.5.59...v0.5.60
