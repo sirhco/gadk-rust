@@ -435,6 +435,11 @@ impl SubLauncher for WebLauncher {
     }
 
     /// Serves until `cancel` is cancelled or the process receives SIGTERM or SIGINT, then drains.
+    ///
+    /// Later signals are ignored while it drains. The signal handlers stay installed after this
+    /// returns, so from the first call on neither signal stops the process by itself; a process
+    /// that goes on must handle them, for example with
+    /// [`shutdown_signal`](gadk_server::lifecycle::shutdown_signal).
     async fn run(&self, cancel: CancellationToken, config: Config) -> Result<(), Error> {
         let stop = cancel.child_token();
         let signal = gadk_server::lifecycle::shutdown_signal();

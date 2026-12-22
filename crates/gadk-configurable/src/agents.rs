@@ -69,9 +69,11 @@ async fn resolve_model(
     Ok(model)
 }
 
-/// Builds the engine config for an LLM agent: `model {name} is not supported` for a non-Gemini
-/// model, a [`GeminiModel`] using `GOOGLE_API_KEY` (`failed to create model: {cause}`), then
-/// sub-agents, tools/toolsets and callbacks.
+/// Builds the engine config for an LLM agent: the model from the registry's model resolver, or
+/// without one a [`GeminiModel`] using `GOOGLE_API_KEY` (`model {name} is not supported` for a
+/// non-Gemini name, `failed to create model: {cause}`); the instruction, from the registry's
+/// instruction resolver when `instruction_prompt` is set; then sub-agents, tools/toolsets and
+/// callbacks.
 pub(crate) async fn to_llm_agent_config(
     c: &LlmAgentYamlConfig,
     registry: &Registry,

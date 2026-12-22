@@ -150,6 +150,12 @@ impl Evaluator {
 
     /// The plugins every run's runner applies (none by default). They see the agent's model and
     /// tool calls, not the judge's or the user simulator's.
+    ///
+    /// - The evaluator never closes the plugins, so [`PluginConfig::close_timeout`] has no effect.
+    ///   Close or flush them yourself after [`Evaluator::run`].
+    /// - All runs share the plugins, and up to [`Evaluator::concurrency`] runs go on at once, so a
+    ///   plugin must keep its state per invocation.
+    /// - Plugin names must be unique; otherwise every run is an error.
     pub fn plugin_config(mut self, plugin_config: PluginConfig) -> Self {
         self.plugin_config = plugin_config;
         self

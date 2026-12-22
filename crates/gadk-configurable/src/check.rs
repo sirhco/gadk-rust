@@ -27,7 +27,9 @@ use crate::{ConfigError, Registry, config, go_abs, read_file};
 
 impl Registry {
     /// Checks one agent or workflow-node file on its own: every key is known, required keys are
-    /// present, tools are allowed and edges are well formed. Always strict, with the limit
+    /// present, edges are well formed, and the tools named in `tools` or `tool_code` are allowed. A
+    /// tool named inside another tool's `args`, such as `args.func` of `LongRunningFunctionTool`, is
+    /// not checked here; loading checks it. Always strict, with the limit
     /// [`RegistryBuilder::strict`](crate::RegistryBuilder::strict) has for custom agent classes:
     /// their own top-level keys are not checked here, because their factory does not run.
     /// Sub-agents, models, prompts and tools are not loaded, so nothing is contacted. The error
