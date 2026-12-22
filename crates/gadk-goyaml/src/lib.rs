@@ -72,6 +72,14 @@ pub struct Options {
     /// (struct name, serde field name) → key, for fields whose YAML key differs from the default
     /// derived from the serde name.
     pub field_keys: BTreeMap<(&'static str, &'static str), &'static str>,
+    /// Whether a mapping key that no field of its struct accepts is an error, reported with the
+    /// other type errors as `line N: unknown key <path>` (`tools[0].nmae`). Keys an
+    /// [`InlineMap`] would collect are unknown too. Free-form values ([`GoValue`], maps,
+    /// [`Document`]) accept every key. yaml.v3 calls this `KnownFields`; off by default.
+    pub strict: bool,
+    /// (struct name, YAML key) pairs that [`strict`](Self::strict) accepts although the struct has
+    /// no such field.
+    pub ignored_keys: BTreeSet<(&'static str, &'static str)>,
 }
 
 impl Options {

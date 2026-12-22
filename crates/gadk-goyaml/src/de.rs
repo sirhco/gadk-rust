@@ -92,6 +92,9 @@ pub(crate) struct DecodeState<'o> {
     /// The last map key decoded through a key cursor, when its type compares equal to the
     /// dynamically typed keys a merge records.
     pub(crate) last_key: Option<GoValue>,
+    /// The path of the value being decoded, for [`Options::strict`] (empty otherwise): a key as
+    /// written, a sequence index as `[i]`.
+    pub(crate) path: Vec<String>,
 }
 
 /// A fresh decode state.
@@ -109,6 +112,7 @@ pub(crate) fn new_decoder(opts: &Options) -> DecodeState<'_> {
         depth: 0,
         good: false,
         last_key: None,
+        path: Vec::new(),
     }
 }
 
@@ -126,7 +130,34 @@ pub(crate) struct Entered {
     depth: usize,
 }
 
+/// `path` with `key` appended, as shown in an unknown-key error (`tools[0].name`).
+fn key_path(path: &[String], key: &str) -> String {
+    let mut out = String::new();
+    for segment in path.iter().map(String::as_str).chain([key]) {
+        if !out.is_empty() && !segment.starts_with('[') {
+            out.push('.');
+        }
+        out.push_str(segment);
+    }
+    out
+}
+
 impl DecodeState<'_> {
+    /// Decodes a nested value with `segment` on the path, when the path is tracked.
+    fn nested<R>(
+        &mut self,
+        segment: Option<String>,
+        f: impl FnOnce(&mut Self) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let Some(segment) = segment else {
+            return f(self);
+        };
+        self.path.push(segment);
+        let r = f(self);
+        self.path.pop();
+        r
+    }
+
     /// Records `line N: cannot unmarshal <tag>[ `value`] into <out_type>`, `out_type` naming the
     /// Rust target (`i64`, `String`, `Vec<u8>`, a struct name, `a sequence`, `a mapping`).
     pub(crate) fn terror(&mut self, n: &NodeData, tag: &str, out_type: &str) {
@@ -1228,6 +1259,11 @@ impl<'a, 'o> SeqWalk<'a, 'o> {
         }
     }
 
+    /// The path segment of the next item, when the path is tracked.
+    fn segment(&self) -> Option<String> {
+        self.d.opts.strict.then(|| format!("[{}]", self.idx))
+    }
+
     /// The next zero element of an array's tail, decoded from the zero node without counting a
     /// decode operation (the tail is never visited).
     fn zero_element<'de, T: DeserializeSeed<'de>>(
@@ -1261,9 +1297,13 @@ impl<'de> SeqAccess<'de> for SeqWalk<'_, '_> {
         let Some(&n) = self.items.get(self.idx) else {
             return self.zero_element(seed);
         };
+        let segment = self.segment();
         self.idx += 1;
         self.yielded += 1;
-        seed.deserialize(NodeDe::new(self.d, self.doc, n)).map(Some)
+        let doc = self.doc;
+        self.d
+            .nested(segment, |d| seed.deserialize(NodeDe::new(d, doc, n)))
+            .map(Some)
     }
 
     fn next_element<T: Deserialize<'de>>(&mut self) -> Result<Option<T>, Error> {
@@ -1271,8 +1311,12 @@ impl<'de> SeqAccess<'de> for SeqWalk<'_, '_> {
             let Some(&n) = self.items.get(self.idx) else {
                 return self.zero_element(PhantomData);
             };
+            let segment = self.segment();
             self.idx += 1;
-            let v = T::deserialize(NodeDe::new(self.d, self.doc, n))?;
+            let doc = self.doc;
+            let v = self
+                .d
+                .nested(segment, |d| T::deserialize(NodeDe::new(d, doc, n)))?;
             if self.d.good {
                 self.yielded += 1;
                 return Ok(Some(v));
@@ -1342,6 +1386,8 @@ struct MapWalk<'a, 'o> {
     given: Vec<bool>,
     stack: Vec<Task>,
     pending: Pending,
+    /// The path segment of the pending value, when the path is tracked.
+    segment: Option<String>,
 }
 
 impl<'a, 'o> MapWalk<'a, 'o> {
@@ -1355,6 +1401,7 @@ impl<'a, 'o> MapWalk<'a, 'o> {
             given: Vec::new(),
             stack: Vec::new(),
             pending: Pending::None,
+            segment: None,
         }
     }
 
@@ -1506,6 +1553,7 @@ impl<'a, 'o> MapWalk<'a, 'o> {
                         continue;
                     }
                     let Mode::Struct { name, fields } = self.mode else {
+                        self.segment = self.d.opts.strict.then(|| doc[kn].value.clone());
                         return Ok(Some(Yield::Pair(kn, vn)));
                     };
                     let Some(sname) = unmarshal_string(self.d, doc, kn)? else {
@@ -1536,7 +1584,20 @@ impl<'a, 'o> MapWalk<'a, 'o> {
                             continue;
                         }
                         self.given[fi] = true;
+                        self.segment = self.d.opts.strict.then_some(sname);
                         return Ok(Some(Yield::Field(fields[fi], vn)));
+                    }
+                    let opts = self.d.opts;
+                    if opts.strict
+                        && !opts
+                            .ignored_keys
+                            .iter()
+                            .any(|(s, k)| *s == name && *k == sname)
+                    {
+                        let path = key_path(&self.d.path, &sname);
+                        self.d
+                            .terrors
+                            .push(format!("line {}: unknown key {path}", doc[kn].line));
                     }
                     if self.inline.is_some() {
                         let v = unmarshal_value(self.d, doc, vn)?.unwrap_or_default();
@@ -1605,7 +1666,12 @@ impl<'de> MapAccess<'de> for MapWalk<'_, '_> {
 
     fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, Error> {
         match std::mem::replace(&mut self.pending, Pending::None) {
-            Pending::Node(v) => seed.deserialize(NodeDe::new(self.d, self.doc, v)),
+            Pending::Node(v) => {
+                let doc = self.doc;
+                self.d.nested(self.segment.take(), |d| {
+                    seed.deserialize(NodeDe::new(d, doc, v))
+                })
+            }
             Pending::Inline(entries) => {
                 let name = match self.mode {
                     Mode::Struct { name, .. } => name,
@@ -1643,7 +1709,10 @@ impl<'de> MapAccess<'de> for MapWalk<'_, '_> {
             if !self.d.good || !self.check_key()? {
                 continue;
             }
-            let v = V::deserialize(NodeDe::new(self.d, self.doc, vn))?;
+            let doc = self.doc;
+            let v = self.d.nested(self.segment.take(), |d| {
+                V::deserialize(NodeDe::new(d, doc, vn))
+            })?;
             // A null value is stored for a key not yet present (every map serde builds is new).
             if self.d.good || self.doc.short_tag(vn) == NULL_TAG {
                 return Ok(Some((k, v)));

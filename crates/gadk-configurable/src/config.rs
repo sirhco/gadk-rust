@@ -293,7 +293,7 @@ pub const VERBATIM_STRUCTS: [&str; 12] = [
 
 static OPTIONS: LazyLock<Options> = LazyLock::new(|| Options {
     verbatim_structs: VERBATIM_STRUCTS.into_iter().collect(),
-    field_keys: Default::default(),
+    ..Default::default()
 });
 
 /// The gadk-goyaml options for the config structs: [`VERBATIM_STRUCTS`] verbatim, everything
