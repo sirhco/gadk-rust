@@ -434,10 +434,22 @@ impl SubLauncher for WebLauncher {
         "starts web server with additional sub-servers specified by sublaunchers".to_owned()
     }
 
-    /// Serves until `cancel` is cancelled.
+    /// Serves until `cancel` is cancelled or the process receives SIGTERM or SIGINT, then drains.
     async fn run(&self, cancel: CancellationToken, config: Config) -> Result<(), Error> {
-        self.run_in(cancel, config, telemetry::Globals::process())
-            .await
+        let stop = cancel.child_token();
+        let signal = gadk_server::lifecycle::shutdown_signal();
+        let on_signal = tokio::spawn({
+            let stop = stop.clone();
+            async move {
+                signal.await;
+                stop.cancel();
+            }
+        });
+        let result = self
+            .run_in(stop, config, telemetry::Globals::process())
+            .await;
+        on_signal.abort();
+        result
     }
 }
 
