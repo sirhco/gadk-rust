@@ -22,12 +22,17 @@ use axum::Router;
 use axum::routing::get;
 use http::StatusCode;
 
-/// Completes when the process receives SIGTERM or SIGINT (Ctrl-C only, off Unix).
+/// Completes when the process receives SIGTERM or SIGINT on Unix, or Ctrl-C on Windows. Other
+/// targets have no such signals: there the future never completes, and the call logs that.
 ///
 /// The handlers are installed by the call, not the first poll, so a signal that arrives in
 /// between is not lost. From then on these signals no longer stop the process by themselves. A
-/// handler that cannot be installed is logged, and its signal keeps its default effect. Must be
-/// called inside a Tokio runtime.
+/// handler that cannot be installed is logged, and its signal keeps its default effect.
+///
+/// # Panics
+///
+/// On Unix, panics unless called within a Tokio runtime that has IO enabled. Call it within one
+/// on every target.
 pub fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
     #[cfg(unix)]
     {
@@ -55,12 +60,24 @@ pub fn shutdown_signal() -> impl Future<Output = ()> + Send + 'static {
             }
         }
     }
-    #[cfg(not(unix))]
-    async {
-        if let Err(e) = tokio::signal::ctrl_c().await {
-            tracing::warn!("cannot handle Ctrl-C: {e}");
-            std::future::pending::<()>().await;
+    #[cfg(windows)]
+    {
+        let ctrl_c = tokio::signal::windows::ctrl_c()
+            .inspect_err(|e| tracing::warn!("cannot handle Ctrl-C: {e}"))
+            .ok();
+        async move {
+            match ctrl_c {
+                Some(mut s) => {
+                    s.recv().await;
+                }
+                None => std::future::pending().await,
+            }
         }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        tracing::warn!("this target has no shutdown signals to handle");
+        std::future::pending()
     }
 }
 
@@ -104,18 +121,23 @@ mod tests {
 
     use super::*;
 
-    async fn status(r: &Readiness) -> StatusCode {
+    async fn probe(r: &Readiness) -> (StatusCode, String) {
         let req = http::Request::get("/readyz").body(Body::empty()).unwrap();
-        r.router("/readyz").oneshot(req).await.unwrap().status()
+        let res = r.router("/readyz").oneshot(req).await.unwrap();
+        let status = res.status();
+        let body = axum::body::to_bytes(res.into_body(), 1024).await.unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
     }
 
     #[tokio::test]
     async fn the_route_follows_the_handle() {
+        let ready = (StatusCode::OK, "ready".to_owned());
+        let not_ready = (StatusCode::SERVICE_UNAVAILABLE, "not ready".to_owned());
         let r = Readiness::new();
-        assert_eq!(status(&r).await, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(probe(&r).await, not_ready);
         r.set_ready(true);
-        assert_eq!(status(&r).await, StatusCode::OK);
+        assert_eq!(probe(&r).await, ready);
         r.clone().set_ready(false);
-        assert_eq!(status(&r).await, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(probe(&r).await, not_ready);
     }
 }
