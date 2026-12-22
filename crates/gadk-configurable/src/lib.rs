@@ -22,7 +22,8 @@
 //! [`Registry::new`] registers the built-in agent classes and tools. The loading context
 //! (the parent path and the sub-agents collector) is carried explicitly by [`LoadCtx`].
 //!
-//! Internal crate (`publish = false`); never a dependency of the `gadk` façade.
+//! The `gadk` façade re-exports this crate as `gadk::configurable` (feature `configurable`). The
+//! conformance support and `adkcli` need this crate's `conformance` feature.
 
 #![forbid(unsafe_code)]
 

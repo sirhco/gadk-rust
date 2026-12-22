@@ -17,8 +17,8 @@
 //! definitions through yaml.v3's reflection of genai v1.77.0, the ADK `model` types and
 //! the JSON-schema types) by
 //! `tests/recordings_differential.rs` `render_shapes`; do not edit. Regenerate with
-//! `GADK_GONODE_REGEN=1 cargo test -p gadk-configurable --test recordings_differential
-//! shapes_rs_is_generated`.
+//! `GADK_GONODE_REGEN=1 cargo test -p gadk-configurable --features conformance
+//! --test recordings_differential shapes_rs_is_generated`.
 //!
 //! - [`ROOTS`]: the walk's roots (name, declared type).
 //! - [`SHAPES`]: every struct type reachable from the roots, sorted by name, with its fields

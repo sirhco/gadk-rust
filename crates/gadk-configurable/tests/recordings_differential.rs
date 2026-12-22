@@ -518,8 +518,8 @@ fn fixup_tables_equal_probe() {
 }
 
 /// `src/conformance/gonode/shapes.rs` is exactly what [`render_shapes`] makes of the fixture.
-/// `GADK_GONODE_REGEN=1 cargo test -p gadk-configurable --test recordings_differential
-/// shapes_rs_is_generated` rewrites it after a probe update.
+/// `GADK_GONODE_REGEN=1 cargo test -p gadk-configurable --features conformance
+/// --test recordings_differential shapes_rs_is_generated` rewrites it after a probe update.
 #[test]
 fn shapes_rs_is_generated_from_fixture() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/conformance/gonode/shapes.rs");
@@ -584,8 +584,8 @@ fn render_shapes(fx: &Value) -> String {
 //! definitions through yaml.v3's reflection of genai v1.77.0, the ADK `model` types and
 //! the JSON-schema types) by
 //! `tests/recordings_differential.rs` `render_shapes`; do not edit. Regenerate with
-//! `GADK_GONODE_REGEN=1 cargo test -p gadk-configurable --test recordings_differential
-//! shapes_rs_is_generated`.
+//! `GADK_GONODE_REGEN=1 cargo test -p gadk-configurable --features conformance
+//! --test recordings_differential shapes_rs_is_generated`.
 //!
 //! - [`ROOTS`]: the walk's roots (name, declared type).
 //! - [`SHAPES`]: every struct type reachable from the roots, sorted by name, with its fields

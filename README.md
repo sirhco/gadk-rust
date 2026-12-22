@@ -90,6 +90,7 @@ The `gadk` crate re-exports the member crates as modules (`gadk::agent`, `gadk::
 | `bigquery` | | BigQuery toolset: list datasets and tables, read their metadata and run SQL (`gadk::bigquery`) |
 | `openapi` | | OpenAPI toolset: one tool per operation of an OpenAPI 3.0 or 3.1 document (`gadk::openapi`) |
 | `agentanalytics` | | BigQuery Agent Analytics plugin (`gadk::agentanalytics`) |
+| `configurable` | | Agents and workflows from YAML files, with pluggable models, prompts and tools (`gadk::configurable`) |
 | `eval` | | Offline agent evaluation: eval sets, scorers, LLM judge (`gadk::eval`) |
 | `guard` | | Rollout guards over any `GuardSource` (`gadk::guard`, re-export of `gadk-guard`); not in `default` |
 | `prompts` | | Versioned prompt registry with labels (`gadk::prompts`) |

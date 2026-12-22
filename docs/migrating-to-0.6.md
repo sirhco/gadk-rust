@@ -250,7 +250,8 @@ These gadk features still bring chrono into the build, because libraries they ne
 | `agentanalytics` | Arrow (`arrow-array`) |
 
 If you use gadk's crates on their own, without the `gadk` crate, these bring chrono in by default:
-`gadk-a2a`, `gadk-agentanalytics`, `gadk-agentregistry`, `gadk-configurable` and `gadk-launcher`.
+`gadk-a2a`, `gadk-agentanalytics`, `gadk-agentregistry` and `gadk-launcher`. `gadk-configurable` does
+so only with its `conformance` feature.
 
 The message types of the A2A crates keep their chrono fields, so you still need chrono to set or read
 a time in them. gadk's own types in these features use jiff.

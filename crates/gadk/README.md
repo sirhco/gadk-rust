@@ -86,6 +86,7 @@ Always present: `agent`, `artifact`, `auth`, `compaction`, `engine`, `genai`, `m
 | `agentanalytics` | | BigQuery Agent Analytics plugin (`gadk::agentanalytics`) |
 | `bigquery` | | BigQuery toolset: list datasets and tables, read metadata, run SQL (`gadk::bigquery`) |
 | `openapi` | | OpenAPI toolset: one tool per operation of an OpenAPI 3.0 or 3.1 document (`gadk::openapi`) |
+| `configurable` | | Agents and workflows from YAML files, with pluggable models, prompts and tools (`gadk::configurable`) |
 | `eval` | | Offline agent evaluation: eval sets, scorers, LLM judge (`gadk::eval`) |
 | `guard` | | Rollout guards over any `GuardSource` (`gadk::guard`, re-export of `gadk-guard`); not in `default` |
 

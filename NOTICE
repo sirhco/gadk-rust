@@ -32,6 +32,6 @@ crates/gadk-agentanalytics/proto/google/protobuf/LICENSE). The Rust code
 in crates/gadk-agentanalytics/src/storagepb/google.*.rs is generated
 from them by scripts/gen-storagepb.
 
-crates/gadk-goyaml (not published) includes software derived from
+crates/gadk-goyaml includes software derived from
 gopkg.in/yaml.v3 and libyaml; see crates/gadk-goyaml/NOTICE-yaml-v3 and
 crates/gadk-goyaml/LICENSE-yaml-v3.

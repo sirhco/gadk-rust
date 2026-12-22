@@ -65,8 +65,8 @@ directory.
   codes against texts captured from ADK's `adkcli`, and a REST-mode replay.
 - The fixtures were recorded from ADK itself; they are committed and not regenerated.
   `gonode/shapes.rs` is generated from `tests/fixtures/fixups.json`: regenerate
-  it with `GADK_GONODE_REGEN=1 cargo test -p gadk-configurable --test recordings_differential
-  shapes_rs_is_generated_from_fixture`.
+  it with `GADK_GONODE_REGEN=1 cargo test -p gadk-configurable --features conformance
+  --test recordings_differential shapes_rs_is_generated_from_fixture`.
 
 ## License
 

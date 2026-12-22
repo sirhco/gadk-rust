@@ -26,6 +26,8 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: test
         run: cargo test --workspace --all-features
+      - name: test configurable with default features
+        run: cargo test -p gadk-configurable
       - name: deny
         uses: EmbarkStudios/cargo-deny-action@v2
       - name: workspace deps
