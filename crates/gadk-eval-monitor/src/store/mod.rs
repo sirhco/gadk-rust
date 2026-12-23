@@ -392,6 +392,33 @@ impl ReportStore {
         self.experiments.create_unique(&base, &json).await
     }
 
+    /// Stores `json` as the file `path`, unless there is one; `false` when there is. `path` is
+    /// relative to the store, with `/` between its parts, such as `runs/a.json`. Missing local
+    /// directories are created. The listings of this store do not include such files, unless the
+    /// path is that of a report.
+    ///
+    /// # Errors
+    ///
+    /// [`MonitorError::Store`] when a part of `path` is empty, `.`, `..` or contains a `\`, or
+    /// when the write fails or is refused.
+    pub async fn put_file(&self, path: &str, json: &str) -> Result<bool, MonitorError> {
+        let bad = |part: &str| matches!(part, "" | "." | "..") || part.contains('\\');
+        if path.split('/').any(bad) {
+            return Err(MonitorError::Store(format!("invalid file path {path:?}")));
+        }
+        let Some((folders, name)) = path.rsplit_once('/') else {
+            return self.backend.create(path, json).await;
+        };
+        let folder = folders.split('/').fold(None::<Backend>, |parent, part| {
+            Some(parent.as_ref().unwrap_or(&self.backend).child(part))
+        });
+        folder
+            .as_ref()
+            .unwrap_or(&self.backend)
+            .create(name, json)
+            .await
+    }
+
     /// The stored names of the newest `limit` experiments under `experiments/` (by the
     /// timestamp in their names, then the suffix), newest first, reading none of them. Other
     /// files there are ignored.
@@ -1329,5 +1356,46 @@ mod tests {
         }
         // A folder needs no address.
         assert!(ReportStore::open_with_env("reports", &env("http://")).is_ok());
+    }
+
+    #[tokio::test]
+    async fn put_file_creates_folders_and_never_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ReportStore::open(dir.path().to_str().unwrap()).unwrap();
+        assert!(store.put_file("runs/a.json", "{}").await.unwrap());
+        assert!(!store.put_file("runs/a.json", "[]").await.unwrap());
+        assert!(store.put_file("a/b/c.json", "1").await.unwrap());
+        assert!(store.put_file("top.json", "2").await.unwrap());
+        let read = |p: &str| std::fs::read_to_string(dir.path().join(p)).unwrap();
+        assert_eq!(
+            (read("runs/a.json"), read("a/b/c.json"), read("top.json")),
+            ("{}".into(), "1".into(), "2".into())
+        );
+        for bad in ["", "/a", "a/", "a//b", "../a", "a/./b", "a\\b"] {
+            let e = store.put_file(bad, "{}").await.unwrap_err();
+            assert!(e.to_string().contains("invalid file path"), "{bad:?}: {e}");
+        }
+    }
+
+    #[tokio::test]
+    async fn put_file_tells_a_taken_name_from_a_refusal() {
+        for (status, want) in [
+            ("200 OK", Some(true)),
+            ("412 Precondition Failed", Some(false)),
+            ("403 Forbidden", None),
+        ] {
+            let (addr, got) = stand_in(status);
+            let store = ReportStore::open_with_env("gs://evals/lab", &env(&addr)).unwrap();
+            assert_eq!(
+                store.put_file("runs/a.json", "{}").await.ok(),
+                want,
+                "{status}"
+            );
+            let request = got.recv().unwrap();
+            assert!(
+                request.contains("name=lab%2Fruns%2Fa.json&ifGenerationMatch=0"),
+                "{request}"
+            );
+        }
     }
 }

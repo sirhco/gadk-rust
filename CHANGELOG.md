@@ -11,6 +11,8 @@ the public API.
 
 - `gadk-eval-monitor`: `ReportStore::open` honours `STORAGE_EMULATOR_HOST` for `gs://` stores, and
   `ReportStore::open_with_env` reads it from an `EnvProvider`.
+- `gadk-eval-monitor`: `ReportStore::put_file` stores a JSON file beside the reports unless it
+  exists.
 
 ## [0.6.1] - 2026-12-22
 
