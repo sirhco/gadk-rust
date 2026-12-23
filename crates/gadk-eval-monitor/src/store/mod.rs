@@ -130,7 +130,8 @@ enum Backend {
 }
 
 impl Backend {
-    /// The same kind of store one level down: the subdirectory or object prefix `name`.
+    /// The same kind of store further down: the subdirectory or object prefix `name`, which may
+    /// have several parts with `/` between them.
     fn child(&self, name: &str) -> Self {
         match self {
             Backend::Local(s) => Backend::Local(s.child(name)),
@@ -205,8 +206,9 @@ pub struct ReportStore {
 impl ReportStore {
     /// Opens `url`: `gs://<bucket>[/<prefix>]` (Application Default Credentials; must be called
     /// inside a Tokio runtime), `file://<dir>` or a plain directory path. A local directory is
-    /// created on the first `put`. A non-empty `STORAGE_EMULATOR_HOST` (`host[:port]` or a URL)
-    /// replaces Google's address for `gs://` and turns credentials off.
+    /// created on the first `put`. A non-empty `STORAGE_EMULATOR_HOST` (`host[:port]` or an
+    /// `http` or `https` URL) replaces Google's address for `gs://` and turns credentials off; a
+    /// user name and password in it are dropped.
     ///
     /// # Errors
     ///
@@ -409,14 +411,7 @@ impl ReportStore {
         let Some((folders, name)) = path.rsplit_once('/') else {
             return self.backend.create(path, json).await;
         };
-        let folder = folders.split('/').fold(None::<Backend>, |parent, part| {
-            Some(parent.as_ref().unwrap_or(&self.backend).child(part))
-        });
-        folder
-            .as_ref()
-            .unwrap_or(&self.backend)
-            .create(name, json)
-            .await
+        self.backend.child(folders).create(name, json).await
     }
 
     /// The stored names of the newest `limit` experiments under `experiments/` (by the
@@ -1346,16 +1341,39 @@ mod tests {
 
     #[tokio::test]
     async fn a_bad_emulator_address_is_an_error_and_an_empty_one_is_none() {
-        let e = ReportStore::open_with_env("gs://evals", &env("http://"))
-            .err()
-            .unwrap();
-        assert!(e.to_string().contains("STORAGE_EMULATOR_HOST"), "{e}");
+        for host in ["http://", ":9023", "localhost:99999", "ftp://h"] {
+            let e = ReportStore::open_with_env("gs://evals", &env(host)).err();
+            let e = e.map(|e| e.to_string()).unwrap_or_default();
+            assert!(e.contains("STORAGE_EMULATOR_HOST"), "{host}: {e:?}");
+        }
         // Real credentials may or may not exist here, but the variable is not what is wrong.
         if let Err(e) = ReportStore::open_with_env("gs://evals", &env("")) {
             assert!(!e.to_string().contains("STORAGE_EMULATOR_HOST"), "{e}");
         }
         // A folder needs no address.
         assert!(ReportStore::open_with_env("reports", &env("http://")).is_ok());
+    }
+
+    #[tokio::test]
+    async fn no_error_shows_the_password_of_an_emulator_address() {
+        let e = ReportStore::open_with_env("gs://evals", &env("user:hunter2@bad host:1"))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(e.contains("STORAGE_EMULATOR_HOST"), "{e}");
+        assert!(!e.contains("hunter2"), "{e}");
+
+        // Nothing listens on port 1.
+        for host in [
+            "user:hunter2@127.0.0.1:1",
+            "http://user:hunter2@127.0.0.1:1",
+        ] {
+            let store = ReportStore::open_with_env("gs://evals", &env(host)).unwrap();
+            let e = store.put_file("a.json", "{}").await.unwrap_err();
+            let e = format!("{e} {e:?}");
+            assert!(e.contains("127.0.0.1:1"), "{e}");
+            assert!(!e.contains("hunter2"), "{e}");
+        }
     }
 
     #[tokio::test]
@@ -1380,17 +1398,17 @@ mod tests {
     #[tokio::test]
     async fn put_file_tells_a_taken_name_from_a_refusal() {
         for (status, want) in [
-            ("200 OK", Some(true)),
-            ("412 Precondition Failed", Some(false)),
-            ("403 Forbidden", None),
+            ("200 OK", Ok(true)),
+            ("412 Precondition Failed", Ok(false)),
+            ("403 Forbidden", Err("403")),
         ] {
             let (addr, got) = stand_in(status);
             let store = ReportStore::open_with_env("gs://evals/lab", &env(&addr)).unwrap();
-            assert_eq!(
-                store.put_file("runs/a.json", "{}").await.ok(),
-                want,
-                "{status}"
-            );
+            match (store.put_file("runs/a.json", "{}").await, want) {
+                (Ok(created), Ok(want)) => assert_eq!(created, want, "{status}"),
+                (Err(e), Err(want)) => assert!(e.to_string().contains(want), "{status}: {e}"),
+                (got, _) => panic!("{status}: {got:?}"),
+            }
             let request = got.recv().unwrap();
             assert!(
                 request.contains("name=lab%2Fruns%2Fa.json&ifGenerationMatch=0"),
