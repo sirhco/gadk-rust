@@ -242,6 +242,8 @@ Limits:
 `<url>` is a directory, `file://<dir>` or `gs://<bucket>[/<prefix>]`; other schemes (such as
 `s3://`) are rejected. Reports are named
 `<spec>-<YYYYMMDDTHHMMSSZ>.json`, with `-2`, `-3`, … added when the name is taken.
+`STORAGE_EMULATOR_HOST` moves the report store only, not the command's other `gs://` reads, such
+as specs and price files.
 
 | Exit | `monitor` | `report` | `export` | `experiment` | `guards` |
 |---|---|---|---|---|---|
