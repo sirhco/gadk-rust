@@ -7,6 +7,11 @@ the public API.
 
 ## [Unreleased]
 
+### Added
+
+- `gadk-eval-monitor`: `ReportStore::open` honours `STORAGE_EMULATOR_HOST` for `gs://` stores, and
+  `ReportStore::open_with_env` reads it from an `EnvProvider`.
+
 ## [0.6.1] - 2026-12-22
 
 ### Added

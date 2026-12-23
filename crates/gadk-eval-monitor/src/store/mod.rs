@@ -20,12 +20,14 @@
 //! a [`GuardReport`] is stored named after its guard spec under `guards/` the same way. The
 //! report listing never includes either, and the experiment listing never includes guards.
 
+mod emulator;
 pub(crate) mod gcs;
 mod local;
 
 use std::sync::{Arc, LazyLock};
 
 use gadk_model::HttpClient;
+use gadk_platform::env::{EnvProvider, ProcessEnv};
 use gadk_platform::time_text;
 use jiff::{Timestamp, civil};
 use regex::Regex;
@@ -33,7 +35,7 @@ use serde::Serialize;
 
 use crate::error::MonitorError;
 use crate::experiment::ExperimentReport;
-use crate::gcp::{AdcTokenSource, GcpHttp, TokenSource};
+use crate::gcp::{AdcTokenSource, GcpHttp, NoAuth, TokenSource};
 use crate::guard_report::{Action, GuardReport};
 use crate::report::MonitorReport;
 use crate::spec::is_monitor_name;
@@ -203,20 +205,35 @@ pub struct ReportStore {
 impl ReportStore {
     /// Opens `url`: `gs://<bucket>[/<prefix>]` (Application Default Credentials; must be called
     /// inside a Tokio runtime), `file://<dir>` or a plain directory path. A local directory is
-    /// created on the first `put`.
+    /// created on the first `put`. A non-empty `STORAGE_EMULATOR_HOST` (`host[:port]` or a URL)
+    /// replaces Google's address for `gs://` and turns credentials off.
     ///
     /// # Errors
     ///
     /// [`MonitorError::Store`] for an empty URL, a URL with another scheme (such as `s3://`), a
-    /// `gs://` URL without a valid bucket, or when no credentials can be built; some credential
-    /// failures (such as metadata-server credentials with no metadata server) only show on the
-    /// first request.
+    /// `gs://` URL without a valid bucket, an invalid `STORAGE_EMULATOR_HOST`, or when no
+    /// credentials can be built; some credential failures (such as metadata-server credentials
+    /// with no metadata server) only show on the first request.
     pub fn open(url: &str) -> Result<Self, MonitorError> {
+        Self::open_with_env(url, &ProcessEnv)
+    }
+
+    /// [`open`](Self::open) with `STORAGE_EMULATOR_HOST` read from `env`.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    pub fn open_with_env(url: &str, env: &dyn EnvProvider) -> Result<Self, MonitorError> {
         if url.starts_with("gs://") {
+            let http = GcpHttp::default_http();
+            if let Some(host) = env.var(emulator::HOST).filter(|h| !h.is_empty()) {
+                let http = emulator::EmulatorClient::new(&host, http)?;
+                return Self::gcs_with_client(url, Arc::new(http), Arc::new(NoAuth));
+            }
             let auth = AdcTokenSource::adc().map_err(|e| {
                 MonitorError::Store(format!("Application Default Credentials: {e}"))
             })?;
-            return Self::gcs_with_client(url, GcpHttp::default_http(), Arc::new(auth));
+            return Self::gcs_with_client(url, http, Arc::new(auth));
         }
         if let Some((scheme, _)) = url.split_once("://")
             && scheme != "file"
@@ -1228,5 +1245,89 @@ mod tests {
         let recorded: serde_json::Value =
             serde_json::from_str(include_str!("../testdata/time/store.json")).unwrap();
         assert_eq!(got, recorded);
+    }
+
+    /// Answers each connection with `status` and an empty JSON object, and passes on what it got.
+    fn stand_in(status: &'static str) -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let (mut head, mut line) = (String::new(), String::new());
+                while reader.read_line(&mut line).unwrap() > 2 {
+                    head.push_str(&line);
+                    line.clear();
+                }
+                let length = head
+                    .to_lowercase()
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length: ")?.parse::<usize>().ok());
+                let mut body = vec![0; length.unwrap_or(0)];
+                reader.read_exact(&mut body).unwrap();
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}"
+                )
+                .unwrap();
+                if tx.send(head + &String::from_utf8(body).unwrap()).is_err() {
+                    return;
+                }
+            }
+        });
+        (addr, rx)
+    }
+
+    fn env(host: &str) -> gadk_platform::env::MapEnv {
+        let var = ("STORAGE_EMULATOR_HOST".to_owned(), host.to_owned());
+        gadk_platform::env::MapEnv([var].into())
+    }
+
+    #[tokio::test]
+    async fn an_emulator_gets_the_requests_without_credentials() {
+        for scheme in ["", "http://"] {
+            let (addr, got) = stand_in("200 OK");
+            let store =
+                ReportStore::open_with_env("gs://evals/lab", &env(&format!("{scheme}{addr}")))
+                    .unwrap();
+            let name = store
+                .put_experiment(&experiment("x", 1_800_000_000))
+                .await
+                .unwrap();
+            assert_eq!(name, "x-20270115T080000Z.json");
+            let request = got.recv().unwrap();
+            assert!(
+                request.starts_with(
+                    "POST /upload/storage/v1/b/evals/o?uploadType=media&name=lab%2Fexperiments%2Fx-20270115T080000Z.json&ifGenerationMatch=0 HTTP/1.1\r\n"
+                ),
+                "{request}"
+            );
+            assert!(
+                !request.to_lowercase().contains("authorization:"),
+                "{request}"
+            );
+            assert!(
+                request.to_lowercase().contains(&format!("host: {addr}")),
+                "{request}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bad_emulator_address_is_an_error_and_an_empty_one_is_none() {
+        let e = ReportStore::open_with_env("gs://evals", &env("http://"))
+            .err()
+            .unwrap();
+        assert!(e.to_string().contains("STORAGE_EMULATOR_HOST"), "{e}");
+        // Real credentials may or may not exist here, but the variable is not what is wrong.
+        if let Err(e) = ReportStore::open_with_env("gs://evals", &env("")) {
+            assert!(!e.to_string().contains("STORAGE_EMULATOR_HOST"), "{e}");
+        }
+        // A folder needs no address.
+        assert!(ReportStore::open_with_env("reports", &env("http://")).is_ok());
     }
 }
